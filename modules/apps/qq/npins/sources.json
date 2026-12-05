@@ -1,10 +1,16 @@
 {
   "pins": {
-    "qq": {
+    "qq-aarch64": {
       "type": "Url",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNT/9.9.35/beta/1763096b/linuxqq_3.2.33-52892_amd64.deb",
+      "url": "https://github.com/shaogme/qq-linux-pkgs/releases/download/qq-v3.2.36/QQ_3.2.36_arm64_deb.deb",
       "unpack": false,
-      "hash": "sha256-UCqXjy0Dr58hrO/EYfnR0f4JtlutYgu/zbWJp5rFO34="
+      "hash": "sha256-4tHSXfV/9McF+V9Hnyu7FL5keKXT4JK9neR17GjS64A="
+    },
+    "qq-x86_64": {
+      "type": "Url",
+      "url": "https://github.com/shaogme/qq-linux-pkgs/releases/download/qq-v3.2.36/QQ_3.2.36_x86_64_deb.deb",
+      "unpack": false,
+      "hash": "sha256-opS/qGqhxmBzSgYTAe4/45szSdcHzSf3u68Ms9ZiHsk="
     }
   },
   "version": 8

@@ -2,18 +2,26 @@
 
 let
   sources = import ./npins;
+  system = pkgs.stdenv.hostPlatform.system;
+  pin =
+    if system == "x86_64-linux" then
+      sources.qq-x86_64
+    else if system == "aarch64-linux" then
+      sources.qq-aarch64
+    else
+      throw "qq: 不支持的系统架构 '${system}'";
 
   version =
     let
-      match = builtins.match ".*/(linuxqq|QQ)_([0-9.-]+)_.*" sources.qq.url;
+      match = builtins.match ".*/(linuxqq|QQ)_([0-9.-]+)_.*" pin.url;
     in
     if match != null then builtins.elemAt match 1
-    else throw "qq: Could not parse version from URL: ${sources.qq.url}";
+    else throw "qq: Could not parse version from URL: ${pin.url}";
 in
 mkSandboxedApp.electronApp {
   pname = "qq";
   inherit version;
-  src = { deb = mkSandboxedApp.fetchWithRetry sources.qq; };
+  src = { deb = mkSandboxedApp.fetchWithRetry pin; };
   execPath = "opt/QQ/qq";
   runInDirectory = "opt/QQ";
 
