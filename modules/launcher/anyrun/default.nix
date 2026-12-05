@@ -14,6 +14,21 @@ let
   selectedTheme = availableThemes.${cfg.theme} or availableThemes.default-theme;
   svgIcons = import ./icons.nix { inherit pkgs; };
 
+  # 每次交互都在独立的 systemd 用户 transient scope 中启动 AnyRun。
+  # 实际二进制仍由 cfg.package 提供，但用户 PATH 中只暴露此入口。
+  anyrunLauncher = pkgs.writeShellApplication {
+    name = "anyrun";
+    runtimeInputs = [ pkgs.systemd ];
+    text = ''
+      if [[ "''${1:-}" == "daemon" ]]; then
+        echo "anyrun: daemon mode is disabled; invoke the launcher without the daemon subcommand." >&2
+        exit 2
+      fi
+
+      exec systemd-run --user --scope --collect --quiet --slice=app.slice -- ${cfg.package}/bin/anyrun "$@"
+    '';
+  };
+
   # 专用电源管理菜单包装脚本。脚本运行依赖通过 runtimeInputs 声明，
   # 注销动作使用 Niri IPC，并且只在 IPC 不可用时结束当前 logind session。
   anyrunPowerScript = pkgs.writeShellApplication {
@@ -27,7 +42,7 @@ let
       重启系统 (Reboot)
       关闭计算机 (Shutdown)"
 
-      CHOICE=$(printf '%s\n' "$OPTIONS" | ${cfg.package}/bin/anyrun --plugins libstdin.so) || exit 0
+      CHOICE=$(printf '%s\n' "$OPTIONS" | ${anyrunLauncher}/bin/anyrun --plugins libstdin.so) || exit 0
 
       case "$CHOICE" in
         *"锁定屏幕"*)
@@ -61,7 +76,7 @@ let
 
   # 专用 Niri 窗口模糊搜索与切换器包装脚本
   anyrunWindowScript = pkgs.writeShellScriptBin "anyrun-niri-focus" ''
-    exec ${cfg.package}/bin/anyrun --plugins ${cfg.package}/lib/libniri_focus.so "$@"
+    exec ${anyrunLauncher}/bin/anyrun --plugins ${cfg.package}/lib/libniri_focus.so "$@"
   '';
 
   # 转换 numeric 位置与尺寸为 RON 格式
@@ -325,14 +340,6 @@ in
       };
     };
 
-    daemon = {
-      enable = mkOption {
-        type = types.bool;
-        default = true;
-        description = "是否以 systemd 用户服务形式运行 Anyrun 守护进程（大幅提升呼出速度并支持剪贴板）。";
-      };
-    };
-
     theme = mkOption {
       type = types.str;
       default = "default-theme";
@@ -573,36 +580,15 @@ in
       ];
 
       desktop.launcher.anyrun.integration = {
-        menuCommand = "${cfg.package}/bin/anyrun";
+        menuCommand = "${anyrunLauncher}/bin/anyrun";
         powerMenuCommand = "${anyrunPowerScript}/bin/anyrun-power";
       };
 
       environment.systemPackages = [
-        cfg.package
+        anyrunLauncher
         anyrunPowerScript
         anyrunWindowScript
       ] ++ (selectedTheme.extraPackages or [ ]);
-
-      # ── 主题联动：经 hookExtraPackages 追加（base 由 theme 固定） ──
-      desktop.theme.hookExtraPackages = mkIf (config.desktop.theme.enable or false) [
-        cfg.package
-        pkgs.procps
-        pkgs.systemd
-      ];
-      desktop.theme.hookFragmentsReload = mkIf (config.desktop.theme.enable or false) [''
-        # --- Anyrun 主题联动 reload（由 modules/launcher/anyrun 注入，需 anyrun 守护进程，seed 跳过） ---
-        if systemctl --user is-active anyrun.service >/dev/null 2>&1; then
-          if ! systemctl --user restart anyrun.service; then echo "[theme-switch] warn: anyrun reload failed" >&2; fi
-        elif pgrep -x anyrun >/dev/null 2>&1; then
-          if command -v pkill >/dev/null 2>&1; then
-            if ! pkill -x anyrun; then echo "[theme-switch] warn: anyrun kill failed" >&2; fi
-          elif [ -x "${pkgs.procps}/bin/pkill" ]; then
-            if ! ${pkgs.procps}/bin/pkill -x anyrun; then echo "[theme-switch] warn: anyrun kill failed" >&2; fi
-          fi
-        else
-          echo "[theme-switch] diag: anyrun not running, skipping reload" >&2
-        fi
-      ''];
 
       # 忽略 systemd-logind 对物理电源按键的默认关机动作，交由 Anyrun 电源菜单快捷键接管
       services.logind.settings = {
@@ -628,20 +614,6 @@ in
         };
       };
 
-      # 系统级 systemd 用户守护进程服务
-      systemd.user.services.anyrun = mkIf cfg.daemon.enable {
-        description = "Anyrun Runner Daemon";
-        partOf = [ "graphical-session.target" ];
-        after = [ "graphical-session.target" ];
-        serviceConfig = {
-          Type = "simple";
-          ExecStart = "${cfg.package}/bin/anyrun daemon";
-          Restart = "on-failure";
-          KillMode = "process";
-        };
-        wantedBy = [ "graphical-session.target" ];
-      };
-
       environment.etc = etcConfigFiles;
 
       # 联动向 Niri 注册快捷键
@@ -650,7 +622,7 @@ in
           (optionalAttrs (cfg.niri.keybind != "") {
             "${cfg.niri.keybind}" = {
               _props.hotkey-overlay-title = "Application Launcher: Anyrun";
-              spawn = [ "${cfg.package}/bin/anyrun" ];
+              spawn = [ "${anyrunLauncher}/bin/anyrun" ];
             };
           })
           // (optionalAttrs (cfg.niri.windowKeybind != "") {
@@ -673,24 +645,7 @@ in
       home-manager = mkIf cfg.homeManager.enable {
         sharedModules = [
           ({ ... }: {
-            home.packages = [ cfg.package anyrunPowerScript anyrunWindowScript ] ++ (selectedTheme.extraPackages or [ ]);
-
-            systemd.user.services.anyrun = mkIf cfg.daemon.enable {
-              Unit = {
-                Description = "Anyrun Runner Daemon";
-                PartOf = [ "graphical-session.target" ];
-                After = [ "graphical-session.target" ];
-              };
-              Service = {
-                Type = "simple";
-                ExecStart = "${cfg.package}/bin/anyrun daemon";
-                Restart = "on-failure";
-                KillMode = "process";
-              };
-              Install = {
-                WantedBy = [ "graphical-session.target" ];
-              };
-            };
+              home.packages = [ anyrunLauncher anyrunPowerScript anyrunWindowScript ] ++ (selectedTheme.extraPackages or [ ]);
 
             xdg.configFile = allConfigFiles // {
               "xdg-terminals.list".text = "${cfg.terminal.desktopId}\n";

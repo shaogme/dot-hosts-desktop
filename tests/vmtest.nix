@@ -145,6 +145,9 @@ pkgs.testers.nixosTest {
       # 验证启动器 (Anyrun) 与 xdg-terminal-exec
       if ${if (serverCfg.desktop ? launcher && serverCfg.desktop.launcher ? anyrun && serverCfg.desktop.launcher.anyrun.enable) then "True" else "False"}:
           server.succeed("which anyrun")
+          server.succeed("test ! -e /etc/systemd/user/anyrun.service")
+          server.succeed("grep -Fq -- '--user --scope --collect --quiet --slice=app.slice' $(command -v anyrun)")
+          server.fail("anyrun daemon")
           server.succeed("test -f /etc/xdg/anyrun/config.ron")
           server.succeed("test -f /etc/anyrun/config.ron")
           server.succeed("test -f /etc/anyrun/style.css")

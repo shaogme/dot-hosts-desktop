@@ -77,6 +77,21 @@ let
   waybarPowerClick = waybarSettings."custom/power"."on-click" or "";
   waybarServicePath = if waybarService == null then "" else waybarService.environment.PATH or "";
 
+  # ── AnyRun transient scope 静态验证 ──────────────────────────────
+  anyrunEnabled = cfg.desktop.launcher.anyrun.enable or false;
+  anyrunMenuCommand = cfg.desktop.launcher.anyrun.integration.menuCommand or "";
+  anyrunLauncherPath = builtins.dirOf (builtins.dirOf anyrunMenuCommand);
+  anyrunLauncherPresent = lib.any (p: toString p == anyrunLauncherPath) cfg.environment.systemPackages;
+  anyrunPackagePresent = lib.elem cfg.desktop.launcher.anyrun.package cfg.environment.systemPackages;
+  anyrunService = cfg.systemd.user.services.anyrun or null;
+  homeManagerUsers = cfg.home-manager.users or { };
+  homeManagerAnyRunServicePresent = lib.any
+    (u: (u.systemd.user.services or { }) ? anyrun)
+    (builtins.attrValues homeManagerUsers);
+  homeManagerAnyRunPackagePresent = lib.any
+    (u: lib.elem cfg.desktop.launcher.anyrun.package (u.home.packages or [ ]))
+    (builtins.attrValues homeManagerUsers);
+
   # ── Fuzzel 启动器与 Cliphist 剪贴板静态验证 ─────────────────────────
   fuzzelEnabled = cfg.desktop.launcher.fuzzel.enable or false;
   fuzzelConfigFile =
@@ -394,6 +409,47 @@ pkgs.runCommand "${name}-static-check" {
   '' else ''
     echo "[${name}] 所有静态断言检查通过！"
   ''}
+
+  ${if anyrunEnabled then ''
+    echo "[${name}] 正在验证 AnyRun transient scope 启动入口..."
+    if [ "${if anyrunService == null then "true" else "false"}" != "true" ]; then
+      echo "错误: NixOS systemd 用户服务中仍定义了 anyrun.service"
+      exit 1
+    fi
+    if [ "${if homeManagerAnyRunServicePresent then "true" else "false"}" != "false" ]; then
+      echo "错误: Home Manager 用户服务中仍定义了 anyrun.service"
+      exit 1
+    fi
+    if [ "${if anyrunLauncherPresent then "true" else "false"}" != "true" ]; then
+      echo "错误: 系统 PATH 中未安装统一的 anyrun 包装器"
+      exit 1
+    fi
+    if [ "${if anyrunPackagePresent then "true" else "false"}" != "false" ]; then
+      echo "错误: 上游 AnyRun 包被直接放入系统 PATH"
+      exit 1
+    fi
+    if [ "${if homeManagerAnyRunPackagePresent then "true" else "false"}" != "false" ]; then
+      echo "错误: 上游 AnyRun 包被直接放入 Home Manager PATH"
+      exit 1
+    fi
+    test -x "${anyrunMenuCommand}" || {
+      echo "错误: AnyRun 交互入口不可执行: ${anyrunMenuCommand}"
+      exit 1
+    }
+    grep -Fq -- '--user --scope --collect --quiet --slice=app.slice' "${anyrunMenuCommand}" || {
+      echo "错误: AnyRun 包装器未创建 app.slice 下的 transient scope"
+      exit 1
+    }
+    grep -Fq 'daemon mode is disabled' "${anyrunMenuCommand}" || {
+      echo "错误: AnyRun 包装器未拒绝 daemon 子命令"
+      exit 1
+    }
+    grep -Fq '"$@"' "${anyrunMenuCommand}" || {
+      echo "错误: AnyRun 包装器未逐项转发原始参数"
+      exit 1
+    }
+    echo "[${name}] AnyRun transient scope 静态验证通过！"
+  '' else ""}
 
   ${if rioEnabled then ''
     echo "[${name}] 正在验证 Rio 终端 TOML 配置合法性与语法结构..."
