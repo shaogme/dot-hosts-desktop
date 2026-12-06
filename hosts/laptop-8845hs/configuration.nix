@@ -61,6 +61,10 @@ in
     };
   };
 
+  boot.kernelParams = [
+    "ttm.page_pool_size=524288"
+  ];
+
   # 图形驱动与硬件加速: 启用 AMD 核显 + NVIDIA 独显混合模式 (PRIME Offload)
   base.hardware.graphics = {
     mode = "hybrid-amd-nvidia";

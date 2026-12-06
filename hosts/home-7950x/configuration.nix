@@ -64,6 +64,10 @@ in
   # 图形驱动与硬件加速: 启用 AMD 显卡驱动与加速支持
   base.hardware.graphics.mode = "amd";
 
+  boot.kernelParams = [
+    "ttm.page_pool_size=524288"
+  ];
+
   # 硬件报告路径 (占位，待后续生成完整硬件报告)
   hardware.facter.reportPath = ./facter.json;
 
