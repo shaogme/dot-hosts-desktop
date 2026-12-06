@@ -68,6 +68,15 @@ in
     "ttm.page_pool_size=524288"
   ];
 
+  services.udev.extraRules = ''
+    # 禁用所有 PCI/PCIe 设备（含所有 USB 控制器、网卡、PCIe 桥）的唤醒能力
+    # 使用 TEST=="power/wakeup" 避免对不支持唤醒的设备产生 udev 报错
+    ACTION=="add|change", SUBSYSTEM=="pci", TEST=="power/wakeup", ATTR{power/wakeup}="disabled"
+
+    # 禁用所有 USB 设备的唤醒能力
+    ACTION=="add|change", SUBSYSTEM=="usb", TEST=="power/wakeup", ATTR{power/wakeup}="disabled"
+  '';
+
   # 硬件报告路径 (占位，待后续生成完整硬件报告)
   hardware.facter.reportPath = ./facter.json;
 
