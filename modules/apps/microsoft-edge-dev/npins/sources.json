@@ -2,9 +2,9 @@
   "pins": {
     "microsoft-edge-dev": {
       "type": "Url",
-      "url": "https://packages.microsoft.com/repos/edge/pool/main/m/microsoft-edge-dev/microsoft-edge-dev_160.0.4435.0-1_amd64.deb",
+      "url": "https://packages.microsoft.com/repos/edge/pool/main/m/microsoft-edge-dev/microsoft-edge-dev_161.0.4451.0-1_amd64.deb",
       "unpack": false,
-      "hash": "sha256-ybcSMWEGqW4T1752+QquSoqR++24OMumeNtt4zFEAeg="
+      "hash": "sha256-AlesJWv+r5+s8u/pTTW0r5xKlINFOxTy9GotHVzXHo4="
     }
   },
   "version": 8
