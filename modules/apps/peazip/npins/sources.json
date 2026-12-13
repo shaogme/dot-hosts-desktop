@@ -2,9 +2,9 @@
   "pins": {
     "peazip": {
       "type": "Url",
-      "url": "https://github.com/peazip/PeaZip/releases/download/11.4.0/peazip_11.4.0.LINUX.Qt6-1_amd64.deb",
+      "url": "https://github.com/peazip/PeaZip/releases/download/11.5.0/peazip_11.5.0.LINUX.Qt6-1_amd64.deb",
       "unpack": false,
-      "hash": "sha256-1j3+7sp/XXgUTJ1vCSHtEcWEuMa25tLkjDOudnZW3/Y="
+      "hash": "sha256-GAEuWJNpJD4AL1dSHNcdHh7LNh64RfKkEPzuWH+yCl4="
     }
   },
   "version": 8
