@@ -17,6 +17,9 @@ in
   # 基础功能启用
   base.enable = lib.mkDefault true;
 
+  # 所有主机默认启用 nix-ld，兼容运行依赖动态链接器的非 NixOS 程序
+  programs.nix-ld.enable = lib.mkDefault true;
+
   # 全局默认文本编辑器环境变量
   environment.sessionVariables = {
     EDITOR = lib.mkDefault defaultEditor;
