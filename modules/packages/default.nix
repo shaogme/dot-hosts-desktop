@@ -111,7 +111,7 @@ in
           lsof
           pciutils
           usbutils
-          nvtopPackages.amd
+          nvtop
         ];
         description = "系统监控与硬件诊断工具包列表。";
       };
