@@ -637,6 +637,7 @@ fi
 | **Firefox** | Wayland, Media, Tarball, Mozilla API 模板 | [`firefox/default.nix`](./firefox/default.nix) · [`firefox/package.nix`](./firefox/package.nix) | [`firefox/update.sh`](./firefox/update.sh) |
 | **Clash Verge Rev** | WebKitGTK, GTK3, GitHub Release 依赖 | [`clash-verge/default.nix`](./clash-verge/default.nix) · [`clash-verge/package.nix`](./clash-verge/package.nix) | *(标准 npins 托管)* |
 | **v2rayN** | .NET CoreCLR, Avalonia, GitHub Release 依赖 | [`v2rayn/default.nix`](./v2rayn/default.nix) · [`v2rayn/package.nix`](./v2rayn/package.nix) | *(标准 npins 托管)* |
+| **ChatGPT Desktop** | Wayland、私有 Nix Store、开发工具与显式项目授权 | [使用指南](./chatgpt/README.md) · [package.nix](./chatgpt/package.nix) | [update.sh](./chatgpt/update.sh) |
 | **Visual Studio Code** | Electron, Media, 官方重定向 | [`vscode/default.nix`](./vscode/default.nix) · [`vscode/package.nix`](./vscode/package.nix) | *(npins MutableUrl 原生托管)* |
 | **Visual Studio Code Insiders** | Electron, Media, 官方重定向 | [`vscode-insiders/default.nix`](./vscode-insiders/default.nix) · [`vscode-insiders/package.nix`](./vscode-insiders/package.nix) | *(npins MutableUrl 原生托管)* |
 | **Microsoft Edge** | Chromium/Electron, Media, 微软 APT 源 Packages.gz 解析 | [`microsoft-edge/default.nix`](./microsoft-edge/default.nix) · [`microsoft-edge/package.nix`](./microsoft-edge/package.nix) | [`microsoft-edge/update.sh`](./microsoft-edge/update.sh) |

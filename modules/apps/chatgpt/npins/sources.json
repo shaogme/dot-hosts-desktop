@@ -1,0 +1,12 @@
+{
+  "pins": {
+    "chatgpt": {
+      "type": "Url",
+      "url": "https://persistent.oaistatic.com/codex-app-prod/linux/arch/26.1212.21740/x86_64/chatgpt-bin-26.1212.21740-1-x86_64.pkg.tar.zst",
+      "unpack": false,
+      "hash": "sha256-uJl7krrW4myVW7Iq+3VhfyfUnhuqyKlQJSqMRPskpwY=",
+      "frozen": true
+    }
+  },
+  "version": 8
+}

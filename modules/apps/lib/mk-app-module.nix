@@ -8,7 +8,7 @@
   extraConfig ? (cfg: { }),
 }:
 
-{ config, pkgs, lib, ... }:
+{ config, pkgs, lib, options ? null, ... }:
 
 with lib;
 
@@ -96,9 +96,9 @@ in
         gid = 1992;
       };
     }
-    (mkIf (cfg.windowRules != [ ] && config ? desktop && config.desktop ? windowManager && config.desktop.windowManager ? niri) {
+    (optionalAttrs (options == null || options ? desktop.windowManager.niri.extraRules) (mkIf (cfg.windowRules != [ ]) {
       desktop.windowManager.niri.extraRules = cfg.windowRules;
-    })
+    }))
     (extraConfig cfg)
   ]);
 }
