@@ -2,6 +2,7 @@
   pkgs,
   lib ? pkgs.lib,
   workspaceDirs ? [ ],
+  fontConfigDir ? null,
 }:
 let
   pin = (import ./npins).chatgpt;
@@ -56,6 +57,7 @@ let
       fhs
       tools
       workspaceDirs
+      fontConfigDir
       ;
   };
 in

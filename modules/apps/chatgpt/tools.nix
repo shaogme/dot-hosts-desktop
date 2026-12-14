@@ -5,6 +5,7 @@ pkgs: [
   pkgs.bashInteractive
   pkgs.coreutils
   pkgs.which
+  pkgs.fontconfig.bin
   pkgs.findutils
   pkgs.python3
   pkgs.uv

@@ -10,6 +10,7 @@
           args
           // {
             inherit (config.desktop.apps.chatgpt) workspaceDirs;
+            fontConfigDir = config.environment.etc.fonts.source or null;
           }
         );
       extraOptions.workspaceDirs = lib.mkOption {

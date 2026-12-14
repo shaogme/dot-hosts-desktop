@@ -5,6 +5,9 @@ let
   module = ../modules/apps/chatgpt;
   settings = {
     imports = [ module ];
+    fonts.packages = [ pkgs.dejavu_fonts ];
+    fonts.fontconfig.enable = true;
+    fonts.fontconfig.defaultFonts.sansSerif = [ "DejaVu Serif" ];
     desktop.apps.chatgpt = {
       enable = true;
       workspaceDirs = [ "Projects" ];
@@ -20,6 +23,7 @@ in
 {
   static =
     assert cfg.enable;
+    assert eval.config.fonts.fontconfig.defaultFonts.sansSerif == [ "DejaVu Serif" ];
     assert builtins.elem cfg.package eval.config.environment.systemPackages;
     assert cfg.workspaceDirs == [ "Projects" ];
     cfg.package.drvPath;
@@ -44,6 +48,7 @@ in
       sandbox("test ! -e /home/alice/secret; test ! -S /nix/var/nix/daemon-socket/socket; test ! -e /run/current-system; touch Projects/shared; touch ~/.private")
       machine.succeed("test -f /home/alice/Projects/shared && test ! -e /home/alice/.private")
       sandbox("test -f ~/.private; for t in nix python3 node rg rustup curl wget; do command -v $t; done; nix store info; nix store gc")
+      sandbox("test \"$(fc-match -f %{family} sans-serif)\" = 'DejaVu Serif'; test -r \"$(fc-match -f %{file} sans-serif)\"")
       sandbox("node --version; python3 --version; nix --version")
       machine.succeed("cp ${./chatgpt-runtime.sh} /home/alice/Projects/check.sh")
       sandbox("bash Projects/check.sh")

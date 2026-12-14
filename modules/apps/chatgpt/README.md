@@ -19,7 +19,9 @@ desktop.apps.chatgpt = {
 | `~/.sandboxes/chatgpt-nix/workspace` | `/workspace` | 默认工作区 |
 | `~/Projects/example`（如上授权） | `/workspace/Projects/example` | 与宿主实时共享，删除也会同步 |
 
-首次启动额外占用约 6.4 GiB（另计镜像和构建产物）。启动器以独立、无网络的 Bubblewrap 进程读取宿主 Store 和构建时生成的闭包注册清单，在内存中重建源数据库。仅从该清单复制本地可信闭包时使用 `--no-check-sigs`。再次启动会复用已有路径。桌面进程只挂载私有 Store，当前版本由 `/nix/var/nix/gcroots/chatgpt` 保留。不要在旧版本仍运行时清理旧闭包。
+桌面应用和 Shell 会将 NixOS 系统级 Fontconfig 配置及其引用的字体复制到私有 Store，沿用系统默认字体和回退规则。修改系统字体并切换配置后，完全退出并重新启动应用即可生效。不会读取宿主用户 HOME 下的字体或配置。系统未提供 Fontconfig 配置时使用内置后备字体。可运行 `chatgpt-shell -c "fc-match sans-serif"` 检查匹配结果。
+
+首次启动额外占用空间随系统字体大小变化，原内置字体配置约为 6.4 GiB（另计镜像和构建产物）。启动器以独立、无网络的 Bubblewrap 进程读取宿主 Store 和构建时生成的闭包注册清单，在内存中重建源数据库。仅从该清单复制本地可信闭包时使用 `--no-check-sigs`。再次启动会复用已有路径。桌面进程只挂载私有 Store，当前版本由 `/nix/var/nix/gcroots/chatgpt` 保留。不要在旧版本仍运行时清理旧闭包。
 
 运行环境复用 Electron FHS 文件树，保留上游 ELF 和相对库搜索路径。启动时在私有 /etc 生成 ld.so.cache。允许网络（包括宿主回环地址），桌面端可访问 Wayland、DRM 渲染节点和通过代理过滤的桌面 Portal。未直通宿主 Nix daemon、SSH Agent、系统总线、输入设备和音频服务。内层单用户 Nix 默认为 `sandbox = true`、`sandbox-fallback = false`。宿主需支持嵌套用户命名空间。单用户可自行覆盖配置，因此仍需审查运行的代码。应用自行下载的运行时不在安装包的 npins 锁定范围内。
 
