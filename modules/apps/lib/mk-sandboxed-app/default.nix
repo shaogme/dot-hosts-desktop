@@ -88,6 +88,8 @@ let
           ])
         else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "ibus" then
           fhsBasesLib.extend appFhsBase (p: [ p.ibus ])
+        else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx-ibus" then
+          fhsBasesLib.extend appFhsBase (p: [ p.fcitx5-gtk p.ibus ])
         else
           appFhsBase;
 

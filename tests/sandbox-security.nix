@@ -42,6 +42,9 @@ let
     };
   };
   crossPlan = crossDomain.desktop.apps.vscode.package.plans.app.run;
+  onlyofficeHybrid = (evaluate {
+    desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-ibus";
+  }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
 in
 assert builtins.length (builtins.attrNames plans) == 16;
 assert builtins.deepSeq plans (lib.all lib.id (lib.mapAttrsToList inspect plans));
@@ -69,6 +72,13 @@ assert rejectProxy { grants.f = file // { target = "/tmp"; }; };
 assert rejectProxy { grants."../x" = file; };
 assert lib.all (home: rejectProxy { grants.f = file // { source = { inherit home; }; }; })
   [ "/data" "." "foo/../a" "a//b" ".sandboxes/qq" ".ssh/key" "bad\nname" "$HOME/file" ];
+assert onlyofficeHybrid.permissions.inputMethod == "fcitx-ibus";
+assert onlyofficeHybrid.environment.QT_IM_MODULE == "ibus";
+assert onlyofficeHybrid.environment.GTK_IM_MODULE == "fcitx";
+assert onlyofficeHybrid.environment.XMODIFIERS == "@im=fcitx";
+assert onlyofficeHybrid.environment ? GTK_IM_MODULE_FILE;
+assert lib.any (rule: lib.hasInfix "org.fcitx.Fcitx5" rule) onlyofficeHybrid.services.inputMethod;
+assert lib.any (rule: lib.hasInfix "org.freedesktop.IBus" rule) onlyofficeHybrid.services.inputMethod;
 assert reject "vscode" { desktop.apps.vscode.entries.app.grants = {
   first = project; second = project // { source.home = "Projects"; };
 }; };

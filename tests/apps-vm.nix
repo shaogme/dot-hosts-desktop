@@ -11,7 +11,10 @@ let
   '';
   probe = id: entries: extraSettings:
     let
-      package = import (../modules/apps + "/${id}/package.nix") { inherit pkgs; };
+      settings = { inherit entries; bypassGid = 1992;
+        roots.disk = "/mnt/disk"; devices.disk = "254:99";
+      } // extraSettings;
+      package = import (../modules/apps + "/${id}/package.nix") { inherit pkgs settings; };
       test = pkgs.writeShellScript "${id}-probe" ''
         set -eu
         ${pkgs.python3}/bin/python3 -I ${./apps-probe.py} ${id} "$@"
@@ -34,9 +37,7 @@ let
     in (import ../modules/apps/lib/managed.nix {
       inherit pkgs lib id;
       inherit (package) fhs;
-      settings = { inherit entries; bypassGid = 1992;
-        roots.disk = "/mnt/disk"; devices.disk = "254:99";
-      } // extraSettings;
+      inherit settings;
       command = _: [ (toString test) ];
       cwd = "/home/app";
       inherit selector;
@@ -55,9 +56,12 @@ let
   archive = probe "peazip" { app.grants.out = {
     purpose = "output"; mode = "rw"; source.home = "Output"; reason = "extract";
   }; } { };
-  office = probe "onlyoffice" { app.grants.work = {
-    purpose = "work"; mode = "rw"; source.home = "Work"; reason = "save";
-  }; } { };
+  office = probe "onlyoffice" {
+    app.inputMethod = "fcitx-ibus";
+    app.grants.work = {
+      purpose = "work"; mode = "rw"; source.home = "Work"; reason = "save";
+    };
+  } { };
   overlapping = probe "clash-verge" { app.grants.local = {
     purpose = "import"; mode = "ro"; source.home = "Overlap/first"; reason = "VM test";
   }; } {

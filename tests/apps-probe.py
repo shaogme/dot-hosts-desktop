@@ -10,7 +10,9 @@ home = Path.home()
 assert home == Path("/home/app")
 assert os.getuid() == 1234
 assert (Path("/run/user/1234").stat().st_mode & 0o777) == 0o700
-assert not {"SSH_AUTH_SOCK", "HTTP_PROXY", "DBUS_SESSION_BUS_ADDRESS"} & os.environ.keys()
+assert not {"SSH_AUTH_SOCK", "HTTP_PROXY"} & os.environ.keys()
+assert os.environ.get("DBUS_SESSION_BUS_ADDRESS") in (
+    None, f"unix:path=/run/user/{os.getuid()}/bus")
 assert not Path("/proc/self/fd/9").exists()
 assert "CapEff:\t0000000000000000" in Path("/proc/self/status").read_text()
 assert "NoNewPrivs:\t1" in Path("/proc/self/status").read_text()
@@ -20,10 +22,22 @@ for path in ["/home/alice", "/mnt", "/media", "/data", "/run/media", "/dev/shm",
              "/home/app/Downloads", "/home/app/下载"]:
     marker = Path(path, "marker")
     assert not marker.exists() and not os.access(marker, os.W_OK)
-for path in ["/run/user/1234/bus", "/run/dbus/system_bus_socket", "/dev/dri", "/sys",
+for path in ["/run/dbus/system_bus_socket", "/dev/dri", "/sys",
              "/home/alice/.sandboxes", "/nix/var/nix/daemon-socket/socket"]:
     assert not Path(path).exists()
+if "DBUS_SESSION_BUS_ADDRESS" in os.environ:
+    assert Path("/run/user/1234/bus").exists()
+else:
+    assert not Path("/run/user/1234/bus").exists()
 if action == "office":
+    assert os.environ["QT_IM_MODULE"] == "ibus"
+    assert os.environ["GTK_IM_MODULE"] == "fcitx"
+    assert os.environ["XMODIFIERS"] == "@im=fcitx"
+    assert os.environ["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path=/run/user/{os.getuid()}/bus"
+    im_cache = Path(os.environ["GTK_IM_MODULE_FILE"])
+    assert "fcitx" in im_cache.read_text()
+    assert "im-fcitx5.so" in im_cache.read_text()
+    assert Path("/usr/lib64/gtk-3.0/3.0.0/immodules/im-fcitx5.so").exists()
     dest = Path("/grants/work/document")
     dest.write_text("before")
     tmp = dest.with_suffix(".tmp")

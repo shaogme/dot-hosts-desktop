@@ -8,7 +8,7 @@
   entries.app = {
     required.display = "x11";
     optional.graphics = [ "render" ];
-    optional.inputMethod = [ "fcitx" "ibus" ];
+    optional.inputMethod = [ "fcitx" "ibus" "fcitx-ibus" ];
     optional.files.import = {
       kind = "file";
       modes = [ "ro" ];
