@@ -3,16 +3,25 @@
 let
   graphics = enabled: lib.mkIf enabled (lib.mkDefault "render");
 
-  defaultApp = enabled: appEntries: {
-    enable = lib.mkDefault true;
-    entries.app = appEntries // {
+  appEntryDefaults = enabled: appEntries: {
+    entries.app = (lib.optionalAttrs enabled appEntries) // {
       graphics = graphics enabled;
     };
   };
 
-  graphicsApp = enabled: {
-    entries.app.graphics = graphics enabled;
+  defaultApp = enabled: appEntries: (appEntryDefaults enabled appEntries) // {
+    enable = lib.mkDefault true;
   };
+
+  notificationImeApp = enabled: defaultApp enabled {
+    notifications = lib.mkDefault "notify";
+    inputMethod = lib.mkDefault "fcitx";
+  };
+
+  inputMethodApp = enabled: defaultApp enabled {
+    inputMethod = lib.mkDefault "fcitx";
+  };
+
 in
 {
   desktop.apps = {
@@ -24,13 +33,13 @@ in
       route = lib.mkIf config.services.socks-tun.enable (lib.mkDefault "bypass");
     };
 
-    firefox-developer-edition = defaultApp config.desktop.apps.firefox-developer-edition.enable { };
-    wechat = defaultApp config.desktop.apps.wechat.enable { };
-    qq = defaultApp config.desktop.apps.qq.enable { };
-    vscode-insiders = defaultApp config.desktop.apps.vscode-insiders.enable { };
-    microsoft-edge = defaultApp config.desktop.apps.microsoft-edge.enable { };
+    firefox-developer-edition = notificationImeApp config.desktop.apps.firefox-developer-edition.enable;
+    wechat = notificationImeApp config.desktop.apps.wechat.enable;
+    qq = notificationImeApp config.desktop.apps.qq.enable;
+    vscode-insiders = inputMethodApp config.desktop.apps.vscode-insiders.enable;
+    microsoft-edge = notificationImeApp config.desktop.apps.microsoft-edge.enable;
     wine = defaultApp config.desktop.apps.wine.enable { };
-    telegram-desktop = defaultApp config.desktop.apps.telegram-desktop.enable { };
+    telegram-desktop = notificationImeApp config.desktop.apps.telegram-desktop.enable;
     peazip = defaultApp config.desktop.apps.peazip.enable { };
 
     # Steam 和 ChatGPT 主入口已在各自策略中要求 graphics = "render"。
@@ -38,14 +47,29 @@ in
     chatgpt = {
       enable = lib.mkDefault true;
       entries = {
+        app = {
+          notifications = lib.mkDefault "notify";
+          inputMethod = lib.mkDefault "fcitx";
+        };
         container.enable = lib.mkDefault true;
         vm.enable = lib.mkDefault true;
       };
     };
 
-    # 这些应用由主机配置启用；这里只为已启用的入口补上默认 GPU 权限。
-    onlyoffice = graphicsApp config.desktop.apps.onlyoffice.enable;
-    firefox = graphicsApp config.desktop.apps.firefox.enable;
-    vscode = graphicsApp config.desktop.apps.vscode.enable;
+    # 这些应用由主机配置启用；这里只为已启用的入口补上常用权限默认值。
+    onlyoffice = appEntryDefaults config.desktop.apps.onlyoffice.enable {
+      inputMethod = lib.mkDefault "fcitx";
+    };
+    firefox = appEntryDefaults config.desktop.apps.firefox.enable {
+      notifications = lib.mkDefault "notify";
+      inputMethod = lib.mkDefault "fcitx";
+    };
+    microsoft-edge-dev = appEntryDefaults config.desktop.apps.microsoft-edge-dev.enable {
+      notifications = lib.mkDefault "notify";
+      inputMethod = lib.mkDefault "fcitx";
+    };
+    vscode = appEntryDefaults config.desktop.apps.vscode.enable {
+      inputMethod = lib.mkDefault "fcitx";
+    };
   };
 }

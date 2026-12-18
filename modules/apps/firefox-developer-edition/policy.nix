@@ -10,6 +10,8 @@
     required.audio = "pulse";
     required.nested = "user";
     optional.graphics = [ "render" ];
+    optional.notifications = [ "notify" ];
+    optional.inputMethod = [ "fcitx" ];
     optional.files.download = {
       kind = "directory";
       modes = [ "rw" ];
@@ -19,6 +21,8 @@
     reasons."audio" = "媒体播放或通话，可能录音";
     reasons."nested" = "内部沙箱或隔离构建";
     reasons."graphics" = "GPU 加速网页渲染";
+    reasons."notifications" = "网页通知";
+    reasons."inputMethod" = "Fcitx 中文输入上下文";
     reasons."files.download" = "独立下载目录";
     schemes = [
       "http"

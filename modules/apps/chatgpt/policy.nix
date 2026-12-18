@@ -8,6 +8,8 @@
     required.graphics = "render";
     required.portal = "desktop";
     required.seccomp = "development";
+    optional.notifications = [ "notify" ];
+    optional.inputMethod = [ "fcitx" ];
     optional.files.project = {
       kind = "directory";
       modes = [
@@ -21,6 +23,8 @@
     reasons."graphics" = "GPU 加速渲染";
     reasons."portal" = "桌面设置读取";
     reasons."seccomp" = "限制开发进程的内核调用";
+    reasons."notifications" = "接收应用通知";
+    reasons."inputMethod" = "Fcitx 中文输入上下文";
     reasons."files.project" = "编辑指定项目";
     schemes = [ "codex" ];
   };

@@ -69,7 +69,7 @@ let
 
       extraBuildCommands = typesLib.resolveExtraBuildCommands { inherit fhsExtraCommands; };
 
-      effectiveFhsBase =
+      appFhsBase =
         if extraPkgs == null then fhsBase
         else
           let
@@ -79,6 +79,15 @@ let
               else throw "mkSandboxedApp: extraPkgs 必须是列表或函数 (pkgs: [ ... ])";
           in
           fhsBasesLib.extend fhsBase extraFn;
+      effectiveFhsBase =
+        if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx" then
+          fhsBasesLib.extend appFhsBase (p: [
+            p.fcitx5-gtk
+            p.libsForQt5.fcitx5-qt
+            p.qt6Packages.fcitx5-qt
+          ])
+        else
+          appFhsBase;
 
       fhs = fhsEnvLib.mkFhsEnv {
         inherit pname extraBuildCommands multiArch multiPkgs includeClosures;

@@ -40,7 +40,7 @@
 
 公共策略编译器 [lib/policy.nix](./lib/policy.nix) 定义权限维度和校验逻辑；每个应用目录下的 `policy.nix` 声明入口、必需权限、可选权限、文件用途和状态目录。NixOS 选项由 [mk-app-module.nix](./lib/mk-app-module.nix) 暴露为 `desktop.apps.<模块 ID>.entries.<入口>`。
 
-普通应用启用时，其主入口使用策略声明的必需权限；`optIn = true` 的入口默认关闭。可选权限必须显式选择。入口选项的值是策略列出的单个值，例如 `network = "host"`，不是列表。
+普通应用启用时，其主入口使用策略声明的必需权限；`optIn = true` 的入口默认关闭。可选权限默认关闭；基础配置可通过 `config/apps/default.nix` 用 `lib.mkDefault` 为常用功能选择默认值，主机配置仍可覆盖。入口选项的值是策略列出的单个值，例如 `network = "host"`，不是列表。
 
 ### 权限值
 
@@ -55,7 +55,7 @@
 | `nested` | `user` | 允许沙箱进程再创建用户命名空间，供 Chromium、容器等使用。 |
 | `portal` | `desktop` | 通过 D-Bus 代理开放桌面 Portal 的设置读取方法。 |
 | `notifications` | `notify` | 通过 D-Bus 代理开放通知发送方法。 |
-| `inputMethod` | `fcitx` | 通过 D-Bus 代理开放 Fcitx 输入上下文方法。 |
+| `inputMethod` | `fcitx` | 通过 D-Bus 代理开放 Fcitx 输入上下文方法，并在获授入口的 FHS 环境中加入 GTK、Qt 5 和 Qt 6 客户端模块。 |
 | `seccomp` | `development` | 加载开发工具使用的 seccomp 规则。 |
 | `cgroup` | `read` | 只读挂载 cgroup 信息。 |
 | `kvm` | `device` | 挂载 `/dev/kvm`。 |
@@ -68,25 +68,25 @@
 
 | 模块 ID / 入口 | 默认必需权限 | 可选权限及文件用途 |
 | --- | --- | --- |
-| `chatgpt.app` | Wayland、宿主网络、嵌套用户命名空间、渲染设备、Portal、开发 seccomp | `files.project`：目录，ro/rw |
+| `chatgpt.app` | Wayland、宿主网络、嵌套用户命名空间、渲染设备、Portal、开发 seccomp | 默认选择通知、Fcitx；`files.project`：目录，ro/rw |
 | `chatgpt.shell` | 宿主网络、嵌套用户命名空间、开发 seccomp | `files.project`：目录，ro/rw；与 `app` 共用状态和完全相同的授权 |
 | `chatgpt.container`（opt-in） | 宿主网络、嵌套用户命名空间、开发 seccomp、只读 cgroup、TUN | 默认无文件用途 |
 | `chatgpt.vm`（opt-in） | 开发 seccomp、KVM | 默认无文件用途 |
 | `clash-verge.app` | Wayland、宿主网络 | GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
-| `firefox.app`、`firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | GPU 渲染；`files.download`：rw 目录 |
-| `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | GPU 渲染；`files.download`：rw 目录 |
-| `onlyoffice.app` | X11 | GPU 渲染；`files.import`：只读文件；`files.work`：ro/rw 目录 |
+| `firefox.app`、`firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录 |
+| `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录 |
+| `onlyoffice.app` | X11 | 默认选择 GPU 渲染、Fcitx；`files.import`：只读文件；`files.work`：ro/rw 目录 |
 | `peazip.app` | X11 | GPU 渲染；`files.import`：只读文件；`files.output`：rw 目录 |
-| `qq.app` | Wayland、宿主网络、嵌套用户命名空间 | GPU 渲染；Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
+| `qq.app` | Wayland、宿主网络、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录 |
 | `steam.app`（opt-in） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 游戏手柄；`files.library`：rw 目录 |
 | `steam.steam-run`（opt-in） | 无 | 无 |
-| `telegram-desktop.app` | Wayland、宿主网络 | GPU 渲染；Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
+| `telegram-desktop.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录 |
 | `v2rayn.app` | X11、宿主网络 | GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
-| `vscode.app`、`vscode-insiders.app` | Wayland、嵌套用户命名空间 | GPU 渲染；宿主网络；`files.project`：ro/rw 目录 |
-| `wechat.app` | X11、宿主网络 | GPU 渲染；Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
+| `vscode.app`、`vscode-insiders.app` | Wayland、嵌套用户命名空间 | 默认选择 GPU 渲染、Fcitx；宿主网络；`files.project`：ro/rw 目录 |
+| `wechat.app` | X11、宿主网络 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录 |
 | `wine.app` | X11 | 渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
 
-启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"`。这会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"`；ChatGPT、QQ、微信、Telegram Desktop、Firefox、Firefox Developer Edition、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；VS Code、VS Code Insiders 与 ONLYOFFICE 默认选择 Fcitx。这些值使用 `lib.mkDefault`，可由主机配置覆盖。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
 
 
 ### 授予可选权限和文件路径

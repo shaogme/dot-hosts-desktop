@@ -121,6 +121,7 @@ let
       }
       // lib.optionalAttrs (p ? audio) { PULSE_SERVER = "unix:${runtime}/pulse/native"; }
       // lib.optionalAttrs (p ? inputMethod) {
+        XMODIFIERS = "@im=fcitx";
         QT_IM_MODULE = "fcitx";
         GTK_IM_MODULE = "fcitx";
       }
