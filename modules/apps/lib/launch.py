@@ -346,6 +346,24 @@ class Session:
             require(match, "local DISPLAY required")
             number = match[1]
 
+        xauth_content = None
+        if permissions.get("display") == "x11":
+            xauth_path = os.environ.get("XAUTHORITY")
+            if xauth_path:
+                try:
+                    xauth_content = xauthority(xauth_path, number)
+                except FileNotFoundError as error:
+                    raise ValueError(f"XAUTHORITY file not found: {xauth_path}") from error
+            else:
+                try:
+                    xauth_content = xauthority(self.home + "/.Xauthority", number)
+                except FileNotFoundError:
+                    # Some rootless Xwayland servers, including Niri's
+                    # xwayland-satellite integration, do not use an auth file.
+                    # In that case the X11 display grant is provided by the
+                    # display socket itself.
+                    pass
+
         def expand(value):
             return value.replace("@uid@", uid).replace("@number@", number).replace("@display@", display)
 
@@ -356,6 +374,8 @@ class Session:
         if "nested" not in permissions:
             args.append("--disable-userns")
         for key, value in plan["environment"].items():
+            if key == "XAUTHORITY" and xauth_content is None:
+                continue
             args.extend(["--setenv", key, expand(value)])
         pinned_grants = self.check_grant_conflicts(plan)
         passed = []
@@ -415,7 +435,9 @@ class Session:
                 elif src == "group":
                     content = f"{user}:x:{os.getegid()}:\n".encode()
                 elif src == "xauth":
-                    content = xauthority(os.environ.get("XAUTHORITY", self.home + "/.Xauthority"), number)
+                    if xauth_content is None:
+                        continue
+                    content = xauth_content
                 elif src in ("hosts", "resolv.conf"):
                     content = Path("/etc", src).read_bytes()
                 else:
