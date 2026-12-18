@@ -112,14 +112,25 @@ def graphics_sysfs_mount(args, device_fd, bind, *, sys_root="/sys", open_directo
     link_target = os.path.relpath(node_target, "/sys/dev/char")
 
     # libdrm resolves the PCI subsystem and driver symlinks while identifying
-    # the node. Empty target directories suffice; the host bus tree stays hidden.
+    # the node. pciutils also scans /sys/bus/pci/devices, so expose one GPU link.
     placeholder_dirs = set()
+    pci_device_link = None
     for name in ("subsystem", "driver"):
         link = os.path.join(physical_path, name)
         if os.path.islink(link):
             resolved = os.path.realpath(link)
             if under(resolved, os.path.join(sys_root, "bus")):
                 placeholder_dirs.add("/sys/" + os.path.relpath(resolved, sys_root))
+                if name == "subsystem" and resolved == os.path.join(sys_root, "bus", "pci"):
+                    bdf = os.path.basename(physical_path)
+                    require(re.fullmatch(r"[0-9a-fA-F]{4,}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]", bdf),
+                            "invalid PCI device name in DRM sysfs")
+                    pci_devices = "/sys/bus/pci/devices"
+                    placeholder_dirs.add(pci_devices)
+                    pci_device_link = (
+                        os.path.relpath(physical_target, pci_devices),
+                        f"{pci_devices}/{bdf}",
+                    )
 
     dirs = {
         "/sys/dev", "/sys/dev/char", "/sys/devices", physical_target,
@@ -139,6 +150,8 @@ def graphics_sysfs_mount(args, device_fd, bind, *, sys_root="/sys", open_directo
     physical_fd = open_directory(physical_path)
     bind(physical_fd, physical_target, "ro")
     args.extend(["--symlink", link_target, f"/sys/dev/char/{major}:{minor}"])
+    if pci_device_link is not None:
+        args.extend(["--symlink", *pci_device_link])
 
 
 def check_tree(fd):

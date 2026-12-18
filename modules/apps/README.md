@@ -86,7 +86,7 @@
 | `wechat.app` | X11、宿主网络 | GPU 渲染；Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
 | `wine.app` | X11 | 渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
 
-启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"`。这会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及识别驱动所需的空总线目录；不会暴露整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"`。这会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
 
 
 ### 授予可选权限和文件路径

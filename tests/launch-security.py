@@ -97,7 +97,9 @@ with tempfile.TemporaryDirectory(prefix="app chooser ") as directory:
     assert args[:2] == ["--tmpfs", "/sys"]
     assert [item for item in args if item == "/sys/dev/char/1:3"]
     assert ["--symlink", "../../devices/pci0000:00/0000:00:01.0/drm/renderD3",
-            "/sys/dev/char/1:3"] == args[-3:]
+            "/sys/dev/char/1:3"] in [args[i:i + 3] for i in range(len(args) - 2)]
+    assert ["--symlink", "../../../devices/pci0000:00/0000:00:01.0",
+            "/sys/bus/pci/devices/0000:00:01.0"] in [args[i:i + 3] for i in range(len(args) - 2)]
     assert len(binds) == 1 and binds[0][1:] == (
         "/sys/devices/pci0000:00/0000:00:01.0", "ro")
     os.close(drm_fd)
