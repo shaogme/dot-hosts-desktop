@@ -33,6 +33,7 @@ let
     ];
   };
   ca = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+  ibusMachineId = pkgs.writeText "${id}-ibus-machine-id" "${builtins.substring 0 32 (builtins.hashString "sha256" id)}\n";
   record = owner: kind: source: target: access: reason: {
     inherit
       owner
@@ -82,11 +83,19 @@ let
           ];
         }
         // lib.optionalAttrs (p ? inputMethod) {
-          inputMethod = [
-            "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputMethod1.CreateInputContext@/org/freedesktop/portal/inputmethod"
-            "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputContext1.*"
-            "--broadcast=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputContext1.*"
-          ];
+          inputMethod =
+            if p.inputMethod == "ibus" then [
+              "--call=org.freedesktop.IBus=org.freedesktop.IBus.CreateInputContext@/org/freedesktop/IBus"
+              "--call=org.freedesktop.IBus=org.freedesktop.IBus.GlobalEngine@/org/freedesktop/IBus"
+              "--call=org.freedesktop.IBus=org.freedesktop.DBus.Properties.Get@/org/freedesktop/IBus"
+              "--call=org.freedesktop.IBus=org.freedesktop.IBus.InputContext.*@/org/freedesktop/IBus/*"
+              "--broadcast=org.freedesktop.IBus=org.freedesktop.IBus.GlobalEngineChanged@/org/freedesktop/IBus"
+              "--broadcast=org.freedesktop.IBus=org.freedesktop.IBus.InputContext.*@/org/freedesktop/IBus/*"
+            ] else [
+              "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputMethod1.CreateInputContext@/org/freedesktop/portal/inputmethod"
+              "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputContext1.*"
+              "--broadcast=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputContext1.*"
+            ];
         };
       environment = {
         HOME = home;
@@ -122,8 +131,8 @@ let
       // lib.optionalAttrs (p ? audio) { PULSE_SERVER = "unix:${runtime}/pulse/native"; }
       // lib.optionalAttrs (p ? inputMethod) {
         XMODIFIERS = "@im=fcitx";
-        QT_IM_MODULE = "fcitx";
-        GTK_IM_MODULE = "fcitx";
+        QT_IM_MODULE = p.inputMethod;
+        GTK_IM_MODULE = p.inputMethod;
       }
       // lib.optionalAttrs (services != { }) { DBUS_SESSION_BUS_ADDRESS = "unix:path=${runtime}/bus"; }
       // (
@@ -150,6 +159,7 @@ let
           pkgs.cacert
           fonts
         ]
+        ++ lib.optional ((p.inputMethod or null) == "ibus") ibusMachineId
         ++ builtins.attrValues drivers
         ++ [ (builtins.head argv) ];
       };
@@ -175,6 +185,9 @@ let
           (record "baseline" "generated" "group" "/etc/group" "ro" "当前组")
           (record "baseline" "link" ca "/etc/ssl/certs/ca-certificates.crt" "ro" "CA 根证书")
         ]
+        ++ lib.optional ((p.inputMethod or null) == "ibus") (
+          record "baseline" "link" ibusMachineId "/etc/machine-id" "ro" "应用私有 machine-id"
+        )
         ++ map (name: record "baseline" "link" "usr/${name}" "/${name}" "ro" "FHS 兼容链接") [ "bin" "lib" "sbin" "lib32" "lib64" "libexec" ]
         ++ lib.optionals (!private) [
           (temp "${pkgs.glibc}/etc")

@@ -86,6 +86,8 @@ let
             p.libsForQt5.fcitx5-qt
             p.qt6Packages.fcitx5-qt
           ])
+        else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "ibus" then
+          fhsBasesLib.extend appFhsBase (p: [ p.ibus ])
         else
           appFhsBase;
 

@@ -44,6 +44,17 @@ mkSandboxedApp.qtApp {
   # 设置内部依赖库搜索路径，解决 converter 内部依赖库 (如 libUnicodeConverter.so 等) 缺失的问题
   preRunHooks = [
     ''export LD_LIBRARY_PATH="@UNPACKED@/opt/onlyoffice/desktopeditors:@UNPACKED@/opt/onlyoffice/desktopeditors/converter''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"''
+    ''
+      # Qt 5.9's bundled IBus plugin reads the IBus address file and checks
+      # for ibus-daemon before connecting. The sandbox address points to the
+      # filtered session proxy, where Fcitx 5 provides the IBus-compatible API.
+      display_number=''${DISPLAY#:}
+      display_number=''${display_number%%.*}
+      ibus_bus_dir="$XDG_CONFIG_HOME/ibus/bus"
+      mkdir -p "$ibus_bus_dir"
+      printf 'IBUS_ADDRESS=%s\nIBUS_DAEMON_PID=%s\n' "$DBUS_SESSION_BUS_ADDRESS" "$$" \
+        > "$ibus_bus_dir/$(cat /etc/machine-id)-unix-$display_number"
+    ''
   ];
 
   env = {

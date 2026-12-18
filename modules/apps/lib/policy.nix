@@ -14,7 +14,7 @@ let
     nested = [ "user" ];
     portal = [ "desktop" ];
     notifications = [ "notify" ];
-    inputMethod = [ "fcitx" ];
+    inputMethod = [ "fcitx" "ibus" ];
     seccomp = [ "development" ];
     cgroup = [ "read" ];
     kvm = [ "device" ];

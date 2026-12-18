@@ -58,7 +58,7 @@ in
 
     # 这些应用由主机配置启用；这里只为已启用的入口补上常用权限默认值。
     onlyoffice = appEntryDefaults config.desktop.apps.onlyoffice.enable {
-      inputMethod = lib.mkDefault "fcitx";
+      inputMethod = lib.mkDefault "ibus";
     };
     firefox = appEntryDefaults config.desktop.apps.firefox.enable {
       notifications = lib.mkDefault "notify";
