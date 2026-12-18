@@ -2,6 +2,8 @@
 
 rec {
   mkDesktopItem = { pname, binaryName, desktop ? { } }:
+    assert lib.all (exec: builtins.head (lib.splitString " " exec) == binaryName)
+      ([ (desktop.exec or binaryName) ] ++ map (action: action.exec) (lib.attrValues (desktop.actions or {})));
     pkgs.makeDesktopItem ({
       name = pname;
       desktopName = desktop.desktopName or pname;
@@ -156,7 +158,7 @@ rec {
     , windowRules ? [ ]
     , unpacked
     , fhs
-    , appMeta
+    , plans
     }:
     pkgs.symlinkJoin {
       name = "${pname}-${version}";
@@ -166,7 +168,7 @@ rec {
         ++ lib.optionals (aliasesDrv != null) [ aliasesDrv ];
       postBuild = lib.concatStringsSep "\n" (map toString postBuildHooks);
       passthru = {
-        inherit unpacked fhs windowRules appMeta;
+        inherit unpacked fhs windowRules plans;
       };
     };
 }

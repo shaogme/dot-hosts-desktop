@@ -190,5 +190,6 @@ let
 in
 allTests // themeCoverage // {
   __themeVariants = themeVariantDefs;
+  appsVM = import ./apps-vm.nix { pkgs = variantPkgs; };
   inherit sandboxSecurityCheck dependencyManagementCheck;
 }

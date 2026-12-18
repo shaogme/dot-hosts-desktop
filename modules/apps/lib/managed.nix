@@ -1,0 +1,332 @@
+{
+  pkgs,
+  lib,
+  id,
+  settings,
+  fhs,
+  command,
+  cwd,
+  selector ? pkgs.zenity,
+  env ? { },
+  filter ? null,
+  wineAliases ? [ ],
+}:
+let
+  policies = (import ./policy.nix { inherit lib; }).compile id settings;
+  globalGrants = lib.concatMap (appId:
+    let entries = settings.globalActive.${appId}; in
+    lib.concatMap (entryName:
+      let entryPolicy = entries.${entryName}; in
+      lib.mapAttrsToList (grantName: source: {
+        id = "${appId}.${entryName}.${grantName}";
+        domain = entryPolicy.domain;
+        inherit source;
+      }) (entryPolicy.grants or { })
+    ) (builtins.attrNames entries)
+  ) (builtins.attrNames (settings.globalActive or { }));
+  private = id == "chatgpt";
+  fonts = pkgs.makeFontsConf {
+    fontDirectories = [
+      pkgs.dejavu_fonts
+      pkgs.noto-fonts-cjk-sans
+      pkgs.noto-fonts-color-emoji
+    ];
+  };
+  ca = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+  record = owner: kind: source: target: access: reason: {
+    inherit
+      owner
+      kind
+      source
+      target
+      access
+      reason
+      ;
+    id = "${owner}:${target}";
+    presence = "required";
+  };
+  temp = path: record "baseline" "tmpfs" null path "rw" "私有临时空间";
+  volume = source: target: record "state" "volume" source target "rw" "持久化私有状态";
+  base = [
+    (temp "/tmp")
+    (temp "/run")
+    (temp "/etc")
+    (temp "/var/tmp")
+    (record "baseline" "kernel" "proc" "/proc" "rw" "私有进程视图")
+    (record "baseline" "kernel" "dev" "/dev" "rw" "最小设备集")
+    (temp "/dev/shm")
+  ];
+  phases =
+    entry: policy:
+    let
+      inherit (policy) domain permissions reasons;
+      p = permissions;
+      display = p.display or null;
+      home = if private then "/home/chatgpt" else "/home/app";
+      store = "${domain}-nix";
+      runtime = "/run/user/@uid@";
+      drivers =
+        lib.optionalAttrs (p ? graphics) { "/run/opengl-driver" = toString pkgs.mesa; }
+        // lib.optionalAttrs (p ? drivers32) {
+          "/run/opengl-driver-32" = toString pkgs.pkgsi686Linux.mesa;
+        };
+      services =
+        lib.optionalAttrs (p ? portal) {
+          portal = [
+            "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.Read@/org/freedesktop/portal/desktop"
+          ];
+        }
+        // lib.optionalAttrs (p ? notifications) {
+          notifications = [
+            "--call=org.freedesktop.Notifications=org.freedesktop.Notifications.Notify@/org/freedesktop/Notifications"
+          ];
+        }
+        // lib.optionalAttrs (p ? inputMethod) {
+          inputMethod = [
+            "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputMethod1.CreateInputContext@/org/freedesktop/portal/inputmethod"
+            "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputContext1.*"
+            "--broadcast=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputContext1.*"
+          ];
+        };
+      environment = {
+        HOME = home;
+        USER = if private then "chatgpt" else "app";
+        PATH = "/usr/bin:/usr/sbin";
+        LANG = "C.UTF-8";
+        TZ = "UTC";
+        XDG_RUNTIME_DIR = runtime;
+        XDG_DATA_HOME = "${home}/.local/share";
+        XDG_CONFIG_HOME = "${home}/.config";
+        XDG_CACHE_HOME = "${home}/.cache";
+        XDG_DATA_DIRS = lib.concatStringsSep ":" (
+          [ "/usr/share" ] ++ map (d: "${d}/share") (builtins.attrNames drivers)
+        );
+        SSL_CERT_FILE = ca;
+      }
+      // lib.optionalAttrs (!private) { FONTCONFIG_FILE = toString fonts; }
+      // lib.optionalAttrs (display == "wayland") {
+        WAYLAND_DISPLAY = "wayland-0";
+        XDG_SESSION_TYPE = "wayland";
+        GDK_BACKEND = "wayland";
+        QT_QPA_PLATFORM = "wayland";
+        ELECTRON_OZONE_PLATFORM_HINT = "wayland";
+        NIXOS_OZONE_WL = "1";
+      }
+      // lib.optionalAttrs (display == "x11") {
+        DISPLAY = "@display@";
+        XDG_SESSION_TYPE = "x11";
+        XAUTHORITY = "${runtime}/Xauthority";
+        GDK_BACKEND = "x11";
+        QT_QPA_PLATFORM = "xcb";
+      }
+      // lib.optionalAttrs (p ? audio) { PULSE_SERVER = "unix:${runtime}/pulse/native"; }
+      // lib.optionalAttrs (p ? inputMethod) {
+        QT_IM_MODULE = "fcitx";
+        GTK_IM_MODULE = "fcitx";
+      }
+      // lib.optionalAttrs (services != { }) { DBUS_SESSION_BUS_ADDRESS = "unix:path=${runtime}/bus"; }
+      // (
+        if p ? graphics then
+          {
+            LIBGL_DRIVERS_PATH = lib.concatStringsSep ":" (
+              map (d: "${d}/lib/dri") (builtins.attrNames drivers)
+            );
+          }
+        else
+          { LIBGL_ALWAYS_SOFTWARE = "1"; }
+      );
+      argv = if private then command entry else [ (toString (pkgs.writeShellScript "${id}-runtime" ''
+        set -e
+        printf '/usr/lib64\n/usr/lib32\n/usr/lib\n' >/etc/ld.so.conf
+        ${pkgs.glibc.bin}/bin/ldconfig -X -f /etc/ld.so.conf -C /etc/ld.so.cache
+        exec ${lib.escapeShellArgs [ (builtins.head (command entry)) ]} "$@"
+      '')) ] ++ builtins.tail (command entry);
+      closure = pkgs.closureInfo {
+        rootPaths = [
+          fhs
+          pkgs.glibc
+          pkgs.glibc.bin
+          pkgs.cacert
+          fonts
+        ]
+        ++ builtins.attrValues drivers
+        ++ [ (builtins.head argv) ];
+      };
+      resource =
+        owner: kind: source: target: access:
+        record owner kind source target access reasons.${owner};
+      device = owner: path: resource owner "device" path path "rw";
+      mounts =
+        base
+        ++ (
+          if private then
+            [
+              (volume "${store}/nix" "/nix")
+              (volume "${store}/workspace" "/workspace")
+            ]
+          else
+            [ (record "baseline" "closure" "${closure}/store-paths" "/nix/store" "ro" "入口运行闭包") ]
+        )
+        ++ [
+          (record "baseline" "link" "${fhs}/usr" "/usr" "ro" "FHS 运行树")
+          (volume domain home)
+          (record "baseline" "generated" "passwd" "/etc/passwd" "ro" "当前用户")
+          (record "baseline" "generated" "group" "/etc/group" "ro" "当前组")
+          (record "baseline" "link" ca "/etc/ssl/certs/ca-certificates.crt" "ro" "CA 根证书")
+        ]
+        ++ map (name: record "baseline" "link" "usr/${name}" "/${name}" "ro" "FHS 兼容链接") [ "bin" "lib" "sbin" "lib32" "lib64" "libexec" ]
+        ++ lib.optionals (!private) [
+          (temp "${pkgs.glibc}/etc")
+          (record "baseline" "link" "/etc/ld.so.cache" "${pkgs.glibc}/etc/ld.so.cache" "ro" "动态链接缓存")
+          (record "baseline" "link" "/etc/ld.so.conf" "${pkgs.glibc}/etc/ld.so.conf" "ro" "动态链接配置")
+        ]
+        ++ lib.mapAttrsToList (
+          name: g: record "files.${g.purpose}" "grant" g "/grants/${name}" g.mode g.reason
+        ) policy.grants
+        ++ lib.optionals (p ? network) (
+          map (n: resource "network" "generated" n "/etc/${n}" "ro") [
+            "hosts"
+            "resolv.conf"
+          ]
+        )
+        ++ lib.optional (display == "wayland") (
+          resource "display" "socket" "wayland" "${runtime}/wayland-0" "ro"
+        )
+        ++ lib.optionals (display == "x11") [
+          (resource "display" "socket" "x11" "/tmp/.X11-unix/X@number@" "ro")
+          (resource "display" "generated" "xauth" "${runtime}/Xauthority" "ro")
+        ]
+        ++ lib.optional (p ? audio) (resource "audio" "socket" "pulse" "${runtime}/pulse/native" "ro")
+        ++ lib.optional (services != { }) (
+          record "services" "socket" "proxy" "${runtime}/bus" "ro" "按方法过滤的会话代理"
+        )
+        ++ lib.optional (p ? graphics) (device "graphics" "/dev/dri/renderD128")
+        ++ lib.mapAttrsToList (
+          target: src:
+          resource (if lib.hasSuffix "-32" target then "drivers32" else "graphics") "link" src target "ro"
+        ) drivers
+        ++ lib.optional (p ? gamepad) (device "gamepad" "/dev/input/${policy.gamepad.event}")
+        ++ lib.optional (p ? kvm) (device "kvm" "/dev/kvm")
+        ++ lib.optional (p ? tun) (device "tun" "/dev/net/tun")
+        ++ lib.optional (p ? cgroup) (resource "cgroup" "kernel" "cgroup" "/sys/fs/cgroup" "ro");
+      common = {
+        version = 1;
+        inherit id entry domain;
+        capabilities = [ ];
+        descriptors = [
+          "stdin"
+          "stdout"
+          "stderr"
+        ];
+        namespaces = [
+          "user"
+          "pid"
+          "ipc"
+          "uts"
+          "mount"
+          "cgroup"
+        ];
+      };
+      bootstrap = common // {
+        phase = "bootstrap";
+        namespaces = common.namespaces ++ [ "net" ];
+        permissions = { };
+        grants = { };
+        services = { };
+        cwd = "/tmp";
+        environment = {
+          HOME = "/tmp";
+          NIX_REMOTE = "local";
+          NIX_CONFIG = "experimental-features = nix-command\nbuild-users-group =";
+        };
+        mounts = base ++ [
+          (record "bootstrap" "kernel" "store" "/nix/store" "ro" "离线复制注册闭包")
+          (temp "/nix/var")
+          (volume "${store}/nix" "/target/nix")
+        ];
+        command = [
+          pkgs.runtimeShell
+          "-ec"
+          ''
+            "$1-store" --load-db < "$2"
+            "$1" copy --offline --quiet --to "local?root=/target" --no-check-sigs "$3"
+          ''
+          "bootstrap"
+          "${pkgs.nix}/bin/nix"
+          "${closure}/registration"
+          (builtins.head argv)
+        ];
+      };
+    in
+    {
+      run =
+        common
+        // policy
+        // {
+          phase = "run";
+          aliasCommands = lib.genAttrs wineAliases (alias: [ (builtins.head argv) alias ]);
+          inherit
+            mounts
+            services
+            cwd
+            environment
+            ;
+          packageEnvironment = if entry == "app" then env else { };
+          command = argv;
+          namespaces = common.namespaces ++ lib.optional (!(p ? network)) "net";
+          seccomp = if p ? seccomp then toString filter else null;
+          conflictGrants = lib.filter (grant: grant.domain != domain) globalGrants;
+
+        };
+    }
+    // lib.optionalAttrs private { inherit bootstrap; };
+  # Only the constructor can introduce children of these internal mounts.
+  checked = plan:
+    let
+      targets = map (m: m.target) plan.mounts;
+      parents = [ "/dev" "/tmp" "/etc" "/run" "${pkgs.glibc}/etc" ];
+      valid = path: lib.all (parent:
+        !(lib.hasPrefix (parent + "/") path) || builtins.elem parent parents || (parent == "/nix/store" && (path == "${pkgs.glibc}/etc" || lib.hasPrefix "${pkgs.glibc}/etc/" path))
+      ) targets;
+    in assert lib.unique targets == targets && lib.all valid targets; plan;
+  plans = lib.mapAttrs (entry: policy: lib.mapAttrs (_: checked) (phases entry policy)) policies;
+  wrapper =
+    name: plan:
+    let
+      manifest = pkgs.writeText "${name}-plan.json" (builtins.toJSON plan);
+    in
+    pkgs.writeScriptBin name ''
+      #!${pkgs.python3}/bin/python3 -I
+      MANIFEST = "${manifest}"
+      BWRAP = "${pkgs.bubblewrap}/bin/bwrap"
+      PROXY = "${pkgs.xdg-dbus-proxy}/bin/xdg-dbus-proxy"
+      SELECTOR = "${selector}/bin/zenity"
+      ${builtins.readFile ./launch.py}
+    '';
+  launcher = pkgs.symlinkJoin {
+    name = "${id}-launchers";
+    paths =
+      lib.mapAttrsToList (
+        entry: plan:
+        wrapper (
+          if entry == "app" then
+            id
+          else if entry == "steam-run" then
+            entry
+          else
+            "${id}-${entry}"
+        ) plan
+      ) plans
+      ++ map (
+        name:
+        wrapper name {
+          run = plans.app.run // {
+            command = plans.app.run.aliasCommands.${name};
+          };
+        }
+      ) wineAliases;
+  };
+in
+{
+  inherit plans launcher;
+}

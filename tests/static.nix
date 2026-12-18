@@ -167,17 +167,8 @@ let
   hookExtraLen = builtins.length (cfg.desktop.theme.hookExtraPackages or [ ]);
   hasGsettingsSchemasPkg = lib.any (p: lib.hasInfix "gsettings-desktop-schemas" (p.name or p.pname or "")) cfg.environment.systemPackages;
   hasGlibPkg = lib.any (p: (p.name or p.pname or "") == "glib" || lib.hasPrefix "glib-" (p.name or p.pname or "")) cfg.environment.systemPackages;
-  launcherSrc = builtins.readFile ../modules/apps/lib/mk-sandboxed-app/mk-launcher-env.nix;
-  sandboxSrc = builtins.readFile ../modules/apps/lib/mk-sandboxed-app/sandbox.nix;
   useinSrc = if builtins.pathExists ../modules/portal/niri-usein.nix then builtins.readFile ../modules/portal/niri-usein.nix else "";
-  hasLauncherHardcode = lib.hasInfix ''export CURRENT_THEME_MODE="dark"'' launcherSrc;
-  hasLauncherUsrExport = lib.hasInfix ''export GSETTINGS_SCHEMA_DIR="/usr/share'' launcherSrc;
-  hasSandboxBusRw = lib.hasInfix ''"--bind-try" "\''${XDG_RUNTIME_DIR'' sandboxSrc && lib.hasInfix "/bus" sandboxSrc;
-  hasRoBindBusLine = lib.hasInfix ''"--ro-bind-try" "\''${XDG_RUNTIME_DIR:-/run/user/1000}/bus"'' sandboxSrc;
   hasUseinNiri = lib.hasInfix "niri" useinSrc;
-  wrapperSrc = builtins.readFile ../modules/apps/lib/mk-sandboxed-app/mk-wrapper.nix;
-  hasWrapperProxyBypass = lib.hasInfix "sg proxy-bypass" wrapperSrc;
-  hasSandboxUnshareUserBypass = lib.hasInfix "--unshare-user" sandboxSrc && lib.hasInfix "1992" sandboxSrc;
   socksTunEnabled = cfg.services.socks-tun.enable or false;
   nftBypassContent = cfg.networking.nftables.tables.socks_tun_bypass.content or "";
   hasV2raynBwrapSecurityWrapper = cfg.security.wrappers ? "v2rayn-bwrap";
@@ -349,9 +340,6 @@ let
   storageDataMode = cfg.desktop.storage.paths."/data".mode or "";
   storageDataGroup = cfg.desktop.storage.paths."/data".group or "";
   hasStorageTmpfilesData = lib.any (r: lib.hasInfix "d /data" r || lib.hasInfix "d /data " r) (cfg.systemd.tmpfiles.rules or [ ]);
-  hasSandboxShareData = lib.hasInfix "shareData" sandboxSrc && lib.hasInfix "/data" sandboxSrc;
-  typesSrc = builtins.readFile ../modules/apps/lib/mk-sandboxed-app/types.nix;
-  hasTypesShareData = lib.hasInfix "shareData = true" typesSrc;
 
   # ── 回收站模块 (desktop.trash.rip2) 静态检查变量 ─────────────────
   trashRip2Enabled = cfg.desktop.trash.rip2.enable or false;
@@ -378,21 +366,13 @@ let
     else
       pkgs.emptyFile;
 
-  # ── 沙箱隔离与系统安全性规范静态验证变量 ─────────────────────────────
-  fhsEnvSrc = builtins.readFile ../modules/apps/lib/mk-sandboxed-app/mk-fhs-env.nix;
-  wineLauncherSrc = builtins.readFile ../modules/apps/lib/mk-sandboxed-app/mk-wine-launcher.nix;
-  hasSandboxBindTryExtraBinds = lib.hasInfix ''(lib.concatMap (b: [ "--bind-try"'' sandboxSrc;
-  hasSandboxHomeNoXdgData = !lib.hasInfix "sandboxHome = \"\${XDG_DATA_HOME" sandboxSrc
-    && !lib.hasInfix "SANDBOX_HOME=\"\${XDG_DATA_HOME" wrapperSrc
-    && !lib.hasInfix "WINEPREFIX=\"\${XDG_DATA_HOME" wineLauncherSrc;
-  hasLauncherEscapeShellArg = lib.hasInfix "lib.escapeShellArg" launcherSrc;
-  hasWineLauncherEscapeShellArg = lib.hasInfix "lib.escapeShellArg" wineLauncherSrc;
-  hasNoHardcodedUid1000InSandbox = !lib.hasInfix "/run/user/1000" sandboxSrc
-    && lib.hasInfix "/run/user/$(id -u)" sandboxSrc;
-  hasFhsEnvPreBwrapFilter = lib.hasInfix "extraPreBwrapCmds" fhsEnvSrc
-    && lib.hasInfix "ignored+=(\"$d\")" fhsEnvSrc;
-  hasSandboxHomeTmpfsIsolation = lib.hasInfix ''"--tmpfs" "/home"'' sandboxSrc;
-  hasSandboxMediaShield = lib.hasInfix ''"--tmpfs" "/run/media"'' sandboxSrc;
+  chatgptPlans = cfg.desktop.apps.chatgpt.package.plans;
+  proxyPolicyOK = lib.all (id:
+    let run = cfg.desktop.apps.${id}.package.plans.app.run;
+    in run.grants == {} && run.services == {} && run.permissions.network == "host"
+      && (run.permissions.route or null) == (if socksTunEnabled then "bypass" else null)
+      && run.bypassGid == (if socksTunEnabled then proxyBypassGid else null)
+  ) [ "v2rayn" "clash-verge" ];
 
   # 安全转义
   escape = v: lib.escapeShellArg (toString v);
@@ -902,24 +882,6 @@ pkgs.runCommand "${name}-static-check" {
     else
       echo "[${name}] hookExtraPackages: ${hookExtraNames}"
     fi
-    # launcher：无写死/硬编码导出
-    if [ "${if hasLauncherHardcode then "true" else "false"}" = "true" ]; then
-      echo "错误: mk-launcher-env 仍含 CURRENT_THEME_MODE=\"dark\" 写死"
-      exit 1
-    fi
-    if [ "${if hasLauncherUsrExport then "true" else "false"}" = "true" ]; then
-      echo "错误: mk-launcher-env 仍含 export GSETTINGS_SCHEMA_DIR=\"/usr/share...\" 硬编码"
-      exit 1
-    fi
-    # sandbox bus rw（ro-bind 改 bind-try）
-    if [ "${if hasSandboxBusRw then "true" else "false"}" != "true" ]; then
-      echo "错误: sandbox.nix 应含 --bind-try .../bus（rw），而非 ro-bind"
-      exit 1
-    fi
-    if [ "${if hasRoBindBusLine then "true" else "false"}" = "true" ]; then
-      echo "错误: sandbox.nix 仍含 --ro-bind-try .../bus（应改为 --bind-try）"
-      exit 1
-    fi
     # UseIn overlay 生效
     if [ "${if hasUseinNiri then "true" else "false"}" != "true" ]; then
       echo "错误: modules/portal/niri-usein.nix 缺失或未含 niri UseIn 补丁"
@@ -1090,14 +1052,6 @@ pkgs.runCommand "${name}-static-check" {
 
   # ── 10. SOCKS-TUN 与 bypassProxy 静态验证 ───────────────────────────
   echo "[${name}] 验证 SOCKS-TUN 与 bypassProxy 路由策略..."
-  if [ "${if hasWrapperProxyBypass then "true" else "false"}" != "true" ]; then
-    echo "错误: mk-wrapper.nix 缺少 sg proxy-bypass 提权与豁免逻辑"
-    exit 1
-  fi
-  if [ "${if hasSandboxUnshareUserBypass then "true" else "false"}" = "true" ]; then
-    echo "错误: sandbox.nix 不应在 bypassProxy 中使用 --unshare-user --gid 1992（破坏宿主网络栈 sk_gid 继承）"
-    exit 1
-  fi
   if [ "${if socksTunEnabled then "true" else "false"}" = "true" ]; then
     if [ "${toString proxyBypassGid}" != "1992" ]; then
       echo "错误: users.groups.proxy-bypass.gid 必须为 1992 (实际: ${toString proxyBypassGid})"
@@ -1296,14 +1250,6 @@ pkgs.runCommand "${name}-static-check" {
       echo "错误: systemd.tmpfiles.rules 中缺少 /data 的创建规则"
       exit 1
     fi
-    if [ "${if hasSandboxShareData then "true" else "false"}" != "true" ]; then
-      echo "错误: sandbox.nix 缺少 shareData 与 /data 挂载逻辑"
-      exit 1
-    fi
-    if [ "${if hasTypesShareData then "true" else "false"}" != "true" ]; then
-      echo "错误: types.nix 缺少 shareData = true 默认项"
-      exit 1
-    fi
     echo "[${name}] 跨用户存储路径管理 (desktop.storage) 静态验证通过！"
   fi
 
@@ -1376,26 +1322,8 @@ pkgs.runCommand "${name}-static-check" {
   fi
 
   # ── 19. 沙箱隔离与系统安全性静态验证 ─────────────────────────────────
-  if [ "${if hasSandboxBindTryExtraBinds then "true" else "false"}" != "true" ]; then
-    echo "错误: sandbox.nix extraBinds 未使用 --bind-try 容错挂载"
-    exit 1
-  fi
-  if [ "${if hasSandboxHomeNoXdgData then "true" else "false"}" != "true" ]; then
-    echo "错误: 沙箱路径仍包含 XDG_DATA_HOME，与 systemd tmpfiles (%h) 路径定义分裂"
-    exit 1
-  fi
-  if [ "${if (hasLauncherEscapeShellArg && hasWineLauncherEscapeShellArg) then "true" else "false"}" != "true" ]; then
-    echo "错误: mk-launcher-env 或 mk-wine-launcher 环境变量导出缺少 lib.escapeShellArg 转义"
-    exit 1
-  fi
-  if [ "${if hasNoHardcodedUid1000InSandbox then "true" else "false"}" != "true" ]; then
-    echo "错误: sandbox.nix 仍存在 /run/user/1000 硬编码回退"
-    exit 1
-  fi
-  if [ "${if (hasFhsEnvPreBwrapFilter && hasSandboxHomeTmpfsIsolation && hasSandboxMediaShield) then "true" else "false"}" != "true" ]; then
-    echo "错误: mk-fhs-env 或 sandbox.nix 缺少 buildFHSEnv 敏感目录拦截或 /home /run/media 隔离"
-    exit 1
-  fi
+  test "${lib.boolToString proxyPolicyOK}" = true
+  test "${lib.boolToString (chatgptPlans.container.run.permissions ? tun && chatgptPlans.vm.run.permissions ? kvm && !(chatgptPlans.app.run.permissions ? tun) && !(chatgptPlans.shell.run.permissions ? kvm))}" = true
   echo "[${name}] 沙箱隔离与系统安全性静态验证通过！"
 
   echo "静态检查通过！"

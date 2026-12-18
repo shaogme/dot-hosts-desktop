@@ -4,7 +4,7 @@
   app,
   fhs,
   tools,
-  workspaceDirs,
+  settings,
   fontConfigDir,
 }:
 let
@@ -41,7 +41,8 @@ let
         ln -s ${nixConf} "$out/nix.conf"
       ''
     }
-    export XDG_DATA_DIRS=/usr/share
+    test -d ${pkgs.mesa}
+    test -d ${pkgs.glibc}
     ${
       if fontConfigDir != null then
         ''
@@ -62,60 +63,37 @@ let
     export LANG=C.UTF-8
     # Bubblewrap maps a single host UID. VFS can unpack multi-owner layers
     # without delegating host subuid ranges or mounting host container storage.
+    if [[ $1 == container ]]; then
     mkdir -p /var/tmp /etc/containers
     ln -s ${pkgs.skopeo.policy}/default-policy.json /etc/containers/policy.json
     cat > /etc/containers/storage.conf <<'EOF'
     [storage]
     driver = "vfs"
-    runroot = "/run/user/chatgpt/storage"
+    runroot = "/tmp/storage"
     graphroot = "/home/chatgpt/.local/share/containers/vfs"
     [storage.options.vfs]
     ignore_chown_errors = "true"
     EOF
+    fi
     mkdir -p /nix/var/nix/gcroots
     ln -sfn "$0" /nix/var/nix/gcroots/chatgpt
     # Keep the FHS tree reachable even though it is mounted at /usr.
     test -d ${fhs}/usr
-    printf 'chatgpt:x:%s:%s::%s:/bin/bash\n' "$(id -u)" "$(id -g)" "$HOME" >/etc/passwd
-    printf 'chatgpt:x:%s:\n' "$(id -g)" >/etc/group
     printf '/usr/lib64\n' >/etc/ld.so.conf
     ${pkgs.glibc.bin}/bin/ldconfig -X -f /etc/ld.so.conf -C /etc/ld.so.cache
-    if [[ $1 == shell ]]; then
+    if [[ $1 != app ]]; then
       shift
       exec ${pkgs.bashInteractive}/bin/bash "$@"
     fi
     shift
+    export LD_LIBRARY_PATH=/usr/lib64
     exec ${app}/bin/chatgpt --ozone-platform=wayland "$@"
   '';
-  wrapper =
-    mode:
-    pkgs.writeShellScriptBin (if mode == "shell" then "chatgpt-shell" else "chatgpt") ''
-      set -euo pipefail
-      umask 077
-      export PATH=${
-        lib.makeBinPath [
-          pkgs.coreutils
-          pkgs.bubblewrap
-          pkgs.util-linux
-          pkgs.xdg-dbus-proxy
-        ]
-      }
-      init=${init}
-      nix=${pkgs.nix}/bin/nix
-      registration=${pkgs.closureInfo { rootPaths = [ init ]; }}/registration
-      bash=${pkgs.runtimeShell}
-      fhs=${fhs}
-      glibc=${pkgs.glibc}
-      mode=${mode}
-      filter=${seccomp}
-      projects=(${lib.escapeShellArgs workspaceDirs})
-      ${builtins.readFile ./launch.sh}
-    '';
 in
-pkgs.symlinkJoin {
-  name = "chatgpt-launchers";
-  paths = [
-    (wrapper "app")
-    (wrapper "shell")
-  ];
+import ../lib/managed.nix {
+  inherit pkgs lib settings fhs;
+  id = "chatgpt";
+  command = entry: [ (toString init) entry ];
+  cwd = "/workspace";
+  filter = seccomp;
 }

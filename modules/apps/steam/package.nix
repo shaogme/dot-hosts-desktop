@@ -1,8 +1,9 @@
 { pkgs
 , lib ? pkgs.lib
-, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; }
+, settings ? { entries.app.enable = true; entries.steam-run.enable = true; }
+, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; }
 , extraCompatPackages ? [ ]
-, extraGameDirs ? [ ]
+
 }:
 
 let
@@ -152,38 +153,6 @@ let
     # 容器内 udev 事件通知不稳定，引导 SDL2 回退为基于 inotify 扫描设备
     export SDL_JOYSTICK_DISABLE_UDEV=1
 
-    # 修复非 CJK locale 或 Wayland 下 Steam 中文输入法
-    export GTK_IM_MODULE='xim'
-
-    # 显卡驱动与 Vulkan ICD 加载路径
-    export LIBGL_DRIVERS_PATH=/run/opengl-driver/lib/dri:/run/opengl-driver-32/lib/dri
-    export __EGL_VENDOR_LIBRARY_DIRS=/run/opengl-driver/share/glvnd/egl_vendor.d:/run/opengl-driver-32/share/glvnd/egl_vendor.d
-    export LIBVA_DRIVERS_PATH=/run/opengl-driver/lib/dri:/run/opengl-driver-32/lib/dri
-    export VDPAU_DRIVER_PATH=/run/opengl-driver/lib/vdpau:/run/opengl-driver-32/lib/vdpau
-    export XDG_DATA_DIRS=$XDG_DATA_DIRS''${XDG_DATA_DIRS:+:}/run/opengl-driver/share:/run/opengl-driver-32/share
-
-    # 字体配置兜底：若宿主机 /etc/fonts/fonts.conf 不存在，回退使用 fontconfig 缺省配置
-    if [ ! -f /etc/fonts/fonts.conf ] && [ -f "${pkgs.fontconfig.out}/etc/fonts/fonts.conf" ]; then
-      export FONTCONFIG_FILE="${pkgs.fontconfig.out}/etc/fonts/fonts.conf"
-    fi
-
-    # 时区自动矫正，消除软链接混淆
-    if [ -z "''${TZ+x}" ]; then
-      new_TZ="$(readlink -f /etc/localtime | grep -P -o '(?<=/zoneinfo/).*$' || true)"
-      if [ -n "$new_TZ" ]; then
-        export TZ="$new_TZ"
-      fi
-    fi
-
-    # 嵌套 Bwrap / steam-run 调度逻辑：
-    # 当通过 steam-run 别名调用时，直接执行后续参数命令
-    if [ "''${SANDBOX_CALL_CMD:-}" = "steam-run" ]; then
-      if [ $# -eq 0 ]; then
-        echo "Usage: steam-run command-to-run args..." >&2
-        exit 1
-      fi
-      exec "$@"
-    fi
   '';
 in
 mkSandboxedApp.base {
@@ -208,30 +177,13 @@ mkSandboxedApp.base {
     multiPkgsList = steamMultiPkgs;
   };
 
-  privateTmp = true;
+
   fhsExtraCommands = steamExtraCommands;
   preRunHooks = [ steamProfile ];
   env = compatEnv;
 
-  sandbox = {
-    shareInput = true;
-    shareGames = true;
-    shareMedia = true;
-    shareShm = true;
-    shareDownloads = true;
-    shareData = true;
-    homeDirs = [
-      ".local/share/Steam"
-      ".steam"
-      ".cache"
-    ];
-    sharedDirs = [ "SteamLibrary" ] ++ extraGameDirs;
-    extraBinds = [
-      [ "/tmp/dumps" "/tmp/dumps" ]
-    ];
-  };
 
-  aliases = [ "steam-run" ];
+
 
   desktop = {
     desktopName = "Steam";

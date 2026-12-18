@@ -1,4 +1,4 @@
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
+{ pkgs, lib ? pkgs.lib, settings ? {}, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; } }:
 
 let
   sources = import ./npins;
@@ -40,22 +40,6 @@ mkSandboxedApp.qtApp {
     pkgs.xkeyboard_config
   ]);
 
-  # 沙箱隔离与持久化配置：
-  # 1. 允许访问用户的文档与桌面目录以读写编辑办公文件
-  # 2. 持久化应用配置与缓存至 ~/.sandboxes/onlyoffice
-  sandbox = {
-    shareDownloads = true;
-    shareData = true;
-    sharedDirs = [
-      "Documents" "文档"
-      "Desktop" "桌面"
-    ];
-    homeDirs = [
-      ".config/onlyoffice"
-      ".local/share/onlyoffice"
-      ".cache/onlyoffice"
-    ];
-  };
 
   # 设置内部依赖库搜索路径，解决 converter 内部依赖库 (如 libUnicodeConverter.so 等) 缺失的问题
   preRunHooks = [
@@ -63,12 +47,16 @@ mkSandboxedApp.qtApp {
   ];
 
   env = {
-    QT_QPA_PLATFORM = "xcb";
     QT_XKB_CONFIG_ROOT = "${pkgs.xkeyboard_config}/share/X11/xkb";
     QTCOMPOSE = "${pkgs.libx11}/share/X11/locale";
     GST_PLUGIN_SYSTEM_PATH_1_0 = "/usr/lib/gstreamer-1.0:/usr/lib64/gstreamer-1.0";
-    # 显式指定 NixOS 系统字体目录，使 ONLYOFFICE 核心引擎在扫描字体时检索宿主机通过 fonts.packages 安装的全部字体（含 Office 字体）
-    CUSTOM_FONTS_PATH = "/run/current-system/sw/share/X11/fonts";
+    # 只使用 FHS 树中的构建期字体。
+    CUSTOM_FONTS_PATH = if pkgs.stdenv.hostPlatform.isx86_64 then "/usr/share/fonts"
+      else toString (pkgs.runCommand "office-fonts" {} ''
+        mkdir "$out"
+        cp -rL ${pkgs.noto-fonts-cjk-sans}/share/fonts/. "$out/"
+        cp -rL ${pkgs.dejavu_fonts}/share/fonts/. "$out/"
+      '');
   };
 
   postUnpackHooks = [
@@ -107,7 +95,7 @@ mkSandboxedApp.qtApp {
       # ONLYOFFICE 编辑器正文排版引擎不走系统的 Fontconfig，而是通过 NSDirectory::GetFiles2
       # 遍历目录项查找字体文件。在 Linux 下该函数只直接处理 DT_REG(8) 与 DT_DIR(4)，
       # 对于非 0 的其他类型全部跳过丢弃（遗漏了软链接 DT_LNK = 10）。而在 NixOS 中，
-      # 系统 /usr/share/fonts 与 /run/current-system/sw/share/X11/fonts 均为符号链接农场，
+      # /usr/share/fonts 为符号链接农场，
       # 导致 ONLYOFFICE 遍历后识别到的系统字体数量为 0，中文正文渲染成乱码豆腐块，
       # 下拉列表亦无法选到任何中文字体。
       #
@@ -121,7 +109,9 @@ mkSandboxedApp.qtApp {
       # 或匹配出现歧义，脚本会抛出异常退出（返回非 0 状态码），使构建立即失败并打印
       # 调试指引，防止未修补产物带病上线。
       # ──────────────────────────────────────────────────────────────────────────
-      ${pkgs.python3}/bin/python3 ${./patch-libkernel.py} "$out/opt/onlyoffice/desktopeditors/converter/libkernel.so"
+      ${lib.optionalString pkgs.stdenv.hostPlatform.isx86_64 ''
+        ${pkgs.python3}/bin/python3 ${./patch-libkernel.py} "$out/opt/onlyoffice/desktopeditors/converter/libkernel.so"
+      ''}
     ''
   ];
 

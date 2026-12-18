@@ -1,134 +1,88 @@
 let
   sources = import ../hosts/virtual-box/npins;
-  pkgs = import sources.nixpkgs {
-    system = "x86_64-linux";
-    config.allowUnfree = true;
+  pkgs = import sources.nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; };
+  inherit (pkgs) lib;
+  evaluate = settings: (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+    inherit pkgs;
+    modules = [ ../modules/apps { system.stateVersion = "26.05"; } settings ];
+  }).config;
+  apps = (evaluate {
+    desktop.apps.steam.enable = true;
+    desktop.apps."steam-run".enable = true;
+  }).desktop.apps;
+  plans = lib.mapAttrs (_: app: app.package.passthru.plans) (lib.filterAttrs (_: app: app ? entries) apps);
+  proxy = id: let r = plans.${id}.app.run; in
+    r.permissions == { display = if id == "v2rayn" then "x11" else "wayland"; network = "host"; }
+    && r.services == {} && r.capabilities == [] && r.grants == {};
+  inspect = id: entries: entries ? app && lib.all (entry:
+    let r = entries.${entry}.run; in
+    r.id == id && r.version == 1 && r.entry == entry && r.grants == {}
+    && lib.all (k: r.reasons.${k} != "") (builtins.attrNames r.permissions)
+    && lib.all (m: m.reason != "" && m.presence == "required" && m.kind != "grant"
+         && m.target != "/dev/dri" && m.target != "/sys" && m.target != "/nix/store" || (m.kind == "closure" && m.access == "ro")) r.mounts
+    && ((r.permissions ? network) != (builtins.elem "net" r.namespaces))
+  ) (builtins.attrNames entries);
+  file = { purpose = "import"; mode = "ro"; source.home = "配置 目录/代理.yaml"; reason = "订阅"; };
+  withFile = (evaluate { desktop.apps.v2rayn.entries.app.grants.input = file; }).desktop.apps.v2rayn.package.plans.app.run;
+  reject = id: config:
+    let result = (evaluate config).desktop.apps.${id}.package.plans;
+    in !(builtins.tryEval (builtins.deepSeq result true)).success;
+  rejectProxy = opts: reject "v2rayn" { desktop.apps.v2rayn.entries.app = opts; };
+  project = { purpose = "project"; mode = "rw"; source.home = "Projects/demo"; reason = "开发"; };
+  steamRunOnly = evaluate { desktop.apps."steam-run".enable = true; };
+  crossDomain = evaluate {
+    desktop.appPolicy.roots = { data = "/data/dev"; media = "/mnt/dev"; };
+    desktop.apps.vscode.enable = true;
+    desktop.apps.vscode.entries.app.grants.repo = project // {
+      source = { root = "data"; relative = "repo"; };
+    };
+    desktop.apps.vscode-insiders.enable = true;
+    desktop.apps.vscode-insiders.entries.app.grants.repo = project // {
+      source = { root = "media"; relative = "repo"; };
+    };
   };
-  lib = pkgs.lib;
-
-  sandboxLib = import ../modules/apps/lib/mk-sandboxed-app/sandbox.nix { inherit lib; };
-  launcherLib = import ../modules/apps/lib/mk-sandboxed-app/mk-launcher-env.nix { inherit pkgs lib; };
-  wineLauncherLib = import ../modules/apps/lib/mk-sandboxed-app/mk-wine-launcher.nix { inherit pkgs lib; };
-  fhsEnvLib = import ../modules/apps/lib/mk-sandboxed-app/mk-fhs-env.nix { inherit pkgs lib; };
-  fhsBases = import ../modules/apps/lib/mk-sandboxed-app/fhs-bases.nix { inherit lib; };
-  mkSandboxedApp = import ../modules/apps/lib/mk-sandboxed-app { inherit pkgs lib; };
-
-  # ── 1. 验证 extraBinds 使用 --bind-try 且无硬编码 --bind ────────
-  bwrapArgsTest = sandboxLib.makeBwrapArgs {
-    sandboxName = "test-app";
-    extraBinds = [ [ "/tmp/dumps" "/tmp/dumps" ] [ "/nonexistent/src" "/nonexistent/dest" ] ];
-    extraRoBinds = [ [ "/etc/hosts" "/etc/hosts" ] ];
-  };
-  bwrapStr = builtins.concatStringsSep " " bwrapArgsTest;
-
-  assertNoHardBind =
-    assert !(lib.hasInfix "--bind /tmp/dumps" bwrapStr);
-    assert (lib.hasInfix "--bind-try /tmp/dumps" bwrapStr);
-    assert (lib.hasInfix "--bind-try /nonexistent/src" bwrapStr);
-    assert (lib.hasInfix "--ro-bind-try /etc/hosts" bwrapStr);
-    true;
-
-  # ── 2. 验证沙箱持久化路径统一为 $HOME/.sandboxes，无分裂 ────────
-  assertPathUnification =
-    assert !(lib.hasInfix "XDG_DATA_HOME" (builtins.elemAt (lib.drop 3 bwrapArgsTest) 0));
-    assert !(lib.hasInfix "XDG_DATA_HOME" (builtins.elemAt (lib.drop 3 bwrapArgsTest) 1));
-    assert (lib.hasInfix "$HOME/.sandboxes/test-app" bwrapStr);
-    true;
-
-  # ── 3. 验证 Shell 变量严格转义，防命令注入 ────────────────────
-  injectionEnv = {
-    NORMAL = "simple_val";
-    SPECIAL_QUOTES = "hello\"world; echo hacked";
-    VARS = "$HOME and `whoami`";
-    NEWLINE = "line1\nline2";
-  };
-  dummyUnpacked = pkgs.runCommand "dummy-unpacked" {} "mkdir -p $out/bin && touch $out/bin/app && chmod +x $out/bin/app";
-
-  launcherResult = launcherLib.mkLauncherEnv {
-    pname = "test-env-app";
-    unpacked = dummyUnpacked;
-    execPath = "bin/app";
-    env = injectionEnv;
-  };
-  launcherProfile = launcherResult.profile;
-
-  assertShellEscaped =
-    assert (lib.hasInfix "export SPECIAL_QUOTES='hello\"world; echo hacked'" launcherProfile);
-    assert (lib.hasInfix "export VARS='$HOME and `whoami`'" launcherProfile);
-    assert !(lib.hasInfix ''export SPECIAL_QUOTES="hello"world'' launcherProfile);
-    true;
-
-  # ── 4. 验证 UID 1000 回退已彻底清除，动态探测 $(id -u) ────────
-  sandboxSrc = builtins.readFile ../modules/apps/lib/mk-sandboxed-app/sandbox.nix;
-  assertNoUid1000 =
-    assert !(lib.hasInfix "/run/user/1000" sandboxSrc);
-    assert (lib.hasInfix "/run/user/$(id -u)" sandboxSrc);
-    true;
-
-  # ── 5. 验证 buildFHSEnv 自动挂载拦截与隔离粒度 ────────────────
-  fhsTest = fhsEnvLib.mkFhsEnv {
-    pname = "test-sandbox-isolation";
-    fhsBase = fhsBases.fhsBases.base;
-    extraBwrapArgs = bwrapArgsTest;
-    runScript = "echo ok";
-  };
-  fhsBwrapScript = builtins.readFile "${fhsTest}/bin/test-sandbox-isolation-fhs";
-
-  assertRootIsolation =
-    assert (lib.hasInfix "ignored+=(\"$d\")" fhsBwrapScript);
-    assert (lib.hasInfix "--tmpfs /home" bwrapStr);
-    assert (lib.hasInfix "--dir $HOME" bwrapStr);
-    assert (lib.hasInfix "--bind $HOME/.sandboxes/test-app $HOME" bwrapStr);
-    true;
-
-  # ── 6. 验证 shareMedia = false 时遮蔽 /run/media ─────────────
-  noMediaArgs = sandboxLib.makeBwrapArgs {
-    sandboxName = "test-no-media";
-    shareMedia = false;
-  };
-  noMediaStr = builtins.concatStringsSep " " noMediaArgs;
-  assertMediaShielded =
-    assert (lib.hasInfix "--tmpfs /run/media" noMediaStr);
-    true;
-
-  # ── 7. 验证 shareFonts 默认打通系统与用户字体挂载 ─────────────
-  assertFontsMounted =
-    assert (lib.hasInfix "--ro-bind-try /run/current-system/sw/share/X11/fonts /run/current-system/sw/share/X11/fonts" bwrapStr);
-    assert (lib.hasInfix "--ro-bind-try \${XDG_DATA_HOME:-\$HOME/.local/share}/fonts \${XDG_DATA_HOME:-\$HOME/.local/share}/fonts" bwrapStr);
-    assert (lib.hasInfix "--ro-bind-try \${XDG_CONFIG_HOME:-\$HOME/.config}/fontconfig \${XDG_CONFIG_HOME:-\$HOME/.config}/fontconfig" bwrapStr);
-    true;
-
-  noFontsArgs = sandboxLib.makeBwrapArgs {
-    sandboxName = "test-no-fonts";
-    shareFonts = false;
-  };
-  noFontsStr = builtins.concatStringsSep " " noFontsArgs;
-  assertNoFontsShielded =
-    assert !(lib.hasInfix "/run/current-system/sw/share/X11/fonts" noFontsStr);
-    assert !(lib.hasInfix ".local/share/fonts" noFontsStr);
-    true;
-
+  crossPlan = crossDomain.desktop.apps.vscode.package.plans.app.run;
 in
-pkgs.runCommand "sandbox-security-check" {
-  passthru = {
-    inherit assertNoHardBind assertPathUnification assertShellEscaped assertNoUid1000 assertRootIsolation assertMediaShielded assertFontsMounted assertNoFontsShielded;
-  };
-} ''
-  echo "正在验证沙箱安全性与隔离重构规范..."
-  echo "1. 验证 extraBinds 容错性 (--bind-try)..."
-  test "${toString assertNoHardBind}" = "1"
-  echo "2. 验证沙箱根路径统一性 ($HOME/.sandboxes)..."
-  test "${toString assertPathUnification}" = "1"
-  echo "3. 验证 Shell 变量转义与防注入..."
-  test "${toString assertShellEscaped}" = "1"
-  echo "4. 验证动态探测 UID ($(id -u))..."
-  test "${toString assertNoUid1000}" = "1"
-  echo "5. 验证 buildFHSEnv 敏感目录隔离与 /home tmpfs 遮蔽..."
-  test "${toString assertRootIsolation}" = "1"
-  echo "6. 验证 shareMedia=false 外接设备遮蔽 (/run/media tmpfs)..."
-  test "${toString assertMediaShielded}" = "1"
-  echo "7. 验证 shareFonts 默认继承宿主机系统与用户字体配置..."
-  test "${toString assertFontsMounted}" = "1"
-  test "${toString assertNoFontsShielded}" = "1"
-  echo "所有沙箱隔离与系统安全性测试项均已完美通过！" > $out
+assert builtins.length (builtins.attrNames plans) == 16;
+assert builtins.deepSeq plans (lib.all lib.id (lib.mapAttrsToList inspect plans));
+assert proxy "v2rayn" && proxy "clash-verge";
+assert plans.steam.steam-run.run.domain != plans.steam.app.run.domain;
+assert plans.steam.steam-run.run.permissions == {};
+assert !(steamRunOnly.desktop.apps.steam.package.plans ? app);
+assert steamRunOnly.desktop.apps.steam.package.plans ? steam-run;
+assert !(builtins.elem steamRunOnly.desktop.apps.steam.package steamRunOnly.environment.systemPackages);
+assert lib.any (package: package.name == "steam-run-entry") steamRunOnly.environment.systemPackages;
+assert !(steamRunOnly.hardware.graphics.enable or false);
+assert lib.any (grant: grant.id == "vscode-insiders.app.repo") crossPlan.conflictGrants;
+assert plans.chatgpt.shell.run.domain == plans.chatgpt.app.run.domain;
+assert !(plans.chatgpt ? vm || plans.chatgpt ? container);
+assert plans.chatgpt.shell.run.services == {} && plans.chatgpt.shell.run.capabilities == [];
+assert withFile.permissions == plans.v2rayn.app.run.permissions;
+assert lib.filter (m: m.kind != "grant") withFile.mounts == plans.v2rayn.app.run.mounts;
+assert (lib.findFirst (m: m.kind == "grant") {} withFile.mounts).target == "/grants/input";
+assert rejectProxy { extraBwrapArgs = []; };
+assert rejectProxy { route = "bypass"; };
+assert rejectProxy { audio = "pulse"; };
+assert rejectProxy { grants.f = file // { mode = "rw"; }; };
+assert rejectProxy { grants.f = file // { reason = " "; }; };
+assert rejectProxy { grants.f = file // { target = "/tmp"; }; };
+assert rejectProxy { grants."../x" = file; };
+assert lib.all (home: rejectProxy { grants.f = file // { source = { inherit home; }; }; })
+  [ "/data" "." "foo/../a" "a//b" ".sandboxes/qq" ".ssh/key" "bad\nname" "$HOME/file" ];
+assert reject "vscode" { desktop.apps.vscode.entries.app.grants = {
+  first = project; second = project // { source.home = "Projects"; };
+}; };
+assert reject "vscode" { desktop.appPolicy.roots = { a = "/data/dev"; b = "/data/dev/code"; };
+  desktop.apps.vscode.entries.app.grants = {
+    first = project // { source = { root = "a"; relative = "code"; }; };
+    second = project // { source = { root = "b"; relative = "demo"; }; };
+  }; };
+assert reject "chatgpt" { desktop.apps.chatgpt.entries.app.grants.repo = project; };
+assert reject "v2rayn" { desktop.apps.v2rayn.entries.shell.enable = true; };
+assert reject "v2rayn" { desktop.appPolicy.deny = [ "network" ]; };
+assert reject "v2rayn" { desktop.apps.v2rayn.package = pkgs.hello; };
+assert reject "v2rayn" { desktop.apps.v2rayn.entries.app.grants.f = project; };
+pkgs.runCommand "sandbox-security-check" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+  python3 ${./launch-security.py} ${../modules/apps/lib/launch.py}
+  touch "$out"
 ''

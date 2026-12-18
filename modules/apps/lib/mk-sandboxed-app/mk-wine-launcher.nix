@@ -9,7 +9,6 @@ in
     , unpacked
     , winExecPath
     , wineCfg
-    , sandboxName
     , env ? { }
     , preRunHooks ? [ ]
     , runInDirectory ? null
@@ -150,37 +149,9 @@ in
         # ── ${pname}: Wine 运行时适配 ──
         export WINE="wine"
         export WINE64="wine"
-        export WINEPREFIX="$HOME/.sandboxes/${sandboxName}/wineprefix"
+        export WINEPREFIX="$HOME/wineprefix"
         export WINEARCH="${wineCfg.arch}"
         export WINEDEBUG="${wineCfg.debug}"
-
-        # 字体配置兜底：优先使用宿主机 /etc/fonts/fonts.conf，未提供时回退至内置 fontconfig 配置
-        ${if fontsConf != null then ''
-          export FONTCONFIG_FILE="${fontsConf}"
-        '' else ''
-          if [ ! -f /etc/fonts/fonts.conf ] && [ -f "${pkgs.fontconfig.out}/etc/fonts/fonts.conf" ]; then
-            export FONTCONFIG_FILE="${pkgs.fontconfig.out}/etc/fonts/fonts.conf"
-          fi
-        ''}
-
-        # ── 确保 XDG_RUNTIME_DIR 有效，防止 Wayland/图形驱动报错 ──
-        if [ -z "''${XDG_RUNTIME_DIR:-}" ]; then
-          export XDG_RUNTIME_DIR="/run/user/$(id -u 2>/dev/null || echo 1000)"
-          if [ ! -d "$XDG_RUNTIME_DIR" ]; then
-            export XDG_RUNTIME_DIR="/tmp/user-$(id -u 2>/dev/null || echo 1000)-runtime"
-            mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
-            chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
-          fi
-        fi
-
-        # ── 强制 XIM / X11 兼容输入法 ──
-        export XMODIFIERS="@im=fcitx"
-        export GTK_IM_MODULE="fcitx"
-        export QT_IM_MODULE="fcitx"
-        export SDL_IM_MODULE="fcitx"
-
-        # ── 音频与基础环境 ──
-        export PULSE_LATENCY_MSEC="60"
 
         ${customExports}
       '';
@@ -189,7 +160,7 @@ in
       runScript = pkgs.writeShellScript "${pname}-wine-run" ''
         set -euo pipefail
 
-        SANDBOX_ROOT="$HOME/.sandboxes/${sandboxName}"
+        SANDBOX_ROOT="$HOME"
         PREFIX_DIR="$SANDBOX_ROOT/wineprefix"
         META_FILE="$PREFIX_DIR/.nix-prefix-meta"
         CURRENT_HASH="${uniquePackageHash}"
@@ -201,29 +172,11 @@ in
         export WINEDEBUG="${wineCfg.debug}"
         export WINEDLLOVERRIDES="mscoree,mshtml="
 
-        # 字体配置兜底：优先使用宿主机 /etc/fonts/fonts.conf，未提供时回退至内置 fontconfig 配置
-        ${if fontsConf != null then ''
-          export FONTCONFIG_FILE="${fontsConf}"
-        '' else ''
-          if [ ! -f /etc/fonts/fonts.conf ] && [ -f "${pkgs.fontconfig.out}/etc/fonts/fonts.conf" ]; then
-            export FONTCONFIG_FILE="${pkgs.fontconfig.out}/etc/fonts/fonts.conf"
-          fi
-        ''}
-
-        # ── 确保 XDG_RUNTIME_DIR 有效 ──
-        if [ -z "''${XDG_RUNTIME_DIR:-}" ]; then
-          export XDG_RUNTIME_DIR="/run/user/$(id -u 2>/dev/null || echo 1000)"
-          if [ ! -d "$XDG_RUNTIME_DIR" ]; then
-            export XDG_RUNTIME_DIR="/tmp/user-$(id -u 2>/dev/null || echo 1000)-runtime"
-            mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
-            chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
-          fi
-        fi
+        ${lib.optionalString (fontsConf != null) ''export FONTCONFIG_FILE="${fontsConf}"''}
 
         link_fonts() {
           mkdir -p "$PREFIX_DIR/drive_c/windows/Fonts"
-          # 从宿主机集中字体目录与用户字体目录自动软链接字体至 Windows Fonts 目录
-          for font_dir in "/run/current-system/sw/share/X11/fonts" "/run/current-system/sw/share/fonts" "/usr/share/fonts" "''${XDG_DATA_HOME:-$HOME/.local/share}/fonts" "$HOME/.fonts"; do
+          for font_dir in /usr/share/fonts; do
             if [ -d "$font_dir" ]; then
               find -L "$font_dir" -type f \( -iname "*.ttf" -o -iname "*.ttc" -o -iname "*.otf" \) \
                 -exec ln -sf {} "$PREFIX_DIR/drive_c/windows/Fonts/" \; 2>/dev/null || true
@@ -248,18 +201,20 @@ in
 
         setup_drives() {
           mkdir -p "$PREFIX_DIR/dosdevices"
-          # 确保全局 Z: 盘正确映射至沙箱根目录，保证 Wine 能够将沙箱内的 Linux 绝对路径 (如 /tmp, /data, ~/.cache)
+          # 确保全局 Z: 盘正确映射至沙箱根目录，保证 Wine 能够将沙箱内的 Linux 绝对路径 (如 /tmp, /grants, ~/.cache)
           # 透明转换为 Windows DOS 路径，避免 ShellExecuteEx 因盘符缺失找不到文件
           ln -sfn "/" "$PREFIX_DIR/dosdevices/z:" 2>/dev/null || true
 
           # 声明式映射常用虚拟驱动器盘符 (如 D: 映射到 Downloads, E: 映射到 Games)
           ${lib.concatStringsSep "\n" (lib.mapAttrsToList (drive: target: ''
-            mkdir -p "$SANDBOX_ROOT/${target}"
-            ln -sfn "$SANDBOX_ROOT/${target}" "$PREFIX_DIR/dosdevices/${drive}" 2>/dev/null || true
+            destination="$SANDBOX_ROOT/${target}"
+            if [ -d "/grants/${target}" ]; then destination="/grants/${target}"; fi
+            ln -sfn "$destination" "$PREFIX_DIR/dosdevices/${drive}" 2>/dev/null || true
           '') wineCfg.drives)}
         }
 
         setup_dxvk() {
+          :
           ${lib.optionalString wineCfg.dxvk ''
             if command -v setup_dxvk.sh &>/dev/null; then
               setup_dxvk.sh install --symlink 2>/dev/null || true
@@ -314,18 +269,8 @@ in
         ${if runDir != null then "cd \"${runDir}\"" else ""}
 
         # ── 启动主应用程序与多命令路由 ──
-        CALL_CMD="''${SANDBOX_CALL_CMD:-$(basename "$0" 2>/dev/null || echo "")}"
-
-        # 兼容直接输入 `wine winetricks ...` 或 `wine winecfg` 的调用方式
-        if [ "$CALL_CMD" = "wine" ] || [ "$CALL_CMD" = "${pname}" ] || [ -z "$CALL_CMD" ] || [ "$CALL_CMD" = "${pname}-wine-run" ]; then
-          case "''${1:-}" in
-            winetricks|winecfg|wineserver|regedit|winefile|wineboot)
-              CALL_CMD="$1"
-              shift
-              ;;
-          esac
-        fi
-
+        CALL_CMD="$1"
+        shift
         case "$CALL_CMD" in
           winecfg)
             wine winecfg "$@"

@@ -1,4 +1,4 @@
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
+{ pkgs, lib ? pkgs.lib, settings ? {}, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; } }:
 
 let
   sources = import ./npins;
@@ -34,9 +34,9 @@ mkSandboxedApp.electronApp {
     gmp
   ]);
 
-  sandbox = { homeDirs = [ ".config/QQ" ]; };
 
   preRunHooks = [
+    ''set -- --ozone-platform=wayland "$@"''
     ''mkdir -p "$HOME/.config/QQ"''
     ''rm -rf "$HOME/.config/QQ/crash_files"/* 2>/dev/null || true''
   ];

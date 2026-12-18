@@ -364,7 +364,7 @@ in
             type route hook output priority -150;
             ip daddr 127.0.0.0/8 accept;
             ip6 daddr ::1 accept;
-            meta skgid 1992 meta mark set 0x55 accept;
+            meta skgid ${toString config.users.groups.proxy-bypass.gid} meta mark set 0x55 accept;
             meta skuid 991 meta mark set 0x55 accept;
           }
           chain postrouting {

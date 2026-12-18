@@ -1,4 +1,4 @@
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
+{ pkgs, lib ? pkgs.lib, settings ? {}, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; } }:
 
 let
   sources = import ./npins;
@@ -14,10 +14,6 @@ mkSandboxedApp.webkitApp {
   src = { deb = mkSandboxedApp.fetchWithRetry sources.clash-verge; };
   execPath = "bin/clash-verge";
 
-  sandbox = {
-    bypassProxy = true;
-    homeDirs = [ ".config/clash-verge" ".config/clash-verge-rev" ];
-  };
 
   icons = { hicolor.auto = true; };
 

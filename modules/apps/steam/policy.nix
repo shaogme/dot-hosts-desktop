@@ -1,0 +1,35 @@
+{
+  id = "steam";
+  state.homeDirs = [
+    ".local/share/Steam"
+    ".steam"
+    ".cache"
+  ];
+  entries.app = {
+    optIn = true;
+    required.display = "x11";
+    required.network = "host";
+    required.audio = "pulse";
+    required.nested = "user";
+    required.graphics = "render";
+    required.drivers32 = "enabled";
+    optional.gamepad = [ "joystick" ];
+    reasons.gamepad = "单个已识别的游戏手柄";
+    optional.files.library = {
+      kind = "directory";
+      modes = [ "rw" ];
+    };
+    reasons."display" = "X11 图形界面，共享显示有跨窗口风险";
+    reasons."network" = "连接远程服务或下载依赖";
+    reasons."audio" = "媒体播放或通话，可能录音";
+    reasons."nested" = "内部沙箱或隔离构建";
+    reasons."graphics" = "GPU 加速渲染";
+    reasons."drivers32" = "32 位游戏渲染";
+    reasons."files.library" = "指定游戏库";
+    schemes = [
+      "steam"
+      "steamlink"
+    ];
+  };
+  entries.steam-run.optIn = true;
+}

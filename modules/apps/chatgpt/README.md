@@ -1,39 +1,75 @@
 # ChatGPT Desktop
 
-支持 x86_64 Linux 和 Wayland，需允许非自由软件包及非特权用户命名空间。由 apps 自动发现，默认关闭。
+ChatGPT Desktop 由 `modules/apps` 自动发现，支持 x86_64 Linux。启用后会安装 `chatgpt` 图形入口和 `chatgpt-shell` 开发 Shell：
+
+```nix
+desktop.apps.chatgpt.enable = true;
+```
+
+项目授权按入口声明，并且 `app` 与 `shell` 必须完全一致，因为两者共享同一个状态域：
+
+```nix
+desktop.apps.chatgpt.entries.app.grants.repo = {
+  purpose = "project";
+  mode = "rw";
+  source.home = "Projects/example";
+  reason = "编辑 example 项目";
+};
+desktop.apps.chatgpt.entries.shell.grants.repo = {
+  purpose = "project";
+  mode = "rw";
+  source.home = "Projects/example";
+  reason = "从 Shell 操作同一项目";
+};
+```
+
+授权目录在沙箱内位于 `/grants/repo`。默认工作目录 `/workspace` 是 ChatGPT 私有工作区，不会自动包含授权项目。应用、Shell 都可访问同一个项目授权；要取消授权，停止两个入口并移除对应配置。已复制到应用私有卷中的内容不会自动删除。
+
+## 入口与状态
+
+| 命令 | 启用方式 | 主要权限 | 状态域 |
+|---|---|---|---|
+| `chatgpt` | `desktop.apps.chatgpt.enable = true` | Wayland、宿主网络、单个渲染节点、受过滤的桌面 Portal、开发 seccomp 规则 | `chatgpt` |
+| `chatgpt-shell` | 随主应用安装 | 宿主网络、嵌套用户命名空间、开发 seccomp；无显示、图形、音频或 Portal | 与应用共享 `chatgpt` |
+| `chatgpt-container` | `entries.container.enable = true` | 宿主网络、嵌套用户命名空间、seccomp、只读 cgroup、TUN | 独立 `chatgpt-container` |
+| `chatgpt-vm` | `entries.vm.enable = true` | 嵌套用户命名空间、seccomp、KVM | 独立 `chatgpt-vm` |
+
+容器和 VM 入口默认关闭。按需启用：
 
 ```nix
 desktop.apps.chatgpt = {
   enable = true;
-  # 可选，授予读写权限。目录需已存在，不接受符号链接。
-  workspaceDirs = [ "Projects/example" ];
+  entries.container.enable = true;
+  entries.vm.enable = true;
 };
 ```
 
-运行 `chatgpt` 打开桌面应用，`chatgpt-shell` 打开共享其 HOME 和 Store 的 Bash。Shell 不接入显示服务和会话总线。可以用 `chatgpt-shell -c 'nix store gc'` 清理私有 Store。预装 rustup，具体 Rust 工具链按需安装。
+它们有各自的 HOME、私有 Store 和工作区，不会继承普通应用的项目授权。每个入口的最终权限可以通过包的 `passthru.plans.<entry>.run` 检查。
 
-| 宿主路径 | 沙箱路径 | 内容 |
+## 私有数据和启动阶段
+
+宿主数据映射如下：
+
+| 宿主路径 | 沙箱路径 | 用途 |
 |---|---|---|
-| `~/.sandboxes/chatgpt` | `/home/chatgpt` | 登录状态、Codex 配置、开发工具缓存 |
-| `~/.sandboxes/chatgpt-nix/nix` | `/nix` | 私有 Store、数据库和 GC roots |
-| `~/.sandboxes/chatgpt-nix/workspace` | `/workspace` | 默认工作区 |
-| `~/Projects/example`（如上授权） | `/workspace/Projects/example` | 与宿主实时共享，删除也会同步 |
+| `~/.sandboxes/chatgpt` | `/home/chatgpt` | 登录状态、配置、工具和缓存 |
+| `~/.sandboxes/chatgpt-nix/nix` | `/nix` | 私有 Nix Store、数据库和 GC roots |
+| `~/.sandboxes/chatgpt-nix/workspace` | `/workspace` | 私有工作区 |
+| 明确授权的 HOME 或注册根子路径 | `/grants/<授权名>` | 当前入口访问指定项目 |
 
-桌面应用和 Shell 会将 NixOS 系统级 Fontconfig 配置及其引用的字体复制到私有 Store，沿用系统默认字体和回退规则。修改系统字体并切换配置后，完全退出并重新启动应用即可生效。不会读取宿主用户 HOME 下的字体或配置。系统未提供 Fontconfig 配置时使用内置后备字体。可运行 `chatgpt-shell -c "fc-match sans-serif"` 检查匹配结果。
+每次启动分成两个阶段。bootstrap 获得私有 Store 卷的写权限，并在无网络的 Bubblewrap 进程中只读访问宿主 `/nix/store`。它根据构建时生成的闭包注册清单离线复制运行所需闭包，不连接宿主 Nix daemon。应用阶段只挂载私有 Store，不暴露宿主 `/nix`。Store 锁用于避免多个入口同时初始化同一状态域；旧入口仍在运行时不要手动清理其私有 Store 中的旧闭包。
 
-首次启动额外占用空间随系统字体大小变化，原内置字体配置约为 6.4 GiB（另计镜像和构建产物）。启动器以独立、无网络的 Bubblewrap 进程读取宿主 Store 和构建时生成的闭包注册清单，在内存中重建源数据库。仅从该清单复制本地可信闭包时使用 `--no-check-sigs`。再次启动会复用已有路径。桌面进程只挂载私有 Store，当前版本由 `/nix/var/nix/gcroots/chatgpt` 保留。不要在旧版本仍运行时清理旧闭包。
+应用与 Shell 在 `~/.sandboxes/chatgpt` 和私有 Nix Store 中共享可写状态，按同一信任域管理。工具链包括 Nix、npins、Rustup、Python、Node.js、Git、容器工具和常用构建调试工具。容器使用 rootless 单 UID 映射与 VFS；没有宿主 subuid/subgid 映射，镜像内多用户属主会折叠到当前用户。使用容器或虚拟机入口会授予该入口策略中列出的额外内核接口。
 
-运行环境复用 Electron FHS 文件树，保留上游 ELF 和相对库搜索路径。启动时在私有 /etc 生成 ld.so.cache。允许网络（包括宿主回环地址），桌面端可访问 Wayland、DRM 渲染节点和通过代理过滤的桌面 Portal。未直通宿主 Nix daemon、SSH Agent、系统总线、输入设备和音频服务。内层单用户 Nix 默认为 `sandbox = true`、`sandbox-fallback = false`。宿主需支持嵌套用户命名空间。单用户可自行覆盖配置，因此仍需审查运行的代码。应用自行下载的运行时不在安装包的 npins 锁定范围内。
+应用优先使用宿主 NixOS Fontconfig 配置及其 Store 引用；未提供配置时使用内置字体。字体文件不会从宿主用户 HOME 目录读取。更改系统字体后，退出并重新启动应用。
 
-## 容器和虚拟机
+## 隔离边界
 
-桌面应用与 Shell 共享这些权限。Bubblewrap 在新用户命名空间内添加 `NET_ADMIN`、`SYS_ADMIN`、`SYS_CHROOT`、`SYS_PTRACE`、`SYS_RESOURCE`、`DAC_READ_SEARCH`、`AUDIT_WRITE`。保留宿主网络连接，能力不授予宿主网络管理权。需要创建 TUN 时可使用独立网络命名空间，例如 `unshare -n ip tuntap add dev test0 mode tun`。该命令退出后临时网络命名空间随之销毁。
+普通入口保留宿主网络访问，因此可连接本机回环服务。Wayland 和桌面 Portal 是宿主服务接口；Portal 仅代理策略允许的方法，不能据此推断任意文件交付都受逐文件限制。Shell 不连接显示服务，但和应用共享可写 HOME、Store、工具及显式项目授权。Bubblewrap 与 seccomp 限制受管进程的访问，不防御同一宿主 UID 的任意进程或被授权目录内的恶意内容。Nix 单用户配置可由当前用户更改；内层构建默认启用严格 sandbox 并关闭 fallback，具体构建仍应按实际工具链验证。
 
-通过 `--seccomp 8` 加载构建时由 libseccomp 编译的 [过滤器](./seccomp.c)。默认放行，拒绝模块加载、重启、交换区管理和按文件句柄打开文件等调用。保留 mount、用户命名空间、ptrace 与设备 ioctl。通过只读挂载暴露 cgroup 信息，并在设备存在时映射 `/dev/kvm` 和 `/dev/net/tun`。设备访问仍受宿主权限约束，使用 KVM 的账号通常需要加入 kvm 组。以上权限扩大了应用和子进程可访问的内核接口。
+## 更新与测试
 
-Podman 使用 rootless 单 UID 映射、crun 和 VFS。未映射宿主 subuid/subgid，Podman 可能提示缺少这些文件。为兼容多属主镜像，VFS 将文件属主合并为同一用户。依赖多用户权限分离的镜像可能无法正常工作。使用完整镜像名，默认沿用 Nixpkgs 的 Skopeo 策略，不强制验证镜像签名。容器存储位于私有 HOME 的 `.local/share/containers/vfs`。nix-direnv 通过私有 direnv 配置自动加载。
-
-## 更新和测试
+上游版本由 `npins` 管理。更新脚本将安装器视为数据解析；密钥指纹变化须先独立核实。更新前后检查 pin 和静态、构建、VM 测试：
 
 ```sh
 modules/apps/chatgpt/update.sh --dry-run
@@ -43,5 +79,3 @@ nix-instantiate --eval --strict tests/chatgpt.nix -A static
 nix-build tests/chatgpt.nix -A package --no-out-link
 nix-build tests/chatgpt.nix -A vm --no-out-link
 ```
-
-更新脚本只解析安装器中的候选版本。发生密钥轮换时需独立核实新指纹。冻结的 URL pin 仅在签名与签名索引中的 SHA-256 均通过验证后替换。

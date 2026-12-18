@@ -1,0 +1,193 @@
+{ pkgs ? import <nixpkgs> { config.allowUnfree = true; } }:
+let
+  inherit (pkgs) lib;
+  selector = pkgs.writeShellScriptBin "zenity" ''
+    for arg in "$@"; do
+      case "$arg" in
+        --filename=*) printf '%s\n' "''${arg#--filename=}"; exit 0 ;;
+      esac
+    done
+    exit 1
+  '';
+  probe = id: entries: extraSettings:
+    let
+      package = import (../modules/apps + "/${id}/package.nix") { inherit pkgs; };
+      test = pkgs.writeShellScript "${id}-probe" ''
+        set -eu
+        ${pkgs.python3}/bin/python3 -I ${./apps-probe.py} ${id} "$@"
+        ${lib.optionalString (id == "peazip") ''
+          echo compressed >sample
+          7zz a /tmp/archive.zip sample
+          7zz x /tmp/archive.zip -o/grants/out
+        ''}
+        ${lib.optionalString (id == "v2rayn") ''
+          if [ "$1" = forward ]; then
+            exec ${package.unpacked}/opt/v2rayN/bin/xray/xray run -c "$HOME/core.json"
+          fi
+        ''}
+        ${lib.optionalString (id == "clash-verge") ''
+          if [ "$1" = forward ]; then
+            exec ${package.unpacked}/bin/verge-mihomo -d "$HOME" -f "$HOME/core.json"
+          fi
+        ''}
+      '';
+    in (import ../modules/apps/lib/managed.nix {
+      inherit pkgs lib id;
+      inherit (package) fhs;
+      settings = { inherit entries; bypassGid = 1992;
+        roots.disk = "/mnt/disk"; devices.disk = "254:99";
+      } // extraSettings;
+      command = _: [ (toString test) ];
+      cwd = "/home/app";
+      inherit selector;
+    }).launcher;
+  v = probe "v2rayn" { app.route = "bypass"; } { };
+  c = probe "clash-verge" { app.route = "bypass"; } { };
+  editor = probe "vscode" { app.grants.repo = {
+    purpose = "project"; mode = "rw"; source.home = "开发 工作"; reason = "VM test";
+  }; } { };
+  file = probe "clash-verge" { app.grants.input = {
+    purpose = "import"; mode = "ro"; source.home = "单个 文件"; reason = "VM test";
+  }; } { };
+  disk = probe "vscode" { app.grants.repo = {
+    purpose = "project"; mode = "rw"; source = { root = "disk"; relative = "dev"; }; reason = "detached disk";
+  }; } { };
+  archive = probe "peazip" { app.grants.out = {
+    purpose = "output"; mode = "rw"; source.home = "Output"; reason = "extract";
+  }; } { };
+  office = probe "onlyoffice" { app.grants.work = {
+    purpose = "work"; mode = "rw"; source.home = "Work"; reason = "save";
+  }; } { };
+  overlapping = probe "clash-verge" { app.grants.local = {
+    purpose = "import"; mode = "ro"; source.home = "Overlap/first"; reason = "VM test";
+  }; } {
+    globalActive.other.app = {
+      domain = "other-domain";
+      grants.remote = {
+        base = "HOME"; path = "Overlap/second"; kind = "file"; device = null;
+      };
+    };
+  };
+  check = pkgs.writeShellScript "test-managed-apps" ''
+    set -eux
+    cd "$HOME"
+    export DISPLAY=:88 XAUTHORITY=$XDG_RUNTIME_DIR/auth WAYLAND_DISPLAY=custom-wl
+    export SSH_AUTH_SOCK=/secret HTTP_PROXY=http://127.0.0.1:1
+    xauth add :88 . "$(od -An -N16 -tx1 /dev/urandom|tr -d ' \n')"
+    Xvfb :88 -auth "$XAUTHORITY" -screen 0 1280x900x24 >x.log 2>&1 &
+    weston -B headless -S custom-wl --idle-time=0 >wl.log 2>&1 &
+    for i in {1..100}; do
+      if test -S "$XDG_RUNTIME_DIR/custom-wl" && test -S /tmp/.X11-unix/X88; then break; fi
+      sleep .2
+    done
+    mkdir Downloads 下载 Work Output Overlap
+    ${archive}/bin/peazip archive
+    grep compressed Output/sample
+    ${office}/bin/onlyoffice office
+    grep saved Work/document
+    for ns in user mnt pid ipc uts net; do readlink /proc/self/ns/$ns; done > host-ns
+    echo fixture >Downloads/marker
+    touch 下载/marker
+    exec 9<Downloads/marker
+    for bin in ${v}/bin/v2rayn ${c}/bin/clash-verge; do
+      "$bin" first $(sed 's/:/%3A/g' host-ns)
+      "$bin" again
+      "$bin" forward >core.log 2>&1 &
+      pid=$!
+      ${pkgs.python3}/bin/python3 -c '
+import socket, time
+for _ in range(100):
+    try:
+        with socket.create_connection(("127.0.0.1", 18080), 0.1):
+            break
+    except OSError:
+        time.sleep(0.1)
+else:
+    raise SystemExit("local proxy did not listen")
+'
+      curl --noproxy "" -x http://127.0.0.1:18080 --max-time 5 http://192.0.2.44:18081/subscription | grep fixture || { cat core.log; exit 1; }
+      kill "$pid"
+      wait "$pid" || true
+    done
+    reject() { if "$@"; then exit 1; fi; }
+    reject ${disk}/bin/vscode write
+    test ! -e /mnt/disk/dev/written
+    reject ${file}/bin/clash-verge read
+    test ! -e "单个 文件"
+    ln -s Downloads/marker "单个 文件"
+    reject ${file}/bin/clash-verge read
+    rm "单个 文件"
+    mkdir "单个 文件"
+    reject ${file}/bin/clash-verge read
+    rmdir "单个 文件"
+    echo fixture >"单个 文件"
+    WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/custom-wl" ${file}/bin/clash-verge read "file://$HOME/单个%20文件"
+    reject ${file}/bin/clash-verge read "file://remote$HOME/单个%20文件"
+    ${file}/bin/clash-verge import "$HOME/Downloads/marker"
+    echo fixture >Overlap/first
+    ln Overlap/first Overlap/second
+    reject ${overlapping}/bin/clash-verge read 2>overlap.log
+    grep 'overlapping grants after resolution' overlap.log
+    mkdir "开发 工作"
+    ln -s "开发 工作" "开发 链接"
+    mkfifo "开发 工作/fifo"
+    reject ${editor}/bin/vscode write
+    rm "开发 工作/fifo"
+    ${editor}/bin/vscode write "$HOME/开发 工作"
+    test -f "开发 工作/written"
+    test ! -e .sandboxes/steam-run/.steam
+    ${(import ../modules/apps/steam/package.nix { inherit pkgs; })}/bin/steam-run bash -ec 'test -s /usr/lib32/libc.so.6 && test -s /usr/lib64/libc.so.6 && test ! -d /grants && test ! -c /dev/dri/renderD128'
+    wine --version >wine.log 2>&1 || { cat wine.log; exit 1; }
+    test "$(readlink .sandboxes/wine/wineprefix/dosdevices/d:)" = /home/app/Downloads
+    test "$(readlink .sandboxes/wine/wineprefix/dosdevices/e:)" = /home/app/Games
+    test "$(readlink .sandboxes/wine/wineprefix/dosdevices/z:)" = /
+    test ! -e .sandboxes/wine/.sandboxes
+    for i in 1 2; do
+      v2rayn >v.log 2>&1 &
+      vp=$!
+      clash-verge >c.log 2>&1 &
+      cp=$!
+      for j in {1..90}; do
+        if xwininfo -root -tree | grep -q v2rayN && grep -q '新窗口创建成功' c.log; then break; fi
+        sleep 1
+      done
+      xwininfo -root -tree | grep v2rayN || { cat v.log; exit 1; }
+      grep '新窗口创建成功' c.log || { cat c.log; exit 1; }
+      test -s .sandboxes/v2rayn/.local/share/v2rayN/guiConfigs/guiNDB.db
+      test -s .sandboxes/clash-verge/.local/share/io.github.*/verge.yaml
+      kill "$vp" "$cp"
+      wait "$vp" "$cp" || true
+      sleep 2
+    done
+  '';
+in pkgs.testers.nixosTest {
+  name = "managed-apps";
+  nodes.machine = {
+    imports = [ ../modules/apps ../modules/services/socks-tun.nix ];
+    virtualisation.memorySize = 4096;
+    virtualisation.diskSize = 8192;
+    virtualisation.cores = 4;
+    users.users.alice = { isNormalUser = true; uid = 1234; };
+    users.users.bob.isNormalUser = true;
+    services.socks-tun = { enable = true; bypassUsers = [ "alice" ]; };
+    desktop.apps = lib.genAttrs [ "v2rayn" "clash-verge" ] (_: { enable = true; entries.app.route = "bypass"; }) // { wine.enable = true; };
+    environment.systemPackages = with pkgs; [ weston xorg-server xauth xwininfo python3 curl ];
+  };
+  testScript = ''
+    machine.wait_for_unit("multi-user.target")
+    machine.succeed("mkdir -p /tmp/.X11-unix /srv/fixture; chmod 1777 /tmp/.X11-unix; echo fixture >/srv/fixture/subscription")
+    machine.succeed("ip address add 192.0.2.44/32 dev lo; mkdir -p /mnt/disk/dev; chmod 777 /mnt/disk/dev")
+    machine.succeed("systemd-run python3 -m http.server 18081 --directory /srv/fixture")
+    machine.succeed("systemctl start socks-tun; ip rule | grep 0x55")
+    machine.succeed("nft 'add chain inet socks_tun_bypass verify { type filter hook output priority -149; }'")
+    machine.succeed("nft add rule inet socks_tun_bypass verify ip daddr 192.0.2.44 tcp dport 18081 meta mark 0x55 counter")
+    machine.succeed("for d in /mnt /media /data /run/media /dev/shm; do mkdir -p $d; touch $d/marker; chmod 666 $d/marker; done")
+    machine.succeed("loginctl enable-linger alice; systemctl start user@1234.service")
+    machine.fail("su - bob -c '${v}/bin/v2rayn first'")
+    machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1234 ${check}'", timeout=320)
+    machine.succeed("nft list chain inet socks_tun_bypass verify | grep -E 'counter packets [1-9]'")
+    machine.succeed("mkdir -p '/home/alice/开发 工作/nested'; mount -t tmpfs tmpfs '/home/alice/开发 工作/nested'")
+    result = machine.succeed("su - alice -c '${editor}/bin/vscode write' 2>&1 || true")
+    assert "mount boundary" in result
+  '';
+}

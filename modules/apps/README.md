@@ -1,649 +1,307 @@
-# 桌面应用（Apps）模块开发指南
+# 桌面应用模块
 
-本文档指导如何在 `modules/apps/` 下为桌面环境打包、沙箱隔离并添加新的应用程序。
+`modules/apps` 是一组 NixOS 桌面应用模块。每个应用目录维护 NixOS 模块入口、上游安装包和沙箱策略；公共实现位于 [lib/](./lib/)。本 README 依据当前源码说明模块选项、默认权限、打包方式和维护流程。
 
----
+## 应用目录
 
-## 统一工具抽象体系
+[default.nix](./default.nix) 会自动导入 `modules/apps/` 下所有带 `default.nix` 的子目录，并导入该目录下的独立 `.nix` 文件；`lib/` 不作为应用导入。因此新增应用通常不需要修改聚合文件。
 
-为消除各 App 在 FHS 依赖、Bubblewrap 沙箱隔离、包装脚本与 Desktop 快捷方式创建中的样板代码，仓库在 [`modules/apps/lib/`](./lib/) 下提供了统一的抽象工具库（静态特化管线，零 `for` 循环遍历与运行时分支）：
+| 模块 ID | 应用 | 启动别名 | 备注 |
+| --- | --- | --- | --- |
+| `chatgpt` | ChatGPT Desktop | — | 独立的私有 Nix Store、Shell、容器和 VM 入口；详见 [专用说明](./chatgpt/README.md)。 |
+| `clash-verge` | Clash Verge Rev | — | WebKit 应用。 |
+| `firefox` | Firefox | — | 支持 `http`、`https`、`ftp` URI。 |
+| `firefox-developer-edition` | Firefox Developer Edition | `firefox-devedition` | 支持 `http`、`https` URI。 |
+| `microsoft-edge` | Microsoft Edge 稳定版 | `edge`、`microsoft-edge-stable` | Electron 应用。 |
+| `microsoft-edge-dev` | Microsoft Edge Dev | `edge-dev` | Electron 应用。 |
+| `onlyoffice` | ONLYOFFICE Desktop Editors | `onlyoffice-desktopeditors`、`desktopeditors` | Qt 应用。 |
+| `peazip` | PeaZip | `PeaZip` | Qt 应用；可配置 7-Zip 引擎。 |
+| `qq` | Linux QQ | `linuxqq` | 支持 x86_64 与 aarch64 安装包。 |
+| `steam` | Steam | `steam-run` | Steam 与 `steam-run` 是独立沙箱入口；游戏入口默认关闭。 |
+| `telegram-desktop` | Telegram Desktop | `telegram` | 支持 `tg` URI。 |
+| `v2rayn` | v2rayN | — | .NET 桌面应用。 |
+| `vscode` | Visual Studio Code | `code` | Electron 应用。 |
+| `vscode-insiders` | Visual Studio Code Insiders | `code-insiders`、`vscode-insider`、`code-insider` | Electron 应用。 |
+| `wechat` | 微信 Universal | `wechat-universal`、`weixin` | 支持 x86_64 与 aarch64 安装包。 |
+| `wine` | Wine 通用 Windows 兼容环境 | `wine-sandboxed`、`wine-box` | Wine 容器入口，不绑定某一个 Windows 程序。 |
 
-- **[`lib/mk-sandboxed-app/`](./lib/mk-sandboxed-app/)**: 统一沙箱应用构建器目录，对外 API 为 `mkSandboxedApp.{base,desktopApp,electronApp,firefoxApp,qtApp,webkitApp,dotnetApp,wineApp}` 特化构造器与 `fhsBases` 共享基底：
-  - [`default.nix`](./lib/mk-sandboxed-app/default.nix): 对外装配（`mkCore` 纯静态管线）。
-  - [`types.nix`](./lib/mk-sandboxed-app/types.nix): ADT 定义（`Src` / `Icons` / `Sandbox` / `Env` / `Wine`，封闭集合，未知字段直接 `throw`）。
-  - [`fhs-bases.nix`](./lib/mk-sandboxed-app/fhs-bases.nix): 共享 FHS 基底（`desktop-gui`、`desktop-gui-wine` 等高频组合预计算，`listToAttrs` O(n) 去重）。
-  - [`sandbox.nix`](./lib/mk-sandboxed-app/sandbox.nix): 类型化 bwrap 参数生成器。
-  - [`mk-unpacked.nix`](./lib/mk-sandboxed-app/mk-unpacked.nix): `Src` ADT 静态分发解包（含 `resolveArch`，原生支持 deb / tarball / zip / nsis / inno / msi 等无头解包）。
-  - [`mk-launcher-env.nix`](./lib/mk-sandboxed-app/mk-launcher-env.nix): FHS `/etc/profile` 预烘焙环境（零 `for`/`grep`/`cat`）。
-  - [`mk-wine-launcher.nix`](./lib/mk-sandboxed-app/mk-wine-launcher.nix): 专有 Wine 声明式前缀状态机引擎、CJK 注册表生成与 Windows 字体注入器。
-  - [`mk-wrapper.nix`](./lib/mk-sandboxed-app/mk-wrapper.nix): 扁平 wrapper（`exec` + 单 `mkdir` 回退）。
-  - [`mk-desktop.nix`](./lib/mk-sandboxed-app/mk-desktop.nix): `desktopItem` + 图标（单次 `find -exec`）+ 别名（`linkFarm`）。
-  - [`mk-fhs-env.nix`](./lib/mk-sandboxed-app/mk-fhs-env.nix): 专用 FHS 构造器。
-- **[`lib/mk-app-module.nix`](./lib/mk-app-module.nix)**: 统一 NixOS 模块生成器（`options.desktop.apps.<name>`、别名支持、`systemd.user.tmpfiles` 沙箱目录声明、`sg proxy-bypass` 组特权切换、Niri 规则集成）。
-- **[`lib/fetch-with-retry.nix`](./lib/fetch-with-retry.nix)**: 统一通用源码与安装包多线程分块下载与断点续传机制（对外 API 为 `mkSandboxedApp.fetchWithRetry` / `fetchWithRetry`，兼容 `fetchDeb` 别名，通用支持 deb / tarball / zip / 独立二进制等各类安装包与源码；底层集成 `aria2c`，初始分段数按 `$NIX_BUILD_CORES` / `nproc` 限制在 `[2, 16]`，失败后依次将每服务器连接上限降到最多 4 和 1，每档最多两次总尝试（首次加一次重试），并在同一临时目录保留断点；支持声明式请求配置（`userAgent` / `headers` / `extraAria2Opts`），在构建期由 FOD 执行并校验产物哈希）。
+启用应用：
 
----
-
-## 目录结构规范
-
-每个应用作为独立子目录维护在 `modules/apps/<app-name>/` 下，标准结构如下：
-
-``` txt
-modules/apps/<app-name>/
-├── default.nix       # NixOS 模块定义（调用 mkAppModule，通常仅 5~10 行）
-├── package.nix       # 声明式沙箱构建规范（调用 mkSandboxedApp，通常仅 20~30 行）
-├── update.sh         # 可选：自定义上游版本抓取与 npins 更新脚本（针对非 Git/非 GitHub 源）
-└── npins/            # 由 npins 依赖管理器维护的版本与哈希
-    ├── default.nix   # npins 工具自动生成（禁止手动修改）
-    └── sources.json  # 锁定的版本、下载源与 SHA-256（禁止手动编写）
-```
-
-> [!TIP]
-> **自动发现机制**：[`modules/apps/default.nix`](./default.nix) 会自动扫描并引入 `modules/apps/` 下所有包含 `default.nix` 的应用子目录（自动忽略 `lib/` 工具库），**无需在上层手动注册路径**。
-
----
-
-## 应用打包与隔离开发流程（4 步法）
-
-### 步骤 1：通过 npins 锁定依赖版本
-
-遵循项目的依赖管理规范（见 [AGENTS.md](../../AGENTS.md)），禁止在 Nix 表达式中手写 Hash。
-
-1. **初始化 npins 目录**：
-
-   ```bash
-   mkdir -p modules/apps/<app-name>/npins
-   npins -d modules/apps/<app-name>/npins init --bare
-   ```
-
-2. **添加上游依赖**：
-   - **标准 GitHub Release / Git 仓库**：
-
-     ```bash
-     npins -d modules/apps/<app-name>/npins add github --at v1.0.0 <owner> <repo>
-     ```
-
-   - **特殊非 Git 来源（厂商 CDN / APT 软件源 / 归档 API）**：
-     编写专用的 `update.sh` 自定义更新脚本（详见下文[自定义上游更新机制](#自定义上游更新机制-updatesh)），并执行：
-
-     ```bash
-     bash modules/apps/<app-name>/update.sh
-     ```
-
----
-
-### 步骤 2：编写软件包与沙箱声明 (`package.nix`)
-
-创建 `modules/apps/<app-name>/package.nix`：
-
-```nix
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
-
-let
-  sources = import ./npins;
-  rawVersion = sources.<pin-name>.version;
-  version = lib.removePrefix "v" rawVersion;
-  debUrl = "https://github.com/<owner>/<repo>/releases/download/v${version}/<app>_${version}_amd64.deb";
-in
-mkSandboxedApp.webkitApp {
-  pname = "<app-name>";
-  inherit version;
-  src = { deb = mkSandboxedApp.fetchWithRetry sources.<pin-name>; };
-  execPath = "bin/<executable>";
-
-  # 共享 FHS 基底按构造器默认提供 (webkitApp = desktop-gui + webkitgtk);
-  # 需增量依赖时显式扩展: fhsBase = mkSandboxedApp.extend mkSandboxedApp.fhsBases.desktop-gui-webkitgtk (pkgs: [ pkgs.foo ]);
-  sandbox = { homeDirs = [ ".config/<app-name>" ]; };
-
-  desktop = {
-    desktopName = "<App Display Name>";
-    genericName = "<Category Name>";
-    comment = "<Description>";
-    categories = [ "Network" "Utility" ];
-    icon = "<app-name>";
-  };
+~~~nix
+{
+  desktop.apps.firefox.enable = true;
+  desktop.apps.vscode.enable = true;
 }
-```
+~~~
 
-> 构造器选型：`base`（显式 `fhsBase`，支持 `multiArch` / `multiPkgs` 自定义双架构）· `desktopApp` · `electronApp` · `firefoxApp`（默认 `icons.firefox`）· `qtApp` · `webkitApp` · `dotnetApp` · `wineApp`（专有 Wine New WoW64 运行时与声明式前缀状态机）。
-> `src` 仅接受 ADT（`{ deb = …; }` | `{ tarball = …; }` | `{ zip = …; }` | `{ nsis = …; }` | `{ inno = …; }` | `{ msi = …; }` | `{ custom = …; }`）；
-> `sandbox` 为封闭集合（未知字段直接 `throw`），持久目录统一声明于 `sandbox.homeDirs`（由模块层 `systemd.user.tmpfiles` 预建，`wineApp` 自动预建 `wineprefix` 并开启 `privateTmp`）；
-> `icons` 仅接受 ADT（`{ hicolor.auto = true; }` | `{ firefox = {}; }` | `{ none = true; }`）；
-> 启动钩子仅接受静态字符串列表（`preRunHooks` / `fhsExtraCommands` / `postUnpackHooks` / `postBuildHooks`，`@UNPACKED@` 在构建期替换为解包路径）。
+别名作为命令和模块启用项提供。例如 `desktop.apps.code.enable = true;` 会安装 VS Code 的 `code` 启动命令。`steam-run` 是特例：单独启用 `desktop.apps."steam-run".enable` 只安装隔离的命令入口，不会启用 Steam GUI、图形硬件集成或 Steam 本身的沙箱入口。
 
-#### 附：Wine 应用程序声明范例 (`wineApp`)
+## 沙箱权限策略
 
-针对 Windows 应用程序（通过 Portable Zip、NSIS 官方安装包、InnoSetup 安装包或 MSI 分发）：
+公共策略编译器 [lib/policy.nix](./lib/policy.nix) 定义权限维度和校验逻辑；每个应用目录下的 `policy.nix` 声明入口、必需权限、可选权限、文件用途和状态目录。NixOS 选项由 [mk-app-module.nix](./lib/mk-app-module.nix) 暴露为 `desktop.apps.<模块 ID>.entries.<入口>`。
 
-```nix
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
+普通应用启用时，其主入口使用策略声明的必需权限；`optIn = true` 的入口默认关闭。可选权限必须显式选择。入口选项的值是策略列出的单个值，例如 `network = "host"`，不是列表。
 
-let
-  sources = import ./npins;
-in
-mkSandboxedApp.wineApp {
-  pname = "<app-name>";
-  version = "1.0.0";
+### 权限值
 
-  # 构建期无头解包: 支持 nsis, inno, msi, zip (杜绝运行期弹窗安装向导)
-  src = { nsis = mkSandboxedApp.fetchWithRetry sources.<pin-name>; };
-  winExecPath = "<relative/path/to/executable.exe>";
+| 选项 | 值 | 沙箱效果 |
+| --- | --- | --- |
+| `network` | `host` | 共享宿主网络命名空间，可访问本机网络服务。未授予时入口使用隔离网络。 |
+| `display` | `wayland`、`x11` | 只挂载所选显示协议需要的本地 socket。X11 共享显示本身有跨窗口访问风险。 |
+| `audio` | `pulse` | 连接当前用户的 PulseAudio/PipeWire Pulse socket。 |
+| `route` | `bypass` | 通过 `proxy-bypass` 组运行，用于绕过透明代理路由；需同时有 `network = "host"` 和已启用的 `services.socks-tun`。 |
+| `graphics` | `render` | 挂载渲染设备及宿主 Mesa 驱动。 |
+| `drivers32` | `enabled` | 挂载 32 位 Mesa 驱动。 |
+| `nested` | `user` | 允许沙箱进程再创建用户命名空间，供 Chromium、容器等使用。 |
+| `portal` | `desktop` | 通过 D-Bus 代理开放桌面 Portal 的设置读取方法。 |
+| `notifications` | `notify` | 通过 D-Bus 代理开放通知发送方法。 |
+| `inputMethod` | `fcitx` | 通过 D-Bus 代理开放 Fcitx 输入上下文方法。 |
+| `seccomp` | `development` | 加载开发工具使用的 seccomp 规则。 |
+| `cgroup` | `read` | 只读挂载 cgroup 信息。 |
+| `kvm` | `device` | 挂载 `/dev/kvm`。 |
+| `tun` | `device` | 挂载 `/dev/net/tun`。 |
+| `gamepad` | `joystick` | 仅挂载配置并校验过的单个游戏手柄。 |
 
-  wine = {
-    arch = "win64"; # "win64" (默认) 或 "win32"
-    dxvk = false;   # 若为 3D/DirectX 应用，设为 true 可自动装配 Vulkan DXVK 2.x
-    fonts = {
-      enableCjkFallback = true;   # 自动下发 FontSubstitutes 与 FontLink 注册表映射（宿主字体由沙箱默认继承）
-      enableFontSmoothing = true; # 开启 ClearType 抗锯齿平滑渲染
-    };
-    dllOverrides = {
-      riched20 = "native,builtin";
-    };
-    drives = {
-      "d:" = "Downloads"; # 映射受控的虚拟 D: 盘（沙箱内 Z: 盘映射至沙箱根目录以支持绝对路径转换与 store 访问；宿主文件系统隔离由 Bubblewrap 保障）
-    };
+### 各应用入口的默认策略
+
+下表中“必需”由模块策略固定；“可选”只有显式设置后才开放。文件用途还需通过下面的 `grants` 或一次性导入/导出流程授权。
+
+| 模块 ID / 入口 | 默认必需权限 | 可选权限及文件用途 |
+| --- | --- | --- |
+| `chatgpt.app` | Wayland、宿主网络、嵌套用户命名空间、渲染设备、Portal、开发 seccomp | `files.project`：目录，ro/rw |
+| `chatgpt.shell` | 宿主网络、嵌套用户命名空间、开发 seccomp | `files.project`：目录，ro/rw；与 `app` 共用状态和完全相同的授权 |
+| `chatgpt.container`（opt-in） | 宿主网络、嵌套用户命名空间、开发 seccomp、只读 cgroup、TUN | 默认无文件用途 |
+| `chatgpt.vm`（opt-in） | 开发 seccomp、KVM | 默认无文件用途 |
+| `clash-verge.app` | Wayland、宿主网络 | `route = "bypass"`；`files.import`：只读文件 |
+| `firefox.app`、`firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | `files.download`：rw 目录 |
+| `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | `files.download`：rw 目录 |
+| `onlyoffice.app` | X11 | `files.import`：只读文件；`files.work`：ro/rw 目录 |
+| `peazip.app` | X11 | `files.import`：只读文件；`files.output`：rw 目录 |
+| `qq.app` | Wayland、宿主网络、嵌套用户命名空间 | Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
+| `steam.app`（opt-in） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 游戏手柄；`files.library`：rw 目录 |
+| `steam.steam-run`（opt-in） | 无 | 无 |
+| `telegram-desktop.app` | Wayland、宿主网络 | Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
+| `v2rayn.app` | X11、宿主网络 | `route = "bypass"`；`files.import`：只读文件 |
+| `vscode.app`、`vscode-insiders.app` | Wayland、嵌套用户命名空间 | 宿主网络；`files.project`：ro/rw 目录 |
+| `wechat.app` | X11、宿主网络 | Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
+| `wine.app` | X11 | 渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
+
+`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+
+
+### 授予可选权限和文件路径
+
+例如，给 VS Code 开放网络并授权一个项目目录：
+
+~~~nix
+desktop.apps.vscode = {
+  enable = true;
+  entries.app.network = "host";
+  entries.app.grants.repo = {
+    purpose = "project";
+    mode = "rw";
+    source.home = "Projects/demo";
+    reason = "编辑 demo 项目";
   };
+};
+~~~
 
-  sandbox = {
-    shareDownloads = true;
-    sharedDirs = [ "Documents" ];
+目录会以 `/grants/repo` 出现在沙箱内。`source.home` 是相对于用户 HOME 的路径。单个文件也可授权，但目的和模式必须符合该应用 `policy.nix` 所列的文件用途；例如 `import` 只允许 `ro`，目录用途则可允许 `ro` 或 `rw`。源路径必须存在、不能包含受保护的配置目录或符号链接；挂载目录树不能包含特殊文件或嵌套挂载。每个入口中互相重叠的授权路径会被拒绝。
+
+若希望访问位于外部数据盘的目录，可注册根路径，再通过相对路径引用：
+
+~~~nix
+desktop.appPolicy = {
+  roots.projects = "/mnt/projects";
+  devices.projects = "8:17";
+};
+
+desktop.apps.vscode.entries.app.grants.repo = {
+  purpose = "project";
+  mode = "rw";
+  source = {
+    root = "projects";
+    relative = "demo";
   };
+  reason = "编辑数据盘上的 demo 项目";
+};
+~~~
 
-  desktop = {
-    desktopName = "<App Display Name>";
-    genericName = "<Category Name>";
-    comment = "<Description>";
-    categories = [ "Utility" ];
-    icon = "<app-name>";
-  };
-}
-```
+`devices.<root>` 是挂载设备的 `MAJOR:MINOR` 标识。为 `/mnt`、`/media`、`/run/media` 下的外部挂载注册设备标识，运行时会检查挂载点及设备身份。根路径必须位于 `/data/`、`/media/`、`/mnt/` 或 `/run/media/` 下，且不能与 HOME 重叠。
 
-#### 附：Steam 应用程序声明范例
+支持的通用文件用途如下。每个应用只开放自己策略中声明的用途：
 
-针对 Steam 客户端及 Proton 游戏运行环境（处理双架构 multilib、Bwrap-in-Bwrap 嵌套沙箱与外部驱动/库挂载）：
+- `grants.<名称>`：把指定路径持续挂载到 `/grants/<名称>`。
+- `files.import`：入口支持 `--app-import`；也可将命令行传入的未授权文件交由文件选择器导入，文件在沙箱内只读。
+- `files.export`：入口支持 `--app-export`，由用户选择一个应用私有文件和宿主目标路径后复制导出。
 
-```nix
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; }
-, extraCompatPackages ? [ ]
-, extraGameDirs ? [ ]
-}:
+文件用途选项的具体名称和模式请以应用策略表及对应 `policy.nix` 为准。全局 `desktop.appPolicy.deny` 可禁止一类权限，例如：
 
-let
-  sources = import ./npins;
+~~~nix
+desktop.appPolicy.deny = [ "network" "files" ];
+~~~
 
-  version =
-    let
-      match = builtins.match ".*/steam-launcher_([0-9.]+)_.*" sources.steam.url;
-    in
-    if match != null then builtins.head match
-    else throw "steam: Could not parse version from URL: ${sources.steam.url}";
+拒绝列表支持权限表中的维度及 `files`。如果启用的入口需要或请求被拒绝的权限，配置评估会直接失败并指出冲突。
 
-  compatPaths = lib.makeSearchPathOutput "steamcompattool" "" extraCompatPackages;
-  compatEnv = lib.optionalAttrs (extraCompatPackages != [ ]) {
-    STEAM_EXTRA_COMPAT_TOOLS_PATHS = compatPaths;
-  };
+Steam 仅在需要手柄时配置单个控制器：
 
-  # 64 位 Steam 运行时基础工具链（对齐 Valve 官方 steam-launcher.deb 依赖与 Steam Linux Runtime 规范）
-  steamTargetPkgs = pkgs: [
-    pkgs.bash pkgs.coreutils pkgs.diffutils pkgs.findutils pkgs.gnutar pkgs.xz
-    pkgs.file pkgs.which pkgs.procps pkgs.util-linux pkgs.strace
-    pkgs.lsof pkgs.zenity pkgs.xdg-utils pkgs.xdg-user-dirs pkgs.lsb-release
-    pkgs.pciutils pkgs.usbutils pkgs.curl pkgs.wget pkgs.glibc.bin
-    (pkgs.runCommand "xorg-locale" { } ''
-      mkdir -p $out
-      ln -s ${pkgs.libx11}/share $out/share
-    '')
-  ];
+~~~nix
+desktop.appPolicy.gamepad = {
+  event = "event5";
+  serial = "controller_serial";
+};
+desktop.apps.steam.entries.app.gamepad = "joystick";
+~~~
 
-  # 32 位与 64 位双架构运行时依赖库（对齐 Valve 官方 steam-libs-amd64 与 steam-libs-i386 元包规范）
-  steamMultiPkgs = pkgs: [
-    pkgs.glibc pkgs.gcc.cc.lib pkgs.libxcrypt pkgs.libgpg-error pkgs.zlib pkgs.bzip2
-    pkgs.mesa pkgs.libGL pkgs.libGLU pkgs.libdrm pkgs.libgbm pkgs.vulkan-loader pkgs.libva pkgs.libvdpau
-    pkgs.libx11 pkgs.libxcomposite pkgs.libxdamage pkgs.libxext pkgs.libxfixes pkgs.libxrandr pkgs.libxrender
-    pkgs.libxtst pkgs.libxcb pkgs.libxi pkgs.libxcursor pkgs.libxinerama pkgs.libxscrnsaver pkgs.libxshmfence
-    pkgs.libxkbfile pkgs.libxkbcommon pkgs.gtk3 pkgs.glib pkgs.cairo pkgs.pango pkgs.atk pkgs.gdk-pixbuf
-    pkgs.pipewire pkgs.alsa-lib pkgs.alsa-plugins pkgs.libpulseaudio
-    pkgs.fontconfig.lib pkgs.freetype pkgs.harfbuzz
-    pkgs.dbus pkgs.networkmanager pkgs.openssl pkgs.gnutls pkgs.nss pkgs.nspr pkgs.libcap pkgs.udev pkgs.libudev0-shim
-  ];
+`event` 指向 `/dev/input/event*` 下的事件节点；`serial` 必须匹配 udev 识别出的设备序列号。
 
-  steamExtraCommands = [ "cp -f $out/usr/{bin,sbin}/ldconfig" ];
-  steamProfile = ''
-    unset GIO_EXTRA_MODULES
-    export SDL_JOYSTICK_DISABLE_UDEV=1
-    export GTK_IM_MODULE='xim'
-    export LIBGL_DRIVERS_PATH=/run/opengl-driver/lib/dri:/run/opengl-driver-32/lib/dri
+### 状态与隔离边界
 
-    # 通过 steam-run 别名调用时，直接执行后续参数命令
-    if [ "''${SANDBOX_CALL_CMD:-}" = "steam-run" ]; then
-      if [ $# -eq 0 ]; then
-        echo "Usage: steam-run command-to-run args..." >&2
-        exit 1
-      fi
-      exec "$@"
-    fi
-    ...
-  '';
-in
-mkSandboxedApp.base {
-  pname = "steam";
-  inherit version;
-  src = { deb = mkSandboxedApp.fetchWithRetry sources.steam; };
-  execPath = "bin/steam";
+应用的持久 HOME 位于宿主用户的 `~/.sandboxes/<状态域>`，应用只看到自己的沙箱 HOME。各策略中的 `state.homeDirs` 会在入口启动时预建。不同应用默认使用不同状态域；ChatGPT 的 `app` 与 `shell` 共用 `chatgpt` 状态域，其他 ChatGPT 入口各有独立状态域。
 
-  postUnpackHooks = [
-    # 移除 Debian 专有的 steamdeps 脚本（其依赖 apt），避免启动时产生缺少 apt 的无害错误日志
-    "rm -f $out/bin/steamdeps $out/lib/steam/bin_steamdeps.py"
+普通应用不直接看到宿主 HOME 或完整宿主 `/nix/store`；运行闭包以只读方式提供。沙箱会创建私有的 `/tmp`、`/run`、`/etc` 和 `/dev/shm`，使用独立进程、挂载等命名空间，并丢弃 Linux capabilities。未开放宿主网络时会隔离网络命名空间；未开放 `nested` 时会禁用沙箱中的用户命名空间。显示、音频、D-Bus 服务、设备和文件仅按入口策略挂载或代理。
 
-    # 补丁 bin_steam.sh：强制使用 cp -f 覆盖 bootstrap 归档文件（防止 Nix Store 只读权限导致覆写失败）
-    "substituteInPlace $out/lib/steam/bin_steam.sh --replace-fail 'cp \"$LAUNCHSTEAMBOOTSTRAPFILE\"' 'cp -f \"$LAUNCHSTEAMBOOTSTRAPFILE\"'"
-  ];
+宿主网络权限允许应用连接本机网络服务。Wayland、X11 和音频仍是宿主服务接口；策略只限制沙箱内提供哪些 socket 和 D-Bus 方法，不能把它们视为恶意同 UID 宿主进程的安全边界。启用 `route = "bypass"` 的入口必须属于 `proxy-bypass` 组；对应服务未启用或授权文件路径有冲突时，评估或启动会失败。
 
-  # 显式声明双架构 FHS 基底
-  fhsBase = mkSandboxedApp.mkMultiFhsBase {
-    label = "steam-fhs";
-    pkgsList = steamTargetPkgs;
-    multiPkgsList = steamMultiPkgs;
-  };
+系统会拒绝不同活动状态域之间重叠的文件授权。ChatGPT 的 `app` 和 `shell` 处于同一状态域，因此二者的授权必须完全一致；这可避免共享可写 HOME 的入口拥有不同文件访问范围。
 
-  privateTmp = true;
-  fhsExtraCommands = steamExtraCommands;
-  preRunHooks = [ steamProfile ];
-  env = compatEnv;
+## 应用打包结构
 
-  # 应用层显式按需申请特权与路径 (通用沙箱默认隔离输入硬件与游戏库)
-  sandbox = {
-    shareInput = true;       # 显式直通 /dev/uinput 与 /dev/input 支持手柄映射
-    shareGames = true;       # 显式允许访问游戏存储目录
-    shareMedia = true;       # 挂载 /mnt, /media 等外部媒体与游戏分区
-    shareShm = true;         # 3D 游戏与 esync 共享内存
-    sharedDirs = [ "SteamLibrary" ] ++ extraGameDirs;
-    extraBinds = [ [ "/tmp/dumps" "/tmp/dumps" ] ];
-    homeDirs = [ ".local/share/Steam" ".steam" ".cache" ];
-  };
+新增应用通常使用以下文件：
 
-  aliases = [ "steam-run" ];
+~~~text
+modules/apps/<app>/
+├── default.nix       # 注册 NixOS 模块选项，通常调用 lib/mk-app-module.nix
+├── package.nix       # 声明安装包、FHS 环境、启动命令和桌面项
+├── policy.nix        # 入口、权限、文件用途和状态目录
+├── update.sh         # 可选：查询非标准上游并更新 npins pin
+└── npins/
+    ├── sources.json  # npins 维护的依赖锁定数据，应提交
+    └── default.nix   # npins 生成文件，不手动编辑
+~~~
 
-  desktop = {
-    desktopName = "Steam";
-    genericName = "游戏分发平台";
-    comment = "在 Bubblewrap 沙箱隔离容器中运行 Steam 游戏与 Proton Windows 兼容环境";
-    categories = [ "Network" "Game" ];
-    icon = "steam";
-    mimeTypes = [ "x-scheme-handler/steam" "x-scheme-handler/steamlink" ];
-    actions = {
-      Store = { name = "Store"; exec = "steam steam://store"; };
-      Community = { name = "Community"; exec = "steam steam://url/CommunityHome/"; };
-      Library = { name = "Library"; exec = "steam steam://open/games"; };
-      Servers = { name = "Servers"; exec = "steam steam://open/servers"; };
-      Screenshots = { name = "Screenshots"; exec = "steam steam://open/screenshots"; };
-      News = { name = "News"; exec = "steam steam://openurl/https://store.steampowered.com/news"; };
-      Settings = { name = "Settings"; exec = "steam steam://open/settings"; };
-      BigPicture = { name = "Big Picture"; exec = "steam steam://open/bigpicture"; };
-      Friends = { name = "Friends"; exec = "steam steam://open/friends"; };
-    };
-  };
-}
-```
+最小模块入口：
 
-##### Steam 与 Bwrap-in-Bwrap 架构原理
-
-当在沙箱容器中运行 Steam 时，Steam 客户端及其自带的 Steam Linux Runtime (pressure-vessel) 会尝试在内部再次启动 `bwrap`（`srt-bwrap`）来为游戏创建隔离环境。重构后的自包含 Steam 配置通过以下设计协同解决嵌套沙箱与环境挂载问题：
-
-1. **User Namespace 对齐与 Procfs 可见性**：外层 FHS 沙箱严格保持 `unshareUser = false`，不创建非特权用户命名空间，使内部的 pressure-vessel 能够如同在宿主机一样直接通过 `CLONE_NEWUSER` 建立嵌套容器，避免内核因嵌套非特权 userns 拒绝挂载 `/proc`（`Can't mount proc: Permission denied`）。
-2. **多架构 FHS 与 Glibc LD Cache**：启用多架构 FHS（`multiPkgsList`），自动为 32 位与 64 位 Glibc 烘焙 `/etc/ld.so.cache` 并在启动时挂载，配合应用层 `fhsExtraCommands` 的 `cp -f $out/usr/{bin,sbin}/ldconfig` 实体拷贝，彻底杜绝 pressure-vessel 在嵌套扫描库依赖时的符号链接循环（symlink loop）与驱动缺失。
-3. **双架构驱动与共享内存直通**：自动挂载 `/run/opengl-driver`（64位）与 `/run/opengl-driver-32`（32位），导出 `LIBGL_DRIVERS_PATH`、`__EGL_VENDOR_LIBRARY_DIRS`、`XDG_DATA_DIRS`，并通过 `shareShm = true` 直通 `/dev/shm` 确保大型 3D 游戏与 Proton esync/fsync 共享内存读写不受阻。
-4. **游戏手柄与控制器直通**：应用层显式声明 `shareInput = true` 穿透 `/dev/uinput`、`/dev/input` 与 `/run/udev`（通用沙箱默认隔离输入以防范全局键盘监听），并在环境变量中预置 `SDL_JOYSTICK_DISABLE_UDEV=1`，使 SDL2 自动回退为 inotify 探测，完美支持手柄热插拔与 Steam Input 模拟。
-5. **配套命令穿透**：在应用层通过声明别名（`aliases = [ "steam-run" ];`）并在私有 `steamProfile`（`preRunHooks`）中匹配 `$SANDBOX_CALL_CMD`，当以 `steam-run` 命令行启动时特判解构为通用沙箱执行器（`exec "$@"`），从而在相同的多架构沙箱环境中运行任意命令（注：此特性为 Steam 应用包在启动钩子中的特判调度，而非底层工具库框架内置的通用逻辑）。
-
----
-
-### 步骤 3：编写 NixOS 模块入口 (`default.nix`)
-
-创建 `modules/apps/<app-name>/default.nix`：
-
-```nix
+~~~nix
 import ../lib/mk-app-module.nix {
-  name = "<app-name>";
-  description = "<App Display Name> 桌面应用程序";
+  name = "example";
+  description = "示例桌面应用";
   package = ./package.nix;
-  # 可选：提供别名 (如 aliases = [ "app-alias" ];)
-  # 可选：配置 Niri 专用窗口规则 (如 windowRules = [ { match._props = { app-id = "^app$"; }; open-floating = true; } ];)
 }
-```
+~~~
 
----
+`mk-app-module.nix` 提供 `desktop.apps.example.enable`、`entries`、只读的 `package` 和 `windowRules` 选项。应用启用后会加入 `environment.systemPackages`；若 Niri 窗口规则选项存在，也会加入规则。需要模块专有配置时，可用 `extraOptions` 与 `extraConfig` 扩展；现有示例见 PeaZip 的 `sevenZipPackage` 和 Steam 的兼容工具包、防火墙选项。
 
-### 步骤 4：启用与验证
+### package.nix 与通用构造器
 
-1. **在主机配置中启用**（例如 [`hosts/home-7950x/configuration.nix`](../../hosts/home-7950x/configuration.nix)）：
+常见安装包通过 `npins` 锁定，再用公共构造器从包中解出文件并创建 FHS 运行环境、沙箱包装器、桌面项和图标：
 
-   ```nix
-   desktop.apps.<app-name> = {
-     enable = true;
-   };
-   ```
+~~~nix
+{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
 
-2. **运行静态断言与构建检查**：
+let
+  sources = import ./npins;
+in
+mkSandboxedApp.electronApp {
+  pname = "example";
+  version = "1.0.0";
+  src = { deb = mkSandboxedApp.fetchWithRetry sources.example; };
+  execPath = "opt/example/example";
 
-   ```bash
-   nix-build tests -A "home-7950x.staticCheck" --check
-   ```
+  # 应用运行时访问由 policy.nix 声明；这里不设置旧版 sandbox 字段。
 
-3. **依赖更新检查**：
-
-   ```bash
-   bash scripts/update-npins.sh -n
-   ```
-
----
-
-## 自定义上游更新机制 (`update.sh`)
-
-### 1. 为什么需要自定义更新脚本？
-
-`npins` 原生擅长跟踪 Git 分支和 GitHub Releases，但在桌面应用生态中，许多常用闭源软件、专有客户端或浏览器并不通过 GitHub Release 分发，例如：
-
-- **官方私有 CDN / JSON 配置接口**（如 **腾讯 QQ NT** 通过 Rainbow 配置接口下发最新安装包）。
-- **Linux 发行版 APT 软件仓库**（如 **微信 WeChat Universal** 托管在统信 UOS 官方应用商店源，版本索引记录在 `Packages.gz` 中）。
-- **版本元数据 API + 归档文件服务**（如 **Firefox Developer Edition** 通过 Mozilla `product-details` API 发布版本号，安装包存储于 Archive 归档库）。
-
-为了让这些非标准分发的应用同样能够实现全自动一键版本升级，并与仓库的 [`scripts/update-npins.sh`](../../scripts/update-npins.sh) 统一依赖更新流无缝协同，可在应用子目录下编写 `update.sh` 脚本。
-
----
-
-### 2. 统一调度与执行机制
-
-根目录的 [`scripts/update-npins.sh`](../../scripts/update-npins.sh) 会自动扫描 `modules/` 下所有带有 `npins/` 的模块与应用。执行流程如下：
-
-```mermaid
-flowchart LR
-    A["执行 scripts/update-npins.sh"] --> B{"检测应用目录下<br/>是否存在 update.sh ?"}
-    B -- 是 --> C["执行 bash update.sh $@<br/>(拉取上游元数据并更新 npins)"]
-    B -- 否 --> D["跳过自定义更新"]
-    C --> E["执行 npins upgrade / update"]
-    D --> E["执行 npins upgrade / update"]
-```
-
-> [!NOTE]
-> **参数透传**：`scripts/update-npins.sh` 会将所有命令行参数（如 `-n` / `--dry-run`）直接透传给 `update.sh`。
-
----
-
-### 3. 核心设计规范与开发准则
-
-编写 `update.sh` 时必须遵循以下设计准则：
-
-| 设计准则 | 规范要求与实现方法 |
-| :--- | :--- |
-| **严格脚本安全性** | 开头声明 `set -euo pipefail`，保证变量未定义或命令异常时及时拦截。 |
-| **支持预检模式 (Dry-Run)** | 必须解析 `-n` 或 `--dry-run` 参数。在 Dry-Run 模式下仅输出拟更新的版本与 URL，**不得修改** `sources.json`。 |
-| **工具链弹性与降级 (Fallback)** | - **JSON 解析**：优先使用 `jq`，回退使用 `python3 -c "import json..."`。<br/>- **npins 调用**：优先使用本地 `npins`，若未安装则通过 `nix shell nixpkgs#npins -c npins` 回退执行。<br/>- **Hash 转换**：优先使用 `nix hash convert`，回退使用 `python3` Base64 编码。 |
-| **网络容错与优雅退出** | 当上游 API 或索引请求失败时，打印 Warning 并安全退出（`exit 0`），**禁止因单点网络波动阻断全局批量更新流程**。 |
-| **链接有效性校验** | 在将 URL 写入 `npins` 之前，使用 `curl -s -o /dev/null -w "%{http_code}"` 验证 HTTP 状态码为 200 或 302 重定向。 |
-
----
-
-### 4. 四大典型更新模式与实操样例
-
-#### 模式 A：官方 CDN / JSON API 探测（以 QQ 为例）
-
-适用于厂商提供了官方配置接口或更新查询 API 的场景。
-
-- **工作原理**：请求接口获取最新的 deb 下载链接与版本号，与 `npins/sources.json` 对比，若有更新则调用 `npins add url`。
-- **示例代码**（参考 [`qq/update.sh`](./qq/update.sh)）：
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-NPINS_DIR="$SCRIPT_DIR/npins"
-
-run_npins() {
-    if command -v npins &>/dev/null; then
-        npins "$@"
-    elif command -v nix &>/dev/null; then
-        nix shell nixpkgs#npins -c npins "$@"
-    else
-        echo "Error: npins or nix command not found." >&2; exit 1
-    fi
-}
-
-DRY_RUN=0
-for arg in "$@"; do
-    [[ "$arg" == "-n" || "$arg" == "--dry-run" ]] && DRY_RUN=1
-done
-
-# 1. 请求官方 Rainbow 配置 API
-CONFIG_JSON=$(curl -sSL "https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json" || true)
-[ -z "$CONFIG_JSON" ] && { echo "Warning: [qq] API fetch failed, skipping."; exit 0; }
-
-# 2. 解析最新版本与下载链接 (jq / python3 降级)
-NEW_URL=$(echo "$CONFIG_JSON" | jq -r '.Linux.x64DownloadUrl.deb // empty')
-LATEST_VERSION=$(echo "$CONFIG_JSON" | jq -r '.Linux.version // empty')
-
-# 3. 读取当前 sources.json 中的 URL
-CURRENT_URL=$(jq -r '.pins.qq.url // empty' "$NPINS_DIR/sources.json" 2>/dev/null || true)
-
-# 4. 比较并执行更新
-if [ -n "$NEW_URL" ] && [ "$CURRENT_URL" != "$NEW_URL" ]; then
-    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -A "Mozilla/5.0" "$NEW_URL" || true)
-    if [ "$HTTP_CODE" -eq 200 ] || [ "$HTTP_CODE" -eq 302 ]; then
-        if [ "$DRY_RUN" -eq 1 ]; then
-            echo "[qq] (dry-run) Would update to: $NEW_URL"
-        else
-            echo "[qq] Updating npins to: $NEW_URL"
-            run_npins -d "$NPINS_DIR" add url --name qq "$NEW_URL"
-        fi
-        exit 0
-    fi
-fi
-echo "[qq] Up to date (url: $CURRENT_URL)"
-```
-
-- **`package.nix` 动态解析与下载重试**：在 [`qq/package.nix`](./qq/package.nix) 中，通过 `builtins.match` 直接从 URL 中提取版本号，并通过 `src = { deb = mkSandboxedApp.fetchWithRetry sources.qq; };` 自动引入通用下载重试机制：
-
-  ```nix
-  version =
-    let
-      match = builtins.match ".*/(linuxqq|QQ)_([0-9.-]+)_.*" sources.qq.url;
-    in
-    if match != null then builtins.elemAt match 1
-    else throw "qq: Could not parse version from URL: ${sources.qq.url}";
-
-  src = { deb = mkSandboxedApp.fetchWithRetry sources.qq; };
-  ```
-
----
-
-#### 模式 B：APT 软件源索引解析与 SRI Hash 注入（以 WeChat 为例）
-
-适用于软件分发在 Debian / Ubuntu / UOS 等 APT 软件仓库中，且需要自定义 User-Agent 绕过下载限制的场景。
-
-- **工作原理**：
-  1. 下载 APT 索引文件 `Packages.gz` 并用 `gzip -dc` + `awk` 解析目标包的 `Version`、`Filename` 和 `SHA256`。
-  2. 将 16 进制 SHA256 转换为 Nix SRI Hash 格式（`sha256-...`）。
-  3. 将新条目直接更新至 `sources.json`。
-- **示例代码**（参考 [`wechat/update.sh`](./wechat/update.sh)）：
-
-```bash
-# 1. 拉取 UOS 软件源索引
-UOS_BASE_URL="https://pro-store-packages.uniontech.com/appstore"
-PACKAGES_URL="${UOS_BASE_URL}/dists/eagle-pro/appstore/binary-amd64/Packages.gz"
-TEMP_DIR=$(mktemp -d); trap 'rm -rf "$TEMP_DIR"' EXIT
-
-curl -sSL -A "debian APT-HTTP/1.3 (1.6.11)" "$PACKAGES_URL" -o "$TEMP_DIR/Packages.gz"
-
-# 2. 解析 com.tencent.wechat 元数据
-PKG_INFO=$(gzip -dc "$TEMP_DIR/Packages.gz" | awk '
-BEGIN { found = 0 }
-/^Package: com\.tencent\.wechat$/ { found = 1; next }
-/^Package:/ { if (found) exit }
-found && /^Version:/ { version = $2 }
-found && /^Filename:/ { filename = $2 }
-found && /^SHA256:/ { sha256 = $2 }
-END { if (version && filename && sha256) print version " " filename " " sha256 }
-')
-
-# 3. 计算 SRI Hash 并更新 sources.json
-NEW_HASH=$(nix hash convert --hash-algo sha256 --to sri "$SHA256_HEX")
-# (如果处于非 dry-run 状态，将 { type: "Url", url: "$NEW_URL", unpack: false, hash: "$NEW_HASH" } 写入 sources.json)
-```
-
-- **`package.nix` 配合**：在 [`wechat/package.nix`](./wechat/package.nix) 中通过 `mkSandboxedApp.fetchWithRetry` 传入专属的 `userAgent`：
-
-  ```nix
-  src = mkSandboxedApp.fetchWithRetry {
-    pin = wechatPin;
-    userAgent = "debian APT-HTTP/1.3 (1.6.11)";
+  desktop = {
+    desktopName = "示例应用";
+    genericName = "Utility";
+    comment = "运行于 Bubblewrap 沙箱中的示例应用";
+    categories = [ "Utility" ];
+    icon = "example";
   };
-  ```
+}
+~~~
 
----
+构造器选择：
 
-#### 模式 C：版本字典 API + 归档 URL 模板（以 Firefox Developer Edition 为例）
+| 构造器 | 默认 FHS 基底 |
+| --- | --- |
+| `base` | 必须显式提供 `fhsBase`；适合自定义运行时和多架构场景。 |
+| `desktopApp` | `desktop-gui` |
+| `electronApp` | `desktop-gui-electron-media` |
+| `firefoxApp` | `desktop-gui-media`，并设置 Firefox 默认环境和图标处理。 |
+| `qtApp` | `desktop-gui-electron-media-xcb-qt` |
+| `webkitApp` | `desktop-gui-webkitgtk` |
+| `dotnetApp` | `desktop-gui-dotnet` |
+| `wineApp` | `desktop-gui-wine`；开启 `wine.dxvk` 时扩展 DXVK 依赖。 |
 
-适用于上游提供统一版本号字典 API，安装包按固定 URL 规范存储在 Archive / 镜像站的场景。
+`fhsBase` 可用 `mkSandboxedApp.extend` 增加包；`base` 还可用 `mkMultiFhsBase` 声明 32/64 位双架构依赖。源码格式是带类型键的 attrset：`{ deb = ...; }`、`{ tarball = ...; }`、`{ zip = ...; }`、`{ nsis = ...; }`、`{ inno = ...; }`、`{ msi = ...; }` 或 `{ custom = ...; }`。Windows 安装包会在构建期无头解包。
 
-- **工作原理**：请求 Mozilla Product Details API 获取最新版本号字符串，拼接为归档下载链接，并通过 `npins add tarball` 更新。
-- **示例代码**（参考 [`firefox-developer-edition/update.sh`](./firefox-developer-edition/update.sh) 与 [`firefox/update.sh`](./firefox/update.sh)）：
+常用声明字段包括：
 
-```bash
-# 1. 抓取 Mozilla 官方版本字典
-VERSIONS_JSON=$(curl -sSL "https://product-details.mozilla.org/1.0/firefox_versions.json" || true)
+- `pname`、`version`、`src` 和 `execPath`；Wine 应用使用 `winExecPath`。
+- `env`：静态环境变量 attrset；HOME、PATH、显示、XDG、D-Bus、动态链接器和代理相关环境由策略层管理。
+- `preRunHooks`、`postUnpackHooks`、`postBuildHooks`、`fhsExtraCommands`：静态字符串列表；`runInDirectory` 用于指定启动工作目录。
+- `desktop`、`icons`、`aliases`、`windowRules`：桌面项、图标、命令别名和窗口规则。
+- `multiArch`、`multiPkgs`、`includeClosures`：FHS 构建选项。
 
-# 2. 提取 Developer Edition 版本号
-LATEST_VERSION=$(echo "$VERSIONS_JSON" | jq -r '.FIREFOX_DEVEDITION // empty')
+Wine 构造器的设置集中在 `wine` attrset 中，包括 `package`、`arch`（`win64` 或 `win32`）、`dxvk`、`fonts`、`registry`、`regFiles`、`dllOverrides`、`drives`、`tricks`、`dpi`、`waitWineserver` 和 `debug`。字段定义和默认值见 [types.nix](./lib/mk-sandboxed-app/types.nix)，Wine 前缀和启动器实现见 [mk-wine-launcher.nix](./lib/mk-sandboxed-app/mk-wine-launcher.nix)。
 
-# 3. 拼接 Archive 归档下载 URL
-NEW_URL="https://archive.mozilla.org/pub/devedition/releases/${LATEST_VERSION}/linux-x86_64/en-US/firefox-${LATEST_VERSION}.tar.xz"
 
-# 4. 对比并更新 npins
-if [ "$CURRENT_URL" != "$NEW_URL" ]; then
-    run_npins -d "$NPINS_DIR" add tarball --name firefox-developer-edition "$NEW_URL"
-fi
-```
+## npins 依赖维护
 
-- **`package.nix` 配合**：在 [`firefox-developer-edition/package.nix`](./firefox-developer-edition/package.nix) 中通过 `src = { tarball = sources.firefox-developer-edition; }` ADT 由管线静态分发解压 `.tar.xz`，并通过正则从 URL 解析版本号：
+新增应用的上游源码和安装包版本应优先由应用自己的 `npins/` 管理，不要在 Nix 表达式中手写不稳定 URL 或哈希。提交 pin 更新时应包含 `sources.json`；不要提交 `default.nix` 的修改，它由 npins 工具生成。
 
-  ```nix
-  version =
-    let
-      match = builtins.match ".*/releases/([^/]+)/.*" sources.firefox-developer-edition.url;
-    in
-    if match != null then builtins.head match else "latest";
-  ```
+在开始添加、更新或维护 pin 前，先阅读项目指南：[npins CLI](../../docs/npins/cli.md)、[产物使用](../../docs/npins/usage.md)、[测试指南](../../docs/npins/testing.md)。
 
----
+初始化新 pin 目录并添加来源：
 
-#### 模式 D：官方稳定归档源与依赖元包跟踪（以 Steam 为例）
+~~~sh
+mkdir -p modules/apps/example/npins
+npins -d modules/apps/example/npins init --bare
+npins -d modules/apps/example/npins add github --at v1.0.0 owner repository
+~~~
 
-适用于厂商提供公开归档文件目录（HTML 索引列表），需从目录中提取最新版本安装包与配套依赖元包的场景。
+若上游通过普通 tarball 发布，可使用 npins 支持的 tarball 类型。依赖更新方式取决于上游：标准 Git/GitHub 源由 npins 更新；厂商 API、APT 索引或多架构下载需要时可在应用目录提供 `update.sh`。
 
-- **工作原理**：
-  1. 请求 Valve 官方稳定归档源 `https://repo.steampowered.com/steam/archive/stable/` 目录索引。
-  2. 解析所有 `steam-launcher_<version>_amd64.deb` 链接，通过版本比较算法提取最新发布版本号。
-  3. 拼接启动器包（`steam-launcher`）与官方依赖元包（`steam-libs-amd64`）归档 URL。
-  4. 校验下载链接有效性后，通过 `npins add url` 锁定 `type = "Url"` 依赖项。
-- **示例代码**（参考 [`steam/update.sh`](./steam/update.sh)）：
+应用包从目录导入 pin，并将其交给公共下载器；`fetchWithRetry` 支持 npins pin、带哈希的下载项或本地路径：
 
-```bash
-# 1. 获取 Valve Steam 官方稳定归档源目录
-REPO_BASE_URL="https://repo.steampowered.com/steam/archive/stable/"
-INDEX_HTML=$(curl -sSL --compressed "$REPO_BASE_URL" 2>/dev/null || true)
+~~~nix
+let
+  sources = import ./npins;
+in
+{
+  src = { deb = mkSandboxedApp.fetchWithRetry sources.example; };
+}
+~~~
 
-# 2. 从官方归档目录中解析最新的稳定版本号
-LATEST_VERSION=$(echo "$INDEX_HTML" | grep -oE 'steam-launcher_[0-9.]+_amd64\.deb' | sed -E 's/steam-launcher_([0-9.]+)_amd64\.deb/\1/' | sort -V | tail -n 1)
+`NPINS_OVERRIDE_<NAME>` 可在本地开发时将 pin 覆盖到本地源码路径。不要通过编辑 `sources.json` 哈希来替换依赖。
 
-NEW_LAUNCHER_URL="${REPO_BASE_URL}steam-launcher_${LATEST_VERSION}_amd64.deb"
-NEW_LIBS_URL="${REPO_BASE_URL}steam-libs-amd64_${LATEST_VERSION}_amd64.deb"
+`scripts/update-npins.sh` 会扫描 `modules/` 下包含 npins 产物的目录；有 `update.sh` 时先运行该脚本，再执行 `npins upgrade` 和 `npins update`。脚本参数会传给自定义更新脚本和 `npins update`。批量脚本会先执行不带预览参数的 `npins upgrade`，因此 `scripts/update-npins.sh -n` 仍可能更新生成文件。单独预览上游版本检测可运行该应用脚本支持的 `-n` / `--dry-run`；具体支持方式以脚本实现为准。
 
-# 3. 比较并执行更新
-if [ "$CURRENT_LAUNCHER_URL" != "$NEW_LAUNCHER_URL" ]; then
-    run_npins -d "$NPINS_DIR" add url --name steam "$NEW_LAUNCHER_URL"
-    run_npins -d "$NPINS_DIR" add url --name steam-libs-amd64 "$NEW_LIBS_URL"
-fi
-```
+## 检查与测试
 
-- **`package.nix` 配合**：在 [`steam/package.nix`](./steam/package.nix) 中通过 `src = { deb = mkSandboxedApp.fetchWithRetry sources.steam; }` 解包官方安装包，并通过 `postUnpackHooks` 移除冗余的 `steamdeps` 以及应用 `cp -f` 覆盖补丁：
+修改应用模块或权限策略时，使用项目中已有检查：
 
-  ```nix
-  version =
-    let
-      match = builtins.match ".*/steam-launcher_([0-9.]+)_.*" sources.steam.url;
-    in
-    if match != null then builtins.head match
-    else throw "steam: Could not parse version from URL: ${sources.steam.url}";
+~~~sh
+# 检查所有应用的策略和启动计划
+nix-build tests -A sandboxSecurityCheck --no-out-link
 
-  src = { deb = mkSandboxedApp.fetchWithRetry sources.steam; };
+# 运行桌面应用 VM 集成测试
+nix-build tests -A appsVM --no-out-link
 
-  postUnpackHooks = [
-    "rm -f $out/bin/steamdeps $out/lib/steam/bin_steamdeps.py"
-    "substituteInPlace $out/lib/steam/bin_steam.sh --replace-fail 'cp \"$LAUNCHSTEAMBOOTSTRAPFILE\"' 'cp -f \"$LAUNCHSTEAMBOOTSTRAPFILE\"'"
-  ];
-  ```
+# 对指定主机做配置静态检查和 VM 测试
+nix-build tests -A home-7950x.staticCheck --no-out-link
+nix-build tests -A home-7950x.vmTest --no-out-link
+~~~
 
----
+ChatGPT 还有专用的静态检查、包构建和私有 Store VM 测试，命令及运行边界见 [ChatGPT README](./chatgpt/README.md)。`tests/default.nix` 是项目测试入口；测试目标及应用配置以该文件和各测试定义为准。
 
-### 5. `package.nix` 与 `update.sh` 动态联动最佳实践
+## 公共实现索引
 
-为了实现真正的“零手动介入更新”，建议 `package.nix` 与 `update.sh` 采用如下解耦规范：
-
-1. **版本号动态提取**：永远不要在 `package.nix` 中硬编码固定版本号。对于 `type = "Url"` 或 `type = "Tarball"`，使用 `builtins.match` 从 `sources.<name>.url` 中动态提取。
-2. **源码引用直通与多线程下载重试**：将 `sources.<name>` 包裹为 `src = { deb = mkSandboxedApp.fetchWithRetry sources.<name>; }` / `src = { tarball = mkSandboxedApp.fetchWithRetry sources.<name>; }` ADT（或通过 `mkSandboxedApp.fetchWithRetry` 传递特定 header 后同样包裹），由管线静态分发解包和 FHS 组装。`fetchWithRetry` 通用支持各类安装包与源码（deb / tarball / zip 等），底层基于 `aria2c` 实现多线程分块并发下载与断点续传，初始分段数按 CPU 核心数限制在 `[2, 16]`，连接失败后逐档降低每服务器连接上限至最多 4 和 1（每档最多两次总尝试），原生支持 `userAgent`、`headers` 与 `extraAria2Opts` 等声明式参数，由 Nix 统一在构建期作为 Fixed-Output Derivation 执行并支持分段原地容错重试，彻底消除评估期因 CDN 抖动中断构建的问题；解包管线内部亦包含 `ensureFetched` 兜底转换。
-3. **一键全量维护**：执行 `bash scripts/update-npins.sh` 时，所有定制应用的 `update.sh` 会自动拉取最新版本，`npins/sources.json` 自动锁定哈希，Nix 配置无需任何手动代码修改即可构建最新版。
-
----
-
-## 共享 FHS 基底清单
-
-| 基底键 | 包含组件与适用场景 |
-| :--- | :--- |
-| **`desktop-gui`** | 通用桌面 GUI 元基底：整合基础 C 运行时、X11、Wayland、GPU 加速、PipeWire 音频、Fontconfig 字体及 GTK3 |
-| **`desktop-gui-electron-media`** | `electronApp` 默认：桌面基底 + Electron/Chromium 运行时 + 多媒体编解码（如 QQ、VSCode） |
-| **`desktop-gui-electron-media-xcb-qt`** | `qtApp` 默认：桌面基底 + Electron + 多媒体 + XCB/Qt5/Qt6（如微信 WeChat Universal） |
-| **`desktop-gui-webkitgtk`** | `webkitApp` 默认：桌面基底 + WebKitGTK 4.1 与 libsoup3（如 Clash Verge Rev、Tauri 应用） |
-| **`desktop-gui-dotnet`** | `dotnetApp` 默认：桌面基底 + .NET CoreCLR 运行时依赖（ICU、SQLite 等，如 v2rayN） |
-| **`desktop-gui-media`** | `firefoxApp` 默认：桌面基底 + 完整多媒体与安全编解码库（FFmpeg、libvpx、NSS、NSPR 等，如 Firefox） |
-| **`desktop-gui-wine`** | `wineApp` 默认：桌面基底 + Wine 纯 64 位 New WoW64 运行时 + 完整 GStreamer 多媒体编解码 + Vulkan/OpenGL 驱动 + Samba/CUPS/SANE + 字体排版设施 |
-
----
-
-## 安全与沙箱规范摘要
-
-| 隔离维度 | 实现方式 | 说明 |
-| :--- | :--- | :--- |
-| **宿主机 $HOME 保护** | `--tmpfs $HOME` | 容器无法接触宿主机 `~/.ssh`、`~/.gnupg`、工作文档与浏览器 Cookies |
-| **数据持久化路径** | `--bind $SANDBOX_HOME $HOME` | 映射至 `~/.sandboxes/<app-name>`，重启或升级配置不丢失 |
-| **外部媒体与游戏存储** | `--bind-try /mnt` / `/media` / `/run/media` / `/data` | 自动穿透挂载外部磁盘、移动存储与游戏库分区 (`shareMedia = true` / `shareGames = true`) |
-| **游戏手柄与控制器** | `--dev-bind-try /dev/uinput` / `/dev/input` / `/run/udev` | 默认隔离；应用声明 `shareInput = true` 时允许访问物理控制器与虚拟摇杆 |
-| **进程共享内存 (IPC)** | `--bind-try /dev/shm` | 保证 3D 游戏与 Proton esync/fsync 大容量共享内存互操作 |
-| **图形显示与双架构驱动** | `--ro-bind-try /run/opengl-driver*` / Wayland / X11 | 穿透 32/64 位 Vulkan/OpenGL 驱动及 Wayland/X11 协议通道 |
-| **音频服务** | `--ro-bind-try $XDG_RUNTIME_DIR/pipewire-0` | 仅只读穿透 PipeWire / PulseAudio Socket |
-| **输入法服务** | `--ro-bind-try $XDG_RUNTIME_DIR/fcitx5` / `bus` | 仅只读穿透 Fcitx5 与 DBus 通信通道，支持中文输入 |
-| **网络通道** | `--share-net` | 允许正常的网络通信 |
-
----
-
-## 参考样例
-
-| 应用名称 | 关键特性 / 依赖 Profile | 模块与构建规范 | 自定义更新脚本 |
-| :--- | :--- | :--- | :--- |
-| **QQ (Linux QQ NT)** | Electron, Media, 官方 Rainbow API 探测 | [`qq/default.nix`](./qq/default.nix) · [`qq/package.nix`](./qq/package.nix) | [`qq/update.sh`](./qq/update.sh) |
-| **微信 (WeChat Universal)** | XCB, Electron, APT Packages.gz 解析, 自定义 UA | [`wechat/default.nix`](./wechat/default.nix) · [`wechat/package.nix`](./wechat/package.nix) | [`wechat/update.sh`](./wechat/update.sh) |
-| **Firefox Developer Edition** | Wayland, Media, Tarball, Mozilla API 模板 | [`firefox-developer-edition/default.nix`](./firefox-developer-edition/default.nix) · [`firefox-developer-edition/package.nix`](./firefox-developer-edition/package.nix) | [`firefox-developer-edition/update.sh`](./firefox-developer-edition/update.sh) |
-| **Firefox** | Wayland, Media, Tarball, Mozilla API 模板 | [`firefox/default.nix`](./firefox/default.nix) · [`firefox/package.nix`](./firefox/package.nix) | [`firefox/update.sh`](./firefox/update.sh) |
-| **Clash Verge Rev** | WebKitGTK, GTK3, GitHub Release 依赖 | [`clash-verge/default.nix`](./clash-verge/default.nix) · [`clash-verge/package.nix`](./clash-verge/package.nix) | *(标准 npins 托管)* |
-| **v2rayN** | .NET CoreCLR, Avalonia, GitHub Release 依赖 | [`v2rayn/default.nix`](./v2rayn/default.nix) · [`v2rayn/package.nix`](./v2rayn/package.nix) | *(标准 npins 托管)* |
-| **ChatGPT Desktop** | Wayland、私有 Nix Store、开发工具与显式项目授权 | [使用指南](./chatgpt/README.md) · [package.nix](./chatgpt/package.nix) | [update.sh](./chatgpt/update.sh) |
-| **Visual Studio Code** | Electron, Media, 官方重定向 | [`vscode/default.nix`](./vscode/default.nix) · [`vscode/package.nix`](./vscode/package.nix) | *(npins MutableUrl 原生托管)* |
-| **Visual Studio Code Insiders** | Electron, Media, 官方重定向 | [`vscode-insiders/default.nix`](./vscode-insiders/default.nix) · [`vscode-insiders/package.nix`](./vscode-insiders/package.nix) | *(npins MutableUrl 原生托管)* |
-| **Microsoft Edge** | Chromium/Electron, Media, 微软 APT 源 Packages.gz 解析 | [`microsoft-edge/default.nix`](./microsoft-edge/default.nix) · [`microsoft-edge/package.nix`](./microsoft-edge/package.nix) | [`microsoft-edge/update.sh`](./microsoft-edge/update.sh) |
-| **Microsoft Edge Dev** | Chromium/Electron, Media, 微软 APT 源 Packages.gz 解析 | [`microsoft-edge-dev/default.nix`](./microsoft-edge-dev/default.nix) · [`microsoft-edge-dev/package.nix`](./microsoft-edge-dev/package.nix) | [`microsoft-edge-dev/update.sh`](./microsoft-edge-dev/update.sh) |
-| **ONLYOFFICE (Desktop Editors)** | Qt5/CEF, Media, XCB, GitHub Release 依赖 | [`onlyoffice/default.nix`](./onlyoffice/default.nix) · [`onlyoffice/package.nix`](./onlyoffice/package.nix) | *(标准 npins 托管)* |
-| **PeaZip** | Qt6, libQt6Pas, X11, 归档工具链全覆盖, GitHub Release DEB | [`peazip/default.nix`](./peazip/default.nix) · [`peazip/package.nix`](./peazip/package.nix) | [`peazip/update.sh`](./peazip/update.sh) |
-| **Telegram Desktop** | Static Qt6, Wayland/X11, WebKitGTK, GitHub Release Tarball | [`telegram-desktop/default.nix`](./telegram-desktop/default.nix) · [`telegram-desktop/package.nix`](./telegram-desktop/package.nix) | [`telegram-desktop/update.sh`](./telegram-desktop/update.sh) |
-| **Wine (Windows 兼容环境)** | New WoW64, DXVK 2.x, Office CJK 字体, 交互式沙箱容器 | [`wine/default.nix`](./wine/default.nix) · [`wine/package.nix`](./wine/package.nix) | *(系统内置运行时)* |
-| **Steam (游戏分发平台)** | MultiArch FHS, 官方 DEB 归档源, Bwrap-in-Bwrap 穿透, 驱动与游戏存储挂载, `steam-run` | [`steam/default.nix`](./steam/default.nix) · [`steam/package.nix`](./steam/package.nix) | [`steam/update.sh`](./steam/update.sh) |
+- [apps/default.nix](./default.nix)：自动导入应用模块。
+- [lib/mk-app-module.nix](./lib/mk-app-module.nix)：NixOS 选项、应用启用、别名和窗口规则集成。
+- [lib/policy.nix](./lib/policy.nix)：权限维度、授权校验和运行计划编译。
+- [lib/system-policy.nix](./lib/system-policy.nix)：全局拒绝列表、数据根、游戏手柄和跨状态域授权检查。
+- [lib/managed.nix](./lib/managed.nix)：每个入口的挂载清单、环境、服务代理和启动计划。
+- [lib/launch.py](./lib/launch.py)：运行时路径校验、交互导入/导出、D-Bus 代理和 Bubblewrap 执行。
+- [lib/fetch-with-retry.nix](./lib/fetch-with-retry.nix)：带哈希验证的重试下载器，支持断点续传。
+- [lib/mk-sandboxed-app/](./lib/mk-sandboxed-app/)：源码解包、FHS 构建、启动器、Wine 和桌面项构造器。

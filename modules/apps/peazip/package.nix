@@ -1,7 +1,7 @@
 { pkgs
 , lib ? pkgs.lib
 , sevenZip ? (pkgs.sevenZip or pkgs._7zip-zstd)
-, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; }
+, settings ? {}, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; }
 }:
 
 let
@@ -73,22 +73,6 @@ mkSandboxedApp.qtApp {
     pkgs.cabextract
   ]);
 
-  # 沙箱隔离与持久化配置：
-  # 1. 允许访问用户的下载、文档、桌面与外部数据盘以解压和创建压缩包
-  # 2. 持久化应用配置文件至 ~/.sandboxes/peazip/.config/peazip
-  sandbox = {
-    shareDownloads = true;
-    shareData = true;
-    sharedDirs = [
-      "Documents" "文档"
-      "Desktop" "桌面"
-    ];
-    homeDirs = [
-      ".config/peazip"
-      ".local/share/peazip"
-      ".cache/peazip"
-    ];
-  };
 
   # 设置内部依赖库搜索路径，确保优先解析安装包自带与系统环境内的 libQt6Pas 及相关库
   preRunHooks = [

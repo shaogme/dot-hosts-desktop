@@ -1,4 +1,4 @@
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
+{ pkgs, lib ? pkgs.lib, settings ? {}, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; } }:
 
 let
   winePkg = pkgs.wineWow64Packages.stagingFull;
@@ -33,9 +33,9 @@ mkSandboxedApp.wineApp {
   wine = {
     package = winePkg;
     arch = "win64";
-    dxvk = true; # 默认装配 DXVK 2.x (Direct3D 8/9/10/11 -> Vulkan 加速引擎)
+    dxvk = (settings.entries.app.graphics or null) == "render";
     fonts = {
-      enableCjkFallback = true;   # 自动下发 FontSubstitutes 与 FontLink 映射（宿主机系统与用户字体由沙箱默认继承）
+      enableCjkFallback = true;   # 自动下发 FontSubstitutes 与 FontLink 映射
       enableFontSmoothing = true; # 开启 ClearType 抗锯齿平滑渲染
     };
     drives = {
@@ -52,25 +52,6 @@ mkSandboxedApp.wineApp {
     };
   };
 
-  # 沙箱隔离与持久化：
-  # 1. 自动持久化容器状态至 ~/.sandboxes/wine/wineprefix
-  # 2. 允许访问用户的游戏、下载与文档目录，便于安装与保存数据
-  sandbox = {
-    shareDownloads = true;
-    shareData = true;
-    sharedDirs = [
-      "Downloads" "下载"
-      "Documents" "文档"
-      "Games" "游戏"
-      "Desktop" "桌面"
-    ];
-    homeDirs = [
-      "wineprefix"
-      "Downloads"
-      "Games"
-      ".cache/winetricks"
-    ];
-  };
 
   icons = { hicolor.auto = true; };
 

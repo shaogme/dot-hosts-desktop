@@ -1,0 +1,25 @@
+{
+  id = "onlyoffice";
+  state.homeDirs = [
+    ".config/onlyoffice"
+    ".local/share/onlyoffice"
+    ".cache/onlyoffice"
+  ];
+  entries.app = {
+    required.display = "x11";
+    optional.files.import = {
+      kind = "file";
+      modes = [ "ro" ];
+    };
+    optional.files.work = {
+      kind = "directory";
+      modes = [
+        "ro"
+        "rw"
+      ];
+    };
+    reasons."display" = "X11 图形界面，共享显示有跨窗口风险";
+    reasons."files.import" = "读取指定文件";
+    reasons."files.work" = "文档编辑";
+  };
+}

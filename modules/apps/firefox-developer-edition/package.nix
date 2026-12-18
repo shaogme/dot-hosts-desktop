@@ -1,4 +1,4 @@
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
+{ pkgs, lib ? pkgs.lib, settings ? {}, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; } }:
 
 let
   sources = import ./npins;
@@ -17,12 +17,6 @@ mkSandboxedApp.firefoxApp {
 
   aliases = [ "firefox-devedition" ];
 
-  # 沙箱与文件访问隔离规则: 共享宿主下载目录 (读写) 与常用用户目录 (只读)
-  sandbox = {
-    shareDownloads = true;
-    shareUserDirs = true;
-    homeDirs = [ "Downloads" ".mozilla" ];
-  };
 
   env = {
     MOZ_ENABLE_WAYLAND = "1";

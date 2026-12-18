@@ -1,4 +1,4 @@
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
+{ pkgs, lib ? pkgs.lib, settings ? {}, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; } }:
 
 let
   sources = import ./npins;
@@ -47,15 +47,6 @@ mkSandboxedApp.desktopApp {
     pkgs.glib-networking
   ]);
 
-  # 沙箱隔离与持久化配置:
-  # 1. 允许访问用户的下载目录以收发文件与媒体
-  # 2. 持久化数据与缓存统一映射至 ~/.sandboxes/telegram-desktop
-  sandbox = {
-    shareDownloads = true;
-    homeDirs = [
-      ".local/share/TelegramDesktop"
-    ];
-  };
 
   env = {
     TDESKTOP_DISABLE_AUTOUPDATE = "1";

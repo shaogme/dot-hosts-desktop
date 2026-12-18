@@ -1,0 +1,29 @@
+{
+  id = "microsoft-edge";
+  state.homeDirs = [
+    "Downloads"
+    ".config/microsoft-edge"
+    ".cache/microsoft-edge"
+    ".pki"
+  ];
+  entries.app = {
+    required.display = "wayland";
+    required.network = "host";
+    required.audio = "pulse";
+    required.nested = "user";
+    optional.files.download = {
+      kind = "directory";
+      modes = [ "rw" ];
+    };
+    reasons."display" = "Wayland 图形界面";
+    reasons."network" = "连接远程服务或下载依赖";
+    reasons."audio" = "媒体播放或通话，可能录音";
+    reasons."nested" = "内部沙箱或隔离构建";
+    reasons."files.download" = "独立下载目录";
+    schemes = [
+      "http"
+      "https"
+      "ftp"
+    ];
+  };
+}

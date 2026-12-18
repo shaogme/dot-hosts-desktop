@@ -1,4 +1,4 @@
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
+{ pkgs, lib ? pkgs.lib, settings ? {}, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; } }:
 
 let
   sources = import ./npins;
@@ -24,7 +24,6 @@ mkSandboxedApp.dotnetApp {
   execPath = "opt/v2rayN/v2rayN";
   runInDirectory = "opt/v2rayN";
 
-  sandbox = { bypassProxy = true; };
 
   postUnpackHooks = [
     ''chmod +x $out/opt/v2rayN/v2rayN $out/opt/v2rayN/bin/*/* 2>/dev/null || true''

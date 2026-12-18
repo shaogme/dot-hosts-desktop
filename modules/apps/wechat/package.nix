@@ -1,4 +1,4 @@
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
+{ pkgs, lib ? pkgs.lib, settings ? {}, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; } }:
 
 let
   sources = import ./npins;
@@ -28,10 +28,8 @@ mkSandboxedApp.qtApp {
     pkgs.xkeyboard_config
   ]);
 
-  sandbox = { homeDirs = [ ".xwechat" "Documents/WeChat_Data" "xwechat_files" ]; };
 
   env = {
-    QT_QPA_PLATFORM = "xcb";
     QT_AUTO_SCREEN_SCALE_FACTOR = "1";
     QT_SCALE_FACTOR_ROUNDING_POLICY = "PassThrough";
     QT_XKB_CONFIG_ROOT = "${pkgs.xkeyboard_config}/share/X11/xkb";

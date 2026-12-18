@@ -1,0 +1,75 @@
+{
+  id = "chatgpt";
+  state.homeDirs = [ ];
+  entries.app = {
+    required.display = "wayland";
+    required.network = "host";
+    required.nested = "user";
+    required.graphics = "render";
+    required.portal = "desktop";
+    required.seccomp = "development";
+    optional.files.project = {
+      kind = "directory";
+      modes = [
+        "ro"
+        "rw"
+      ];
+    };
+    reasons."display" = "Wayland 图形界面";
+    reasons."network" = "连接远程服务或下载依赖";
+    reasons."nested" = "内部沙箱或隔离构建";
+    reasons."graphics" = "GPU 加速渲染";
+    reasons."portal" = "桌面设置读取";
+    reasons."seccomp" = "限制开发进程的内核调用";
+    reasons."files.project" = "编辑指定项目";
+    schemes = [ "codex" ];
+  };
+  entries.shell = {
+    required = {
+      network = "host";
+      nested = "user";
+      seccomp = "development";
+    };
+    optional.files.project = {
+      kind = "directory";
+      modes = [
+        "ro"
+        "rw"
+      ];
+    };
+    reasons = {
+      network = "开发依赖";
+      nested = "严格构建";
+      seccomp = "限制内核调用";
+      "files.project" = "编辑指定项目";
+    };
+  };
+  entries.container = {
+    optIn = true;
+    required = {
+      network = "host";
+      nested = "user";
+      seccomp = "development";
+      cgroup = "read";
+      tun = "device";
+    };
+    reasons = {
+      network = "容器联网";
+      nested = "容器命名空间";
+      seccomp = "限制内核调用";
+      cgroup = "读取容器资源限制";
+      tun = "容器虚拟网络";
+    };
+  };
+  entries.vm = {
+    optIn = true;
+    required = {
+      seccomp = "development";
+      kvm = "device";
+    };
+    reasons = {
+      seccomp = "限制内核调用";
+      kvm = "虚拟机加速";
+    };
+  };
+}

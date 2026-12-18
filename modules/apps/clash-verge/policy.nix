@@ -1,0 +1,20 @@
+{
+  id = "clash-verge";
+  state.homeDirs = [
+    ".config/clash-verge"
+    ".config/clash-verge-rev"
+  ];
+  entries.app = {
+    required.display = "wayland";
+    required.network = "host";
+    optional.route = [ "bypass" ];
+    optional.files.import = {
+      kind = "file";
+      modes = [ "ro" ];
+    };
+    reasons."display" = "Wayland 图形界面";
+    reasons."network" = "订阅、出站与本机代理监听";
+    reasons."route" = "防止透明代理回环";
+    reasons."files.import" = "读取指定文件";
+  };
+}

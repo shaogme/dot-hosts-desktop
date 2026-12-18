@@ -48,48 +48,6 @@ rec {
     else
       file;
 
-  # ── Sandbox 类型化子模块 (封闭 attrset, 未知字段 throw) ──
-  sandboxDefaults = {
-    isolatedHome = true;
-    shareNet = true;
-    wayland = true;
-    x11 = true;
-    audio = true;
-    dbus = true;
-    inputMethod = true;
-    bypassProxy = false;
-    shareDownloads = true;
-    shareUserDirs = false;
-    shareData = true;
-    shareMedia = true;
-    shareGames = false;
-    shareInput = false;
-    shareShm = true;
-    # shareThemeStatic（icons/gtk ini 快照）vs shareThemeLive（desktop-theme/darkman/dconf-runtime），默认全 true。
-    shareThemeStatic = true;
-    shareThemeLive = true;
-    # 宿主机字体与字体配置继承（系统字体与用户字体目录），默认开启
-    shareFonts = true;
-    sharedDirs = [ ];
-    roSharedDirs = [ ];
-    extraBinds = [ ];
-    extraRoBinds = [ ];
-    extraBwrapArgs = [ ];
-    homeDirs = [ ];
-    name = null;
-  };
-
-  allowedSandboxKeys = builtins.attrNames sandboxDefaults;
-
-  normalizeSandbox = { sandbox ? { }, pname }:
-    let
-      unknown = lib.filter (k: !(builtins.elem k allowedSandboxKeys)) (builtins.attrNames sandbox);
-    in
-    if unknown != [ ] then
-      throw "mkSandboxedApp: sandbox 含未知字段 [${lib.concatStringsSep ", " unknown}] (允许: ${lib.concatStringsSep ", " allowedSandboxKeys})"
-    else
-      sandboxDefaults // { name = pname; } // sandbox;
-
   # ── Icons ADT (仅接受 ADT, 无 iconStrategy 字符串) ──
   #   icons = { hicolor.auto = true; }
   #         | { firefox.sizes ? [int]; }  (sizes 缺省为默认 7 档)
@@ -122,6 +80,10 @@ rec {
   normalizeEnv = { env ? { } }:
     if !(builtins.isAttrs env) then
       throw "mkSandboxedApp: env 必须为 attrset"
+    else if lib.any (key: builtins.match "[A-Z_][A-Z_0-9]*" key == null ||
+      builtins.match "(HOME|USER|PATH|DISPLAY|WAYLAND_.*|XAUTHORITY|XDG_.*|DBUS_.*|LD_.*|GTK_IM_MODULE|QT_IM_MODULE|QT_QPA_PLATFORM|GDK_BACKEND|SSH_.*|.*_PROXY)" key != null)
+      (builtins.attrNames env)
+    then throw "mkSandboxedApp: 环境变量由入口策略管理"
     else
       env;
 

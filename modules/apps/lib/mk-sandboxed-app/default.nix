@@ -1,14 +1,12 @@
-{ pkgs, lib ? pkgs.lib }:
+{ pkgs, lib ? pkgs.lib, settings ? {} }:
 
 let
   typesLib = import ./types.nix { inherit lib; };
   unpackedLib = import ./mk-unpacked.nix { inherit pkgs lib; };
   fhsBasesLib = import ./fhs-bases.nix { inherit lib; };
-  sandboxLib = import ./sandbox.nix { inherit lib; };
   fhsEnvLib = import ./mk-fhs-env.nix { inherit pkgs lib; };
   launcherLib = import ./mk-launcher-env.nix { inherit pkgs lib; };
   wineLauncherLib = import ./mk-wine-launcher.nix { inherit pkgs lib; };
-  wrapperLib = import ./mk-wrapper.nix { inherit pkgs lib; };
   desktopLib = import ./mk-desktop.nix { inherit pkgs lib; };
   fetchWithRetry = import ../fetch-with-retry.nix { inherit pkgs lib; };
 
@@ -23,7 +21,6 @@ let
     , binaryName ? pname
     , fhsBase
     , extraPkgs ? null
-    , sandbox ? { }
     , env ? { }
     , preRunHooks ? [ ]
     , runInDirectory ? null
@@ -34,9 +31,6 @@ let
     , desktop ? { }
     , aliases ? [ ]
     , windowRules ? [ ]
-    , privateTmp ? true
-    , extraPreBwrapCmds ? ""
-    , chdirToPwd ? false
     , multiArch ? false
     , multiPkgs ? null
     , includeClosures ? false
@@ -53,19 +47,6 @@ let
         inherit pname version srcADT postUnpackHooks;
       };
 
-      rawSandboxCfg = typesLib.normalizeSandbox { inherit sandbox pname; };
-      sandboxCfg = rawSandboxCfg // {
-        homeDirs =
-          if isWine then
-            lib.unique (rawSandboxCfg.homeDirs ++ [ "wineprefix" ])
-          else
-            rawSandboxCfg.homeDirs;
-      };
-      sandboxName = sandboxCfg.name;
-      bwrapArgs = sandboxLib.makeBwrapArgs ({
-        inherit sandboxName;
-      } // (builtins.removeAttrs sandboxCfg [ "name" "homeDirs" ]));
-
       staticEnv = typesLib.normalizeEnv { inherit env; };
 
       launcher =
@@ -73,7 +54,7 @@ let
           let
             wineCfg = typesLib.normalizeWine (if wine != null then wine else { });
             wineLauncherArgs = {
-              inherit pname unpacked winExecPath wineCfg sandboxName;
+              inherit pname unpacked winExecPath wineCfg;
               env = staticEnv;
               inherit preRunHooks runInDirectory;
             };
@@ -100,36 +81,34 @@ let
           fhsBasesLib.extend fhsBase extraFn;
 
       fhs = fhsEnvLib.mkFhsEnv {
-        inherit pname extraBwrapArgs extraPreBwrapCmds chdirToPwd;
+        inherit pname extraBuildCommands multiArch multiPkgs includeClosures;
         fhsBase = effectiveFhsBase;
-        inherit extraBuildCommands;
-        profile = launcher.profile;
-        runScript = launcher.runScript;
-        unshareUser = false;
-        privateTmp = if isWine then true else privateTmp;
-        inherit multiArch multiPkgs includeClosures;
       };
-      extraBwrapArgs = bwrapArgs;
-
-      wrapper = wrapperLib.mkWrapper {
-        inherit pname binaryName fhs sandboxName;
-        bypassProxy = sandboxCfg.bypassProxy;
+      init = pkgs.writeShellScript "${pname}-init" ''
+        set -e
+        ${launcher.profile}
+        exec "${launcher.runScript}" "$@"
+      '';
+      managed = import ../managed.nix {
+        inherit pkgs lib settings fhs env;
+        id = pname;
+        command = entry: if entry == "steam-run" then [
+          "${pkgs.bash}/bin/bash" "-ec" ''test "$#" -gt 0 && exec "$@"'' "steam-run"
+        ] else [ (toString init) ] ++ lib.optional isWine "wine";
+        wineAliases = lib.optionals isWine aliases;
+        cwd = if runInDirectory == null then "/home/app" else "${unpacked}/${runInDirectory}";
       };
+      wrapper = managed.launcher;
+      ordinaryAliases = if isWine then [ "wine-box" "wine-sandboxed" ] else aliases;
 
       iconsADT = typesLib.normalizeIcons { inherit icons; };
       desktopItem = desktopLib.mkDesktopItem { inherit pname binaryName desktop; };
       iconsDrv = desktopLib.mkIcons { inherit pname unpacked iconsADT aliases; };
-      aliasesDrv = desktopLib.mkAliases { inherit pname binaryName aliases wrapper; };
-
-      appMeta = {
-        inherit pname binaryName sandboxName;
-        bypassProxy = sandboxCfg.bypassProxy;
-        homeDirs = lib.unique (sandboxCfg.homeDirs or [ ]);
-      };
+      aliasesDrv = desktopLib.mkAliases { inherit pname binaryName wrapper; aliases = ordinaryAliases; };
     in
     assert _checkExec;
     desktopLib.mkFinalPackage {
-      inherit pname version wrapper desktopItem iconsDrv aliasesDrv postBuildHooks unpacked fhs appMeta;
+      inherit pname version wrapper desktopItem iconsDrv aliasesDrv postBuildHooks unpacked fhs; inherit (managed) plans;
       windowRules = lib.unique windowRules;
     };
 
@@ -150,12 +129,9 @@ let
         else dFn;
     in
     mkCore (defaults // args // {
-      sandbox = (defaults.sandbox or { }) // (args.sandbox or { });
       env = (defaults.env or { }) // (args.env or { });
       extraPkgs = mergeExtraPkgs (defaults.extraPkgs or null) (args.extraPkgs or null);
       fhsExtraCommands = (defaults.fhsExtraCommands or [ ]) ++ (args.fhsExtraCommands or [ ]);
-      extraPreBwrapCmds = (defaults.extraPreBwrapCmds or "") + (args.extraPreBwrapCmds or "");
-      chdirToPwd = args.chdirToPwd or (defaults.chdirToPwd or false);
       preRunHooks = (defaults.preRunHooks or [ ]) ++ (args.preRunHooks or [ ]);
       postUnpackHooks = (defaults.postUnpackHooks or [ ]) ++ (args.postUnpackHooks or [ ]);
       postBuildHooks = (defaults.postBuildHooks or [ ]) ++ (args.postBuildHooks or [ ]);
@@ -207,7 +183,6 @@ let
     withDefaults {
       fhsBase = customFhs;
       wine = wineNormalized;
-      privateTmp = true;
       fhsExtraCommands = wineExtraCommands;
     } args;
 

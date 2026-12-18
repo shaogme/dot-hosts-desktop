@@ -6,99 +6,105 @@
   windowRules ? [ ],
   extraOptions ? { },
   extraConfig ? (cfg: { }),
+  aliasPackages ? { },
 }:
-
-{ config, pkgs, lib, options ? null, ... }:
-
+{
+  config,
+  pkgs,
+  lib,
+  options,
+  ...
+}:
 with lib;
-
 let
   cfg = config.desktop.apps.${name};
-
-  aliasConfigs = map (alias: config.desktop.apps.${alias}) aliases;
-  isAnyAliasEnabled = any (a: a.enable) aliasConfigs;
-
-  resolvedPkg =
-    if isPath package then
-      import package { inherit pkgs lib; }
-    else if isFunction package then
-      package { inherit pkgs lib; }
-    else
-      package;
-
-  effectivePackage =
-    let
-      customAliasPkg = findFirst (a: a.enable && a.package != cfg.package) null aliasConfigs;
-    in
-    if customAliasPkg != null then customAliasPkg.package else cfg.package;
-
-  effectiveWindowRules = unique (
-    windowRules
-    ++ (effectivePackage.passthru.windowRules or [ ])
-    ++ (effectivePackage.windowRules or [ ])
-  );
-
-  appMeta = effectivePackage.passthru.appMeta or null;
-  sandboxName = if appMeta != null then appMeta.sandboxName else name;
-  homeDirs = if appMeta != null then appMeta.homeDirs or [ ] else [ ];
-  bypassProxy = if appMeta != null then appMeta.bypassProxy or false else false;
-  fhsDrv = effectivePackage.passthru.fhs or null;
-  pnameOf = if appMeta != null then appMeta.pname else name;
-
-  mainOptions = {
-    ${name} = {
-      enable = mkEnableOption "${description}（基于 Bubblewrap 沙箱与 FHS 隔离运行）";
-
-      package = mkOption {
-        type = types.package;
-        default = resolvedPkg;
-        defaultText = literalExpression "import ./package.nix { inherit pkgs lib; }";
-        description = "使用的 ${description} 软件包实例。";
-      };
-
-      windowRules = mkOption {
-        type = types.listOf (types.attrsOf types.anything);
-        default = effectiveWindowRules;
-        description = "该应用程序在 Niri 窗口管理器下生效的专用窗口规则 (window-rule)。";
-      };
-    } // extraOptions;
+  policy = import ./policy.nix { inherit lib; };
+  settings = {
+    inherit (cfg) entries;
+    inherit (config.desktop.appPolicy) roots devices deny gamepad;
+    bypassGid =
+      if config.services.socks-tun.enable or false then config.users.groups.proxy-bypass.gid else null;
   };
-
-  aliasOptions = genAttrs aliases (alias: {
-    enable = mkOption {
-      type = types.bool;
-      default = false;
-      description = "别名选项：等同于 desktop.apps.${name}.enable";
+  policyAliases = filter (alias: hasAttr alias (policy.load name).entries) aliases;
+  packageEntrySettings = settings // {
+    entries = settings.entries // genAttrs policyAliases (alias:
+      (settings.entries.${alias} or { }) // { enable = config.desktop.apps.${alias}.enable; });
+  };
+  activeSettings = packageEntrySettings // {
+    entries = packageEntrySettings.entries // {
+      app = (packageEntrySettings.entries.app or { }) // { enable = cfg.enable; };
     };
-    package = mkOption {
-      type = types.package;
-      default = cfg.package;
-      defaultText = literalExpression "config.desktop.apps.${name}.package";
-      description = "别名选项：等同于 desktop.apps.${name}.package";
-    };
-  });
-
+  };
+  packageSettings = packageEntrySettings // { globalActive = config.desktop.appPolicy.active; };
+  resolved = (if isPath package then import package else package) {
+    inherit pkgs lib;
+    settings = packageSettings;
+  };
+  enabled = cfg.enable || any (alias: config.desktop.apps.${alias}.enable) aliases;
+  resolvedAliases = genAttrs aliases (alias:
+    if hasAttr alias aliasPackages then
+      aliasPackages.${alias} { inherit pkgs lib; package = resolved; settings = packageSettings; }
+    else resolved);
+  removed =
+    field:
+    mkRemovedOptionModule [
+      "desktop"
+      "apps"
+      name
+      field
+    ] "Use desktop.apps.${name}.entries.app.grants with an explicit purpose and mode.";
 in
 {
-  options.desktop.apps = mainOptions // aliasOptions;
-
-  config = mkIf (cfg.enable || isAnyAliasEnabled) (mkMerge [
-    {
-      environment.systemPackages = [
-        effectivePackage
-      ];
-
-      systemd.user.tmpfiles.rules =
-        [ "d %h/.sandboxes/${sandboxName} 0755 - - -" ]
-        ++ (map (dir: "d %h/.sandboxes/${sandboxName}/${dir} 0755 - - -") homeDirs);
-
-      users.groups.proxy-bypass = mkIf bypassProxy {
-        gid = 1992;
+  imports = [
+    ./system-policy.nix
+    (removed "sandbox")
+    (removed "isolatedHome")
+  ]
+  ++ optional (name == "chatgpt") (removed "workspaceDirs")
+  ++ optional (name == "steam") (removed "extraGameDirs")
+  ++ map (
+    alias:
+    mkRemovedOptionModule [
+      "desktop"
+      "apps"
+      alias
+      "package"
+    ] "Configure desktop.apps.${name}.entries instead."
+  ) aliases;
+  options.desktop.apps = {
+    ${name} = {
+      enable = mkEnableOption description;
+      entries = policy.entriesOption name;
+      package = mkOption {
+        type = types.package;
+        readOnly = true;
+      };
+      windowRules = mkOption {
+        type = types.listOf (types.attrsOf types.anything);
+        default = unique (windowRules ++ (resolved.windowRules or [ ]));
       };
     }
-    (optionalAttrs (options == null || options ? desktop.windowManager.niri.extraRules) (mkIf (cfg.windowRules != [ ]) {
-      desktop.windowManager.niri.extraRules = cfg.windowRules;
-    }))
-    (extraConfig cfg)
-  ]);
+    // extraOptions;
+  }
+  // genAttrs aliases (alias: {
+    enable = mkEnableOption "${description} (${alias})";
+  });
+  config = mkMerge [
+    { desktop.apps.${name}.package = resolved; }
+    (mkIf enabled {
+      desktop.appPolicy.active.${name} = policy.compile name activeSettings;
+    })
+    (mkIf cfg.enable (mkMerge [
+      {
+        environment.systemPackages = [ cfg.package ];
+      }
+      (optionalAttrs (options ? desktop.windowManager.niri.extraRules) {
+        desktop.windowManager.niri.extraRules = cfg.windowRules;
+      })
+      (extraConfig cfg)
+    ]))
+    (mkMerge (map (alias: mkIf config.desktop.apps.${alias}.enable {
+      environment.systemPackages = [ resolvedAliases.${alias} ];
+    }) aliases))
+  ];
 }

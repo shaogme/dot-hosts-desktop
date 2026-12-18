@@ -7,7 +7,12 @@ done
 perl -MJSON -e 'exit 0'
 test -r "$DIRENV_CONFIG/lib/nix-direnv.sh"
 grep -Eq '^Seccomp:[[:space:]]+2$' /proc/self/status
-grep -Eq '^CapEff:[[:space:]]+00000000212c1004$' /proc/self/status
+python3 -c 'import os; assert not [n for n in os.listdir("/proc/self/fd") if int(n) > 2 and os.path.exists("/proc/self/fd/" + n)]'
+grep -Eq '^CapEff:[[:space:]]+0000000000000000$' /proc/self/status
+if [[ $1 == shell ]]; then
+  test ! -e /dev/kvm && test ! -e /dev/net/tun && test ! -e /sys/fs/cgroup
+  test -z "${WAYLAND_DISPLAY-}${DISPLAY-}${DBUS_SESSION_BUS_ADDRESS-}"
+fi
 test "$(nix config show sandbox)" = true
 test "$(nix config show sandbox-fallback)" = false
 touch /workspace/outside
@@ -22,6 +27,7 @@ NIX
 result=$(nix build --offline --impure --no-link --print-out-paths -f /tmp/build.nix)
 test "$(cat "$result")" = isolated
 
+[[ $1 == container ]] || exit 0
 # Exercise image storage and crun offline with the sandbox's own shell.
 mkdir -p /tmp/root/bin
 cp -L /bin/sh /tmp/root/bin/sh

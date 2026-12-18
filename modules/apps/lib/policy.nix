@@ -1,0 +1,256 @@
+{ lib }:
+with lib;
+let
+  dimensions = {
+    network = [ "host" ];
+    display = [
+      "wayland"
+      "x11"
+    ];
+    audio = [ "pulse" ];
+    route = [ "bypass" ];
+    graphics = [ "render" ];
+    drivers32 = [ "enabled" ];
+    nested = [ "user" ];
+    portal = [ "desktop" ];
+    notifications = [ "notify" ];
+    inputMethod = [ "fcitx" ];
+    seccomp = [ "development" ];
+    cgroup = [ "read" ];
+    kvm = [ "device" ];
+    tun = [ "device" ];
+    gamepad = [ "joystick" ];
+  };
+  safeName = s: builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]*" s != null;
+  relative =
+    s:
+    builtins.isString s
+    && !builtins.hasContext s
+    && all (
+      part:
+      !(elem part [
+        ""
+        "."
+        ".."
+      ])
+      && builtins.match ".*[[:cntrl:]$`~\\\\].*" part == null
+    ) (splitString "/" s);
+  protected = [
+    ".sandboxes"
+    ".ssh"
+    ".gnupg"
+    ".aws"
+    ".kube"
+    ".pki"
+    ".password-store"
+    ".config"
+    ".local"
+    ".docker"
+    ".netrc"
+    ".git-credentials"
+    ".mozilla"
+    ".azure"
+    ".cargo"
+    ".npmrc"
+    ".configstore"
+  ];
+  dataPath = s: relative s && !any (part: elem part protected) (splitString "/" s);
+  rootPath =
+    s:
+    any (prefix: hasPrefix prefix s && dataPath (removePrefix prefix s)) [
+      "/data/"
+      "/media/"
+      "/mnt/"
+      "/run/media/"
+    ];
+  option = type: mkOption { inherit type; };
+  default =
+    type: value:
+    mkOption {
+      inherit type;
+      default = value;
+    };
+  nullable = t: default (types.nullOr t) null;
+  reason = types.addCheck types.str (s: builtins.match ".*[^[:space:]].*" s != null);
+  mode = types.enum [
+    "ro"
+    "rw"
+  ];
+  name = types.addCheck types.str safeName;
+  grant = types.submodule {
+    options = {
+      purpose = option name;
+      mode = option mode;
+      reason = option reason;
+      source = option (
+        types.submodule {
+          options = {
+            home = nullable (types.addCheck types.str dataPath);
+            root = nullable name;
+            relative = nullable (types.addCheck types.str dataPath);
+          };
+        }
+      );
+    };
+  };
+  selection = mapAttrs (_: values: nullable (types.enum values)) dimensions;
+  entry = types.submodule {
+    options = selection // {
+      enable = nullable types.bool;
+      grants = default (types.attrsOf grant) { };
+    };
+  };
+  budget = types.submodule {
+    options = {
+      optIn = default types.bool false;
+      schemes = default (types.listOf name) [ ];
+      required = default (types.submodule { options = selection; }) { };
+      optional = default (types.submodule {
+        options = mapAttrs (_: values: default (types.listOf (types.enum values)) [ ]) dimensions // {
+          files = default (types.attrsOf (
+            types.submodule {
+              options = {
+                kind = option (
+                  types.enum [
+                    "file"
+                    "directory"
+                  ]
+                );
+                modes = option (types.listOf mode);
+              };
+            }
+          )) { };
+        };
+      }) { };
+      reasons = default (types.attrsOf reason) { };
+    };
+  };
+  load =
+    id:
+    let
+      raw = import (../. + "/${id}/policy.nix");
+      p =
+        (evalModules {
+          modules = [
+            {
+              options = {
+                id = option name;
+                state.homeDirs = option (types.listOf (types.addCheck types.str relative));
+                entries = option (types.attrsOf budget);
+              };
+            }
+            raw
+          ];
+        }).config;
+    in
+    assert p.id == id && p.entries ? app && all safeName (attrNames p.entries);
+    assert attrNames p.entries == (if id == "chatgpt" then [ "app" "container" "shell" "vm" ]
+      else if id == "steam" then [ "app" "steam-run" ] else [ "app" ]);
+    builtins.deepSeq p p;
+  overlap = a: b: a == b || hasPrefix (a + "/") b || hasPrefix (b + "/") a;
+  disjoint = paths: all (a: length (filter (overlap a) paths) == 1) paths;
+  compile =
+    id: settings:
+    let
+      policy = load id;
+      entries = settings.entries or { };
+      deny = settings.deny or [ ];
+      resolve =
+        key: spec:
+        let
+          cfg = entries.${key} or { };
+          selected = filterAttrs (k: v: hasAttr k dimensions && v != null) cfg;
+          required = filterAttrs (_: v: v != null) spec.required;
+          optional = filterAttrs (k: v: k != "files" && v != [ ]) spec.optional;
+          permissions = required // selected;
+          reasons = spec.reasons;
+          domain =
+            if key == "app" || key == "shell" then
+              id
+            else if key == "steam-run" then
+              key
+            else
+              "${id}-${key}";
+          resolveFile =
+            label: g:
+            let
+              purpose =
+                spec.optional.files.${g.purpose} or (throw "${id}.${key}: forbidden purpose ${g.purpose}");
+              s = g.source;
+              root = s.root or null;
+              home = s.home or null;
+              rel = s.relative or null;
+              base =
+                if root == null then "HOME" else settings.roots.${root} or (throw "Unregistered data root ${root}");
+              path = if root == null then home else rel;
+            in
+            assert safeName label && dataPath path;
+            assert (root == null && rel == null) || (root != null && home == null && rootPath base);
+            assert elem g.mode purpose.modes && !(elem "files" deny || elem "files.${g.purpose}" deny);
+            {
+              inherit base path;
+              inherit (purpose) kind;
+              inherit (g) mode purpose reason;
+              device = if root == null then null else settings.devices.${root} or null;
+            };
+          grants = mapAttrs resolveFile (cfg.grants or { });
+          paths = mapAttrsToList (_: g: "${g.base}/${g.path}") grants;
+          requested = cfg.enable or null;
+          enabled = if requested == null then !spec.optIn else requested;
+        in
+        assert enabled || (spec.optIn && selected == { } && grants == { });
+        assert all (k: elem selected.${k} (optional.${k} or [ ]) && !(hasAttr k required)) (
+          attrNames selected
+        );
+        assert !enabled || all (k: !(elem k deny)) (attrNames permissions);
+        assert !enabled || !(permissions ? gamepad) || (settings.gamepad or null) != null;
+        assert all (k: hasAttr k dimensions || elem k [ "enable" "grants" ]) (attrNames cfg);
+        assert all (k: safeName k && spec.optional.files.${k}.modes != []) (attrNames spec.optional.files);
+        assert all (k: hasAttr k reasons) (
+          attrNames (required // optional) ++ map (k: "files.${k}") (attrNames spec.optional.files)
+        );
+        assert
+          !(permissions ? route)
+          || (permissions.network or null == "host" && (settings.bypassGid or null) != null);
+        assert disjoint paths;
+        {
+          inherit
+            enabled
+            domain
+            required
+            selected
+            permissions
+            reasons
+            grants
+            deny
+            ;
+          inherit (spec) schemes;
+          gamepad = if permissions ? gamepad then settings.gamepad else null;
+          transfers = filter (purpose: hasAttr purpose spec.optional.files && !(elem "files" deny || elem "files.${purpose}" deny)) [ "import" "export" ];
+          bypassGid = if permissions ? route then settings.bypassGid else null;
+          homeDirs = policy.state.homeDirs;
+        };
+      resolved = mapAttrs resolve policy.entries;
+    in
+    assert all safeName (attrNames (settings.roots or {}));
+    assert all (k: hasAttr k policy.entries) (attrNames entries);
+    assert id != "chatgpt" || resolved.app.grants == resolved.shell.grants;
+    builtins.deepSeq resolved (filterAttrs (_: v: v.enabled) resolved);
+in
+{
+  inherit load compile overlap safeName;
+  entriesOption =
+    id:
+    default (types.submodule {
+      options = mapAttrs (_: _: default entry { }) (load id).entries;
+    }) { };
+  systemOptions = {
+    gamepad = nullable (types.submodule { options = {
+      event = option (types.strMatching "event[0-9]+");
+      serial = option (types.strMatching "[A-Za-z0-9_+.-]+");
+    }; });
+    roots = default (types.attrsOf (types.addCheck types.str rootPath)) { };
+    devices = default (types.attrsOf (types.strMatching "[0-9]+:[0-9]+")) { };
+    deny = default (types.listOf (types.enum (attrNames dimensions ++ [ "files" ]))) [ ];
+  };
+}

@@ -1,4 +1,4 @@
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
+{ pkgs, lib ? pkgs.lib, settings ? {}, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; } }:
 
 let
   sources = import ./npins;
@@ -21,17 +21,6 @@ mkSandboxedApp.electronApp {
     pkgs.libuuid
   ]);
 
-  # 沙箱与文件访问隔离规则: 共享宿主下载目录 (读写) 与常用用户目录 (只读)
-  sandbox = {
-    shareDownloads = true;
-    shareUserDirs = true;
-    homeDirs = [
-      "Downloads"
-      ".config/microsoft-edge"
-      ".cache/microsoft-edge"
-      ".pki"
-    ];
-  };
 
   preRunHooks = [
     ''
@@ -40,7 +29,7 @@ mkSandboxedApp.electronApp {
       )
       if [ -n "$WAYLAND_DISPLAY" ]; then
         EXTRA_FLAGS+=(
-          "--ozone-platform-hint=auto"
+          "--ozone-platform=wayland"
           "--enable-features=WaylandWindowDecorations"
           "--enable-wayland-ime=true"
           "--wayland-text-input-version=3"

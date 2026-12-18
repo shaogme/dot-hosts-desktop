@@ -1,7 +1,7 @@
 {
   pkgs,
   lib ? pkgs.lib,
-  workspaceDirs ? [ ],
+  settings ? {},
   fontConfigDir ? null,
 }:
 let
@@ -11,12 +11,16 @@ let
   app =
     pkgs.runCommand "chatgpt-unpacked-${version}"
       {
-        nativeBuildInputs = [ pkgs.zstd ];
+        nativeBuildInputs = [ pkgs.zstd pkgs.patchelf ];
       }
       ''
         mkdir "$out"
         tar --zstd -xf ${fetch pin} -C "$out" --strip-components=1 usr
         test -x "$out/bin/chatgpt"
+        # Resolve bundled tools without overlaying paths in the writable Store.
+        for binary in "$out/lib/chatgpt/"{ChatGPT,resources/node}; do
+          patchelf --add-rpath /usr/lib64 "$binary"
+        done
       '';
   bases = import ../lib/mk-sandboxed-app/fhs-bases.nix { inherit lib; };
   base = bases.extend bases.fhsBases.desktop-gui-electron-media (p: [
@@ -49,14 +53,15 @@ let
       mimeTypes = [ "x-scheme-handler/codex" ];
     };
   };
-  launcher = import ./launcher.nix {
+  inherit (managed) launcher plans;
+  managed = import ./launcher.nix {
     inherit
       pkgs
       lib
       app
       fhs
       tools
-      workspaceDirs
+      settings
       fontConfigDir
       ;
   };
@@ -69,7 +74,7 @@ pkgs.runCommand "chatgpt-${version}"
         app
         fhs
         tools
-        launcher
+        launcher plans
         ;
     };
     meta = {

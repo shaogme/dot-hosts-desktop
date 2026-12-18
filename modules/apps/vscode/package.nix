@@ -1,4 +1,4 @@
-{ pkgs, lib ? pkgs.lib, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib; } }:
+{ pkgs, lib ? pkgs.lib, settings ? {}, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; } }:
 
 let
   sources = import ./npins;
@@ -15,12 +15,12 @@ mkSandboxedApp.electronApp {
   inherit version;
   src = { deb = mkSandboxedApp.fetchWithRetry sources.vscode; };
   execPath = "share/code/bin/code";
+  preRunHooks = [ ''set -- --ozone-platform=wayland --wait "$@"'' ];
 
   extraPkgs = pkgs: [
     pkgs.git
   ];
 
-  sandbox = { homeDirs = [ ".config/Code" ".vscode" ]; };
 
   postUnpackHooks = [
     ''
