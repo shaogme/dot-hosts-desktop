@@ -50,7 +50,7 @@
 | `display` | `wayland`、`x11` | 只挂载所选显示协议需要的本地 socket。X11 共享显示本身有跨窗口访问风险。 |
 | `audio` | `pulse` | 连接当前用户的 PulseAudio/PipeWire Pulse socket。 |
 | `route` | `bypass` | 通过 `proxy-bypass` 组运行，用于绕过透明代理路由；需同时有 `network = "host"` 和已启用的 `services.socks-tun`。 |
-| `graphics` | `render` | 挂载渲染设备及宿主 Mesa 驱动。 |
+| `graphics` | `render` | 挂载渲染设备、宿主 Mesa 驱动，以及对应 GPU 的只读 sysfs 设备信息。不会开放 DRM 主设备或其他 GPU 的 sysfs 树。 |
 | `drivers32` | `enabled` | 挂载 32 位 Mesa 驱动。 |
 | `nested` | `user` | 允许沙箱进程再创建用户命名空间，供 Chromium、容器等使用。 |
 | `portal` | `desktop` | 通过 D-Bus 代理开放桌面 Portal 的设置读取方法。 |
@@ -86,7 +86,7 @@
 | `wechat.app` | X11、宿主网络 | GPU 渲染；Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
 | `wine.app` | X11 | 渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
 
-启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"`。这会挂载 `/dev/dri/renderD128` 和 `/run/opengl-driver`；Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"`。这会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及识别驱动所需的空总线目录；不会暴露整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
 
 
 ### 授予可选权限和文件路径

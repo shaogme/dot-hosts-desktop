@@ -85,6 +85,62 @@ def absolute(path, directory=True):
         os.close(root)
 
 
+def graphics_sysfs_mount(args, device_fd, bind, *, sys_root="/sys", open_directory=absolute):
+    """Expose only the sysfs subtree needed to identify one DRM render device."""
+    info = os.fstat(device_fd)
+    require(stat.S_ISCHR(info.st_mode), "expected character device for graphics sysfs")
+
+    sys_root = os.path.realpath(sys_root)
+    devices_root = os.path.join(sys_root, "devices")
+
+    def under(path, parent):
+        try:
+            return os.path.commonpath((parent, path)) == parent
+        except ValueError:
+            return False
+
+    major, minor = os.major(info.st_rdev), os.minor(info.st_rdev)
+    char_path = os.path.join(sys_root, "dev", "char", f"{major}:{minor}")
+    require(os.path.islink(char_path), "DRM sysfs character-device link is missing")
+    node_path = os.path.realpath(char_path)
+    physical_path = os.path.realpath(os.path.join(char_path, "device"))
+    require(under(node_path, devices_root) and under(physical_path, devices_root)
+            and os.path.isdir(physical_path), "DRM sysfs device is outside /sys/devices")
+
+    node_target = "/sys/" + os.path.relpath(node_path, sys_root)
+    physical_target = "/sys/" + os.path.relpath(physical_path, sys_root)
+    link_target = os.path.relpath(node_target, "/sys/dev/char")
+
+    # libdrm resolves the PCI subsystem and driver symlinks while identifying
+    # the node. Empty target directories suffice; the host bus tree stays hidden.
+    placeholder_dirs = set()
+    for name in ("subsystem", "driver"):
+        link = os.path.join(physical_path, name)
+        if os.path.islink(link):
+            resolved = os.path.realpath(link)
+            if under(resolved, os.path.join(sys_root, "bus")):
+                placeholder_dirs.add("/sys/" + os.path.relpath(resolved, sys_root))
+
+    dirs = {
+        "/sys/dev", "/sys/dev/char", "/sys/devices", physical_target,
+        "/sys/fs", "/sys/fs/cgroup",
+    }
+    dirs.update(placeholder_dirs)
+    for path in tuple(dirs):
+        parent = os.path.dirname(path)
+        while parent.startswith("/sys/"):
+            dirs.add(parent)
+            parent = os.path.dirname(parent)
+
+    args.extend(["--tmpfs", "/sys"])
+    for path in sorted(dirs, key=lambda item: (item.count("/"), item)):
+        args.extend(["--dir", path])
+
+    physical_fd = open_directory(physical_path)
+    bind(physical_fd, physical_target, "ro")
+    args.extend(["--symlink", link_target, f"/sys/dev/char/{major}:{minor}"])
+
+
 def check_tree(fd):
     with os.scandir(fd) as entries:
         for item in entries:
@@ -471,6 +527,9 @@ class Session:
                 pass_fd(fd)
                 # Let bwrap retain this descriptor in its supervisor only.
                 args.extend(["--dev-bind", f"/proc/self/fd/{fd}", target, "--sync-fd", str(fd)])
+                if mount["owner"] == "graphics":
+                    self.rule = "graphics.sysfs"
+                    graphics_sysfs_mount(args, fd, bind)
             else:
                 raise ValueError(kind)
 

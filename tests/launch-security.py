@@ -69,6 +69,55 @@ with tempfile.TemporaryDirectory(prefix="app chooser ") as directory:
     batch = os.pread(int(command[2]), 65536, 0).decode()
     assert "--ro-bind-data" in batch and "/tmp/import/0-external config.yaml" in batch
 
+    # The graphics sysfs view exposes one DRM device subtree and only empty
+    # bus target directories needed to resolve its subsystem/driver links.
+    sys_root = root / "sys"
+    physical = sys_root / "devices/pci0000:00/0000:00:01.0"
+    node = physical / "drm/renderD3"
+    node.mkdir(parents=True)
+    (node / "device").symlink_to(os.path.relpath(physical, node))
+    bus = sys_root / "bus/pci"
+    (physical / "subsystem").symlink_to(os.path.relpath(bus, physical))
+    driver = bus / "drivers/amdgpu"
+    (physical / "driver").symlink_to(os.path.relpath(driver, physical))
+    char_dir = sys_root / "dev/char"
+    char_dir.mkdir(parents=True)
+    (char_dir / "1:3").symlink_to(os.path.relpath(node, char_dir))
+    drm_fd = os.open("/dev/null", os.O_RDONLY)
+    args, binds = [], []
+
+    def capture_bind(fd, target, access):
+        binds.append((os.fstat(fd).st_ino, target, access))
+        os.close(fd)
+
+    launch.graphics_sysfs_mount(
+        args, drm_fd, capture_bind, sys_root=str(sys_root),
+        open_directory=lambda path: os.open(path, os.O_RDONLY | os.O_DIRECTORY),
+    )
+    assert args[:2] == ["--tmpfs", "/sys"]
+    assert [item for item in args if item == "/sys/dev/char/1:3"]
+    assert ["--symlink", "../../devices/pci0000:00/0000:00:01.0/drm/renderD3",
+            "/sys/dev/char/1:3"] == args[-3:]
+    assert len(binds) == 1 and binds[0][1:] == (
+        "/sys/devices/pci0000:00/0000:00:01.0", "ro")
+    os.close(drm_fd)
+
+    escaped = sys_root / "dev/char/1:3"
+    escaped.unlink()
+    escaped.symlink_to("../../etc")
+    drm_fd = os.open("/dev/null", os.O_RDONLY)
+    try:
+        launch.graphics_sysfs_mount(
+            [], drm_fd, capture_bind, sys_root=str(sys_root),
+            open_directory=lambda path: os.open(path, os.O_RDONLY | os.O_DIRECTORY),
+        )
+    except ValueError as error:
+        assert "outside /sys/devices" in str(error)
+    else:
+        raise AssertionError("DRM sysfs link escaped the device tree")
+    finally:
+        os.close(drm_fd)
+
     home = root / "home"
     (home / "a").mkdir(parents=True)
     (home / "b").mkdir()
