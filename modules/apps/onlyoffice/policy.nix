@@ -7,6 +7,7 @@
   ];
   entries.app = {
     required.display = "x11";
+    optional.graphics = [ "render" ];
     optional.files.import = {
       kind = "file";
       modes = [ "ro" ];
@@ -19,6 +20,7 @@
       ];
     };
     reasons."display" = "X11 图形界面，共享显示有跨窗口风险";
+    reasons."graphics" = "GPU 加速文档渲染";
     reasons."files.import" = "读取指定文件";
     reasons."files.work" = "文档编辑";
   };

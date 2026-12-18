@@ -8,6 +8,7 @@
   entries.app = {
     required.display = "x11";
     required.network = "host";
+    optional.graphics = [ "render" ];
     optional.route = [ "bypass" ];
     optional.files.import = {
       kind = "file";
@@ -15,6 +16,7 @@
     };
     reasons."display" = "X11 图形界面，共享显示有跨窗口风险";
     reasons."network" = "订阅、出站与本机代理监听";
+    reasons."graphics" = "GPU 加速图形渲染";
     reasons."route" = "防止透明代理回环";
     reasons."files.import" = "读取指定文件";
   };

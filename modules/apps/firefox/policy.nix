@@ -9,6 +9,7 @@
     required.network = "host";
     required.audio = "pulse";
     required.nested = "user";
+    optional.graphics = [ "render" ];
     optional.files.download = {
       kind = "directory";
       modes = [ "rw" ];
@@ -17,6 +18,7 @@
     reasons."network" = "连接远程服务或下载依赖";
     reasons."audio" = "媒体播放或通话，可能录音";
     reasons."nested" = "内部沙箱或隔离构建";
+    reasons."graphics" = "GPU 加速网页渲染";
     reasons."files.download" = "独立下载目录";
     schemes = [
       "http"

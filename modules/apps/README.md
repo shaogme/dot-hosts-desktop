@@ -72,21 +72,21 @@
 | `chatgpt.shell` | 宿主网络、嵌套用户命名空间、开发 seccomp | `files.project`：目录，ro/rw；与 `app` 共用状态和完全相同的授权 |
 | `chatgpt.container`（opt-in） | 宿主网络、嵌套用户命名空间、开发 seccomp、只读 cgroup、TUN | 默认无文件用途 |
 | `chatgpt.vm`（opt-in） | 开发 seccomp、KVM | 默认无文件用途 |
-| `clash-verge.app` | Wayland、宿主网络 | `route = "bypass"`；`files.import`：只读文件 |
-| `firefox.app`、`firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | `files.download`：rw 目录 |
-| `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | `files.download`：rw 目录 |
-| `onlyoffice.app` | X11 | `files.import`：只读文件；`files.work`：ro/rw 目录 |
-| `peazip.app` | X11 | `files.import`：只读文件；`files.output`：rw 目录 |
-| `qq.app` | Wayland、宿主网络、嵌套用户命名空间 | Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
+| `clash-verge.app` | Wayland、宿主网络 | GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
+| `firefox.app`、`firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | GPU 渲染；`files.download`：rw 目录 |
+| `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | GPU 渲染；`files.download`：rw 目录 |
+| `onlyoffice.app` | X11 | GPU 渲染；`files.import`：只读文件；`files.work`：ro/rw 目录 |
+| `peazip.app` | X11 | GPU 渲染；`files.import`：只读文件；`files.output`：rw 目录 |
+| `qq.app` | Wayland、宿主网络、嵌套用户命名空间 | GPU 渲染；Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
 | `steam.app`（opt-in） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 游戏手柄；`files.library`：rw 目录 |
 | `steam.steam-run`（opt-in） | 无 | 无 |
-| `telegram-desktop.app` | Wayland、宿主网络 | Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
-| `v2rayn.app` | X11、宿主网络 | `route = "bypass"`；`files.import`：只读文件 |
-| `vscode.app`、`vscode-insiders.app` | Wayland、嵌套用户命名空间 | 宿主网络；`files.project`：ro/rw 目录 |
-| `wechat.app` | X11、宿主网络 | Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
+| `telegram-desktop.app` | Wayland、宿主网络 | GPU 渲染；Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
+| `v2rayn.app` | X11、宿主网络 | GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
+| `vscode.app`、`vscode-insiders.app` | Wayland、嵌套用户命名空间 | GPU 渲染；宿主网络；`files.project`：ro/rw 目录 |
+| `wechat.app` | X11、宿主网络 | GPU 渲染；Pulse 音频、通知、Fcitx；`files.import`：只读文件；`files.export`：rw 目录 |
 | `wine.app` | X11 | 渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
 
-`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"`。这会挂载 `/dev/dri/renderD128` 和 `/run/opengl-driver`；Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
 
 
 ### 授予可选权限和文件路径

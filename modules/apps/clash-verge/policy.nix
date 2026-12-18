@@ -7,6 +7,7 @@
   entries.app = {
     required.display = "wayland";
     required.network = "host";
+    optional.graphics = [ "render" ];
     optional.route = [ "bypass" ];
     optional.files.import = {
       kind = "file";
@@ -14,6 +15,7 @@
     };
     reasons."display" = "Wayland 图形界面";
     reasons."network" = "订阅、出站与本机代理监听";
+    reasons."graphics" = "GPU 加速图形渲染";
     reasons."route" = "防止透明代理回环";
     reasons."files.import" = "读取指定文件";
   };

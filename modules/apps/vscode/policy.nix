@@ -8,6 +8,7 @@
     required.display = "wayland";
     required.nested = "user";
     reasons.nested = "Electron 渲染进程的 Chromium 沙箱需要嵌套用户命名空间";
+    optional.graphics = [ "render" ];
     optional.network = [ "host" ];
     optional.files.project = {
       kind = "directory";
@@ -18,6 +19,7 @@
     };
     reasons."display" = "Wayland 图形界面";
     reasons."network" = "连接远程服务或下载依赖";
+    reasons."graphics" = "GPU 加速编辑器渲染";
     reasons."files.project" = "编辑指定项目";
   };
 }
