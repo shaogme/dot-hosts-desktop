@@ -18,6 +18,10 @@
         "rw"
       ];
     };
+    optional.files.shared = {
+      kind = "directory";
+      modes = [ "ro" ];
+    };
     reasons."display" = "Wayland 图形界面";
     reasons."network" = "连接远程服务或下载依赖";
     reasons."nested" = "内部沙箱或隔离构建";
@@ -28,6 +32,7 @@
     reasons."inputMethod" = "Fcitx 中文输入上下文";
     reasons."fonts" = "读取系统统一字体包以渲染界面与文档";
     reasons."files.project" = "编辑指定项目";
+    reasons."files.shared" = "读取待上传或发送的共享文件";
     schemes = [ "codex" ];
   };
   entries.shell = {
@@ -43,11 +48,16 @@
         "rw"
       ];
     };
+    optional.files.shared = {
+      kind = "directory";
+      modes = [ "ro" ];
+    };
     reasons = {
       network = "开发依赖";
       nested = "严格构建";
       seccomp = "限制内核调用";
       "files.project" = "编辑指定项目";
+      "files.shared" = "读取待上传或发送的共享文件";
     };
   };
   entries.container = {

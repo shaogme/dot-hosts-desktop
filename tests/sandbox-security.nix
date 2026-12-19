@@ -6,6 +6,17 @@ let
     inherit pkgs;
     modules = [ ../modules/apps { system.stateVersion = "26.05"; } settings ];
   }).config;
+  evaluateWithDataDefaults = settings: (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+    inherit pkgs;
+    modules = [
+      ../modules/apps
+      ../modules/storage
+      ../config/storage/default.nix
+      ../config/apps/default.nix
+      { system.stateVersion = "26.05"; }
+      settings
+    ];
+  }).config;
   apps = (evaluate {
     desktop.apps.steam.enable = true;
     desktop.apps."steam-run".enable = true;
@@ -42,6 +53,56 @@ let
     };
   };
   crossPlan = crossDomain.desktop.apps.vscode.package.plans.app.run;
+  homeTarget = (evaluate {
+    desktop.apps.firefox.enable = true;
+    desktop.apps.firefox.entries.app.grants.downloads = {
+      purpose = "download";
+      mode = "rw";
+      target.home = "Downloads";
+      source.home = "Downloads";
+      reason = "browser downloads";
+    };
+  }).desktop.apps.firefox.package.plans.app.run;
+  sharedData = evaluate {
+    desktop.appPolicy.roots.data = "/data";
+    desktop.apps.vscode.enable = true;
+    desktop.apps.vscode-insiders.enable = true;
+    desktop.apps.vscode.entries.app.grants.coding = project // {
+      share = "coding";
+      source = { root = "data"; relative = "coding"; };
+    };
+    desktop.apps.vscode-insiders.entries.app.grants.coding = project // {
+      share = "coding";
+      source = { root = "data"; relative = "coding"; };
+    };
+  };
+  sharedDataAssertions = sharedData.assertions;
+  unsharedData = evaluate {
+    desktop.appPolicy.roots.data = "/data";
+    desktop.apps.vscode.enable = true;
+    desktop.apps.vscode-insiders.enable = true;
+    desktop.apps.vscode.entries.app.grants.coding = project // {
+      source = { root = "data"; relative = "coding"; };
+    };
+    desktop.apps.vscode-insiders.entries.app.grants.coding = project // {
+      source = { root = "data"; relative = "coding"; };
+    };
+  };
+  invalidShareAssertions = unsharedData.assertions;
+  configuredData = evaluateWithDataDefaults {
+    desktop.apps.firefox.enable = true;
+    desktop.apps.vscode.enable = true;
+    desktop.apps.vscode-insiders.enable = true;
+    desktop.apps.telegram-desktop.enable = true;
+    desktop.apps.qq.enable = true;
+    desktop.apps.wechat.enable = true;
+    desktop.apps.onlyoffice.enable = true;
+  };
+  configuredFirefoxPlan = configuredData.desktop.apps.firefox.package.passthru.plans.app.run;
+  configuredSteamPlan = configuredData.desktop.apps.steam.package.passthru.plans.app.run;
+  configuredWinePlan = configuredData.desktop.apps.wine.package.passthru.plans.app.run;
+  configuredChatGPTApp = configuredData.desktop.apps.chatgpt.package.passthru.plans.app.run;
+  configuredChatGPTShell = configuredData.desktop.apps.chatgpt.package.passthru.plans.shell.run;
   onlyofficeHybrid = (evaluate {
     desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-ibus";
   }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
@@ -69,12 +130,29 @@ assert plans.chatgpt.shell.run.services == {} && plans.chatgpt.shell.run.capabil
 assert withFile.permissions == plans.v2rayn.app.run.permissions;
 assert lib.filter (m: m.kind != "grant") withFile.mounts == plans.v2rayn.app.run.mounts;
 assert (lib.findFirst (m: m.kind == "grant") {} withFile.mounts).target == "/grants/input";
+assert (lib.findFirst (m: m.kind == "grant") {} homeTarget.mounts).target == "/home/app/Downloads";
+assert homeTarget.environment.XDG_DOWNLOAD_DIR == "/home/app/Downloads";
+assert !(lib.any (a: !a.assertion && a.message == "desktop.apps: overlapping grants in different state domains")
+  sharedDataAssertions);
+assert lib.any (a: !a.assertion && a.message == "desktop.apps: overlapping grants in different state domains")
+  invalidShareAssertions;
+assert configuredData.desktop.appPolicy.roots.data == "/data";
+assert builtins.hasAttr "/data/downloads/firefox" configuredData.desktop.storage.paths;
+assert (lib.findFirst (m: m.kind == "grant" && m.source.purpose == "download") {} configuredFirefoxPlan.mounts).target
+  == "/home/app/Downloads";
+assert (lib.findFirst (m: m.kind == "grant" && m.source.purpose == "shared") {} configuredFirefoxPlan.mounts).access
+  == "ro";
+assert configuredChatGPTApp.grants == configuredChatGPTShell.grants;
+assert configuredSteamPlan.grants.library.share == configuredWinePlan.grants.Games.share;
+assert configuredSteamPlan.grants.library.base == "/data";
 assert rejectProxy { extraBwrapArgs = []; };
 assert rejectProxy { route = "bypass"; };
 assert rejectProxy { audio = "pulse"; };
 assert rejectProxy { grants.f = file // { mode = "rw"; }; };
 assert rejectProxy { grants.f = file // { reason = " "; }; };
-assert rejectProxy { grants.f = file // { target = "/tmp"; }; };
+assert rejectProxy { grants.f = file // { target.home = "/tmp"; }; };
+assert rejectProxy { grants.f = file // { target.home = "../Downloads"; }; };
+assert rejectProxy { grants.f = file // { share = "shared-file"; }; };
 assert rejectProxy { grants."../x" = file; };
 assert lib.all (home: rejectProxy { grants.f = file // { source = { inherit home; }; }; })
   [ "/data" "." "foo/../a" "a//b" ".sandboxes/qq" ".ssh/key" "bad\nname" "$HOME/file" ];

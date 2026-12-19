@@ -41,6 +41,7 @@ mkSandboxedApp.wineApp {
     drives = {
       "d:" = "Downloads";
       "e:" = "Games";
+      "f:" = "Wines";
     };
     dllOverrides = {
       riched20 = "native,builtin";

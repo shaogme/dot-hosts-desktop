@@ -19,8 +19,11 @@ assert "CapEff:\t0000000000000000" in Path("/proc/self/status").read_text()
 assert "NoNewPrivs:\t1" in Path("/proc/self/status").read_text()
 mounts = Path("/proc/self/mountinfo").read_text()
 assert " /home/app " in mounts and " /nix/store " not in mounts
-for path in ["/home/alice", "/mnt", "/media", "/data", "/run/media", "/dev/shm",
-             "/home/app/Downloads", "/home/app/下载"]:
+hidden_paths = ["/home/alice", "/mnt", "/media", "/data", "/run/media", "/dev/shm",
+                "/home/app/Downloads", "/home/app/下载"]
+if action == "downloads":
+    hidden_paths.remove("/home/app/Downloads")
+for path in hidden_paths:
     marker = Path(path, "marker")
     assert not marker.exists() and not os.access(marker, os.W_OK)
 for path in ["/run/dbus/system_bus_socket", "/dev/dri", "/sys",
@@ -51,6 +54,20 @@ if action == "office":
     tmp = dest.with_suffix(".tmp")
     tmp.write_text("saved")
     tmp.replace(dest)
+elif action == "downloads":
+    downloads = Path.home() / "Downloads"
+    assert os.environ["XDG_DOWNLOAD_DIR"] == str(downloads)
+    assert (downloads / "marker").read_text().strip() == "download fixture"
+    (downloads / "created-by-app").write_text("saved")
+    shared = Path("/grants/shared/outgoing")
+    assert shared.read_text().strip() == "shared fixture"
+    assert not os.access(shared, os.W_OK)
+    try:
+        shared.write_text("must not be writable")
+    except OSError:
+        pass
+    else:
+        raise AssertionError("shared files grant was writable")
 elif action == "archive":
     assert Path("/grants/out").is_dir()
 elif action == "read":

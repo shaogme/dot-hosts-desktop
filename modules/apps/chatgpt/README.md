@@ -6,7 +6,7 @@ ChatGPT Desktop 由 `modules/apps` 自动发现，支持 x86_64 Linux。启用�
 desktop.apps.chatgpt.enable = true;
 ```
 
-项目授权按入口声明，并且 `app` 与 `shell` 必须完全一致，因为两者共享同一个状态域：
+项目授权按入口声明，并且 `app` 与 `shell` 必须完全一致，因为两者共享同一个状态域。公共应用配置会把开发仓库和待发送文件分别以项目读写、共享只读方式授权；也可按需覆盖：
 
 ```nix
 desktop.apps.chatgpt.entries.app.grants.repo = {
@@ -23,7 +23,7 @@ desktop.apps.chatgpt.entries.shell.grants.repo = {
 };
 ```
 
-授权目录在沙箱内位于 `/grants/repo`。默认工作目录 `/workspace` 是 ChatGPT 私有工作区，不会自动包含授权项目。应用、Shell 都可访问同一个项目授权；要取消授权，停止两个入口并移除对应配置。已复制到应用私有卷中的内容不会自动删除。
+授权目录默认位于 `/grants/repo`。默认工作目录 `/workspace` 是 ChatGPT 私有工作区，不会自动包含授权项目。应用、Shell 都可访问同一个项目授权；要取消授权，停止两个入口并移除对应配置。已复制到应用私有卷中的内容不会自动删除。
 
 ## 入口与状态
 
@@ -55,7 +55,7 @@ desktop.apps.chatgpt = {
 | `~/.sandboxes/chatgpt` | `/home/chatgpt` | 登录状态、配置、工具和缓存 |
 | `~/.sandboxes/chatgpt-nix/nix` | `/nix` | 私有 Nix Store、数据库和 GC roots |
 | `~/.sandboxes/chatgpt-nix/workspace` | `/workspace` | 私有工作区 |
-| 明确授权的 HOME 或注册根子路径 | `/grants/<授权名>` | 当前入口访问指定项目 |
+| 明确授权的 HOME 或注册根子路径 | `/grants/<授权名>` 或指定的 HOME 目标 | 当前入口访问指定项目或共享文件 |
 
 每次启动分成两个阶段。bootstrap 获得私有 Store 卷的写权限，并在无网络的 Bubblewrap 进程中只读访问宿主 `/nix/store`。它根据构建时生成的闭包注册清单离线复制运行所需闭包，不连接宿主 Nix daemon。应用阶段只挂载私有 Store，不暴露宿主 `/nix`。Store 锁用于避免多个入口同时初始化同一状态域；旧入口仍在运行时不要手动清理其私有 Store 中的旧闭包。
 

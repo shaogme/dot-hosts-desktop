@@ -69,26 +69,25 @@
 
 | 模块 ID / 入口 | 默认必需权限 | 可选权限及文件用途 |
 | --- | --- | --- |
-| `chatgpt.app` | Wayland、宿主网络、嵌套用户命名空间、渲染设备、Portal、开发 seccomp | 默认选择通知、Fcitx；`files.project`：目录，ro/rw |
-| `chatgpt.shell` | 宿主网络、嵌套用户命名空间、开发 seccomp | `files.project`：目录，ro/rw；与 `app` 共用状态和完全相同的授权 |
+| `chatgpt.app` | Wayland、宿主网络、嵌套用户命名空间、渲染设备、Portal、开发 seccomp | 默认选择通知、Fcitx；`files.project`：目录，ro/rw；`files.shared`：只读目录 |
+| `chatgpt.shell` | 宿主网络、嵌套用户命名空间、开发 seccomp | `files.project`：目录，ro/rw；`files.shared`：只读目录；与 `app` 共用状态和完全相同的授权 |
 | `chatgpt.container`（opt-in） | 宿主网络、嵌套用户命名空间、开发 seccomp、只读 cgroup、TUN | 默认无文件用途 |
 | `chatgpt.vm`（opt-in） | 开发 seccomp、KVM | 默认无文件用途 |
 | `clash-verge.app` | Wayland、宿主网络 | GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
-| `firefox.app`、`firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录 |
-| `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录 |
+| `firefox.app`、`firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录，`files.shared`：ro 目录 |
+| `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录，`files.shared`：ro 目录 |
 | `onlyoffice.app` | X11 | 默认选择 GPU 渲染与 Fcitx XIM；`files.import`：只读文件；`files.work`：ro/rw 目录 |
 | `peazip.app` | X11 | GPU 渲染；`files.import`：只读文件；`files.output`：rw 目录 |
-| `qq.app` | Wayland、宿主网络、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录 |
+| `qq.app` | Wayland、宿主网络、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
 | `steam.app`（opt-in） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 游戏手柄；`files.library`：rw 目录 |
 | `steam.steam-run`（opt-in） | 无 | 无 |
-| `telegram-desktop.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录 |
+| `telegram-desktop.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
 | `v2rayn.app` | X11、宿主网络 | GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
 | `vscode.app`、`vscode-insiders.app` | Wayland、嵌套用户命名空间 | 默认选择 GPU 渲染、Fcitx；宿主网络；`files.project`：ro/rw 目录 |
-| `wechat.app` | X11、宿主网络 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录 |
+| `wechat.app` | X11、宿主网络 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
 | `wine.app` | X11 | 渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
 
 启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"` 和 `fonts = "system"`；字体权限仅对各应用 `policy.nix` 声明了该可选权限的入口生效，可由主机配置覆盖。字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、QQ、微信、Telegram Desktop、Firefox、Firefox Developer Edition、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；VS Code 与 VS Code Insiders 默认选择 Fcitx，ONLYOFFICE 默认选择 `fcitx-xim`，由 CEF/X11 通过 XIM 接入。这些值使用 `lib.mkDefault`，可由主机配置覆盖。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
-
 
 ### 授予可选权限和文件路径
 
@@ -107,13 +106,29 @@ desktop.apps.vscode = {
 };
 ~~~
 
-目录会以 `/grants/repo` 出现在沙箱内。`source.home` 是相对于用户 HOME 的路径。单个文件也可授权，但目的和模式必须符合该应用 `policy.nix` 所列的文件用途；例如 `import` 只允许 `ro`，目录用途则可允许 `ro` 或 `rw`。源路径必须存在、不能包含受保护的配置目录或符号链接；挂载目录树不能包含特殊文件或嵌套挂载。每个入口中互相重叠的授权路径会被拒绝。
+目录默认以 `/grants/repo` 出现在沙箱内。`source.home` 是相对于用户 HOME 的路径。单个文件也可授权，但目的和模式必须符合该应用 `policy.nix` 所列的文件用途；例如 `import` 只允许 `ro`，目录用途则可允许 `ro` 或 `rw`。源路径组件不能是符号链接；目录树可含符号链接，但不能含特殊文件或嵌套挂载。符号链接在沙箱命名空间内解析，不会跟随宿主路径。每个入口中互相重叠的授权路径会被拒绝。
 
-若希望访问位于外部数据盘的目录，可注册根路径，再通过相对路径引用：
+授权也可显式指定 HOME 内的挂载目标，适合应用默认目录：
+
+~~~nix
+desktop.apps.firefox.entries.app.grants.downloads = {
+  purpose = "download";
+  mode = "rw";
+  source.home = "Downloads";
+  target.home = "Downloads";
+  reason = "将下载保存到指定目录";
+};
+~~~
+
+未指定 `target.home` 时仍挂载到 `/grants/<名称>`。HOME 目标必须是安全的相对路径，且不能与同一入口的其他授权目标重叠。带有 `download` 用途的 HOME 目标还会设置 `XDG_DOWNLOAD_DIR`。
+
+多个应用需要访问同一目录时，可为 grant 设置相同的 `share` 标识。系统只允许来源路径完全相同、访问模式相同、均为目录且标识完全相同的授权重叠；其他跨状态域重叠仍会被拒绝。共享目录可只读用于上传或发送文件，接收文件应保存到独立下载目录。
+
+若希望访问独立目录，可注册一个绝对根路径，再通过相对路径引用：
 
 ~~~nix
 desktop.appPolicy = {
-  roots.projects = "/mnt/projects";
+  roots.projects = "/srv/projects";
   devices.projects = "8:17";
 };
 
@@ -128,11 +143,14 @@ desktop.apps.vscode.entries.app.grants.repo = {
 };
 ~~~
 
-`devices.<root>` 是挂载设备的 `MAJOR:MINOR` 标识。为 `/mnt`、`/media`、`/run/media` 下的外部挂载注册设备标识，运行时会检查挂载点及设备身份。根路径必须位于 `/data/`、`/media/`、`/mnt/` 或 `/run/media/` 下，且不能与 HOME 重叠。
+`devices.<root>` 是挂载设备的 `MAJOR:MINOR` 标识。若注册 root 是独立挂载点，必须提供设备标识；非挂载点 root 必须与其父目录处于同一挂载。运行时还会拒绝与当前 HOME 重叠的 root。
 
 支持的通用文件用途如下。每个应用只开放自己策略中声明的用途：
 
 - `grants.<名称>`：把指定路径持续挂载到 `/grants/<名称>`。
+- `target.home`：将目录 grant 挂载到沙箱 HOME 内的相对路径，例如 `Downloads`。
+- `share`：显式标记跨状态域共享的目录；相同来源必须使用相同模式和标识。
+- `files.shared`：持续只读访问一个共享目录；与一次性 `files.import` 不同。
 - `files.import`：入口支持 `--app-import`；也可将命令行传入的未授权文件交由文件选择器导入，文件在沙箱内只读。
 - `files.export`：入口支持 `--app-export`，由用户选择一个应用私有文件和宿主目标路径后复制导出。
 
@@ -245,7 +263,6 @@ mkSandboxedApp.electronApp {
 - `multiArch`、`multiPkgs`、`includeClosures`：FHS 构建选项。
 
 Wine 构造器的设置集中在 `wine` attrset 中，包括 `package`、`arch`（`win64` 或 `win32`）、`dxvk`、`fonts`、`registry`、`regFiles`、`dllOverrides`、`drives`、`tricks`、`dpi`、`waitWineserver` 和 `debug`。字段定义和默认值见 [types.nix](./lib/mk-sandboxed-app/types.nix)，Wine 前缀和启动器实现见 [mk-wine-launcher.nix](./lib/mk-sandboxed-app/mk-wine-launcher.nix)。
-
 
 ## npins 依赖维护
 

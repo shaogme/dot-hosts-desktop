@@ -82,6 +82,10 @@ let
       p = permissions;
       display = p.display or null;
       home = if private then "/home/chatgpt" else "/home/app";
+      downloadGrant = lib.findFirst
+        (grant: grant.purpose == "download" && grant.target.home != null)
+        null
+        (builtins.attrValues policy.grants);
       store = "${domain}-nix";
       runtime = "/run/user/@uid@";
       drivers =
@@ -178,6 +182,9 @@ let
           [ "/usr/share" ] ++ map (d: "${d}/share") (builtins.attrNames drivers)
         );
         SSL_CERT_FILE = ca;
+      }
+      // lib.optionalAttrs (downloadGrant != null) {
+        XDG_DOWNLOAD_DIR = "${home}/${downloadGrant.target.home}";
       }
       // lib.optionalAttrs ((p.inputMethod or null) == "fcitx-xim") {
         # Fcitx XIM rejects clients whose LC_CTYPE is C/POSIX. The editor
@@ -285,7 +292,9 @@ let
           (record "baseline" "link" "/etc/ld.so.conf" "${pkgs.glibc}/etc/ld.so.conf" "ro" "动态链接配置")
         ]
         ++ lib.mapAttrsToList (
-          name: g: record "files.${g.purpose}" "grant" g "/grants/${name}" g.mode g.reason
+          name: g: record "files.${g.purpose}" "grant" g
+            (if g.target.home == null then "/grants/${name}" else "${home}/${g.target.home}")
+            g.mode g.reason
         ) policy.grants
         ++ lib.optionals (p ? network) (
           map (n: resource "network" "generated" n "/etc/${n}" "ro") [
@@ -389,7 +398,9 @@ let
   checked = plan:
     let
       targets = map (m: m.target) plan.mounts;
-      parents = [ "/dev" "/tmp" "/etc" "/run" "${pkgs.glibc}/etc" ];
+      home = plan.environment.HOME or null;
+      parents = [ "/dev" "/tmp" "/etc" "/run" "${pkgs.glibc}/etc" ]
+        ++ lib.optional (home != null) home;
       valid = path: lib.all (parent:
         !(lib.hasPrefix (parent + "/") path) || builtins.elem parent parents || (parent == "/nix/store" && (path == "${pkgs.glibc}/etc" || lib.hasPrefix "${pkgs.glibc}/etc/" path))
       ) targets;

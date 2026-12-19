@@ -1,6 +1,7 @@
 {
   id = "telegram-desktop";
   state.homeDirs = [
+    "Downloads"
     ".local/share/TelegramDesktop"
   ];
   entries.app = {
@@ -11,6 +12,14 @@
     optional.audio = [ "pulse" ];
     optional.notifications = [ "notify" ];
     optional.inputMethod = [ "fcitx" ];
+    optional.files.download = {
+      kind = "directory";
+      modes = [ "rw" ];
+    };
+    optional.files.shared = {
+      kind = "directory";
+      modes = [ "ro" ];
+    };
     optional.files.import = {
       kind = "file";
       modes = [ "ro" ];
@@ -26,6 +35,8 @@
     reasons."audio" = "媒体播放或通话，可能录音";
     reasons."notifications" = "发送消息通知";
     reasons."inputMethod" = "中文输入上下文";
+    reasons."files.download" = "独立下载目录";
+    reasons."files.shared" = "读取待上传或发送的共享文件";
     reasons."files.import" = "读取指定文件";
     reasons."files.export" = "保存接收的文件";
     schemes = [ "tg" ];

@@ -64,6 +64,35 @@ let
       purpose = "work"; mode = "rw"; source.home = "Work"; reason = "save";
     };
   } { fontPackages = [ pkgs.noto-fonts-cjk-serif ]; };
+  downloads = probe "telegram-desktop" {
+    app.grants.downloads = {
+      purpose = "download";
+      mode = "rw";
+      target.home = "Downloads";
+      source = { root = "data"; relative = "downloads/telegram-desktop"; };
+      reason = "downloads target VM test";
+    };
+    app.grants.shared = {
+      purpose = "shared";
+      mode = "ro";
+      share = "outgoing-files";
+      source = { root = "data"; relative = "files"; };
+      reason = "shared file VM test";
+    };
+  } {
+    roots = { data = "/data"; };
+    globalActive.other.app = {
+      domain = "other-domain";
+      grants.peer = {
+        base = "/data";
+        path = "files";
+        kind = "directory";
+        device = null;
+        mode = "ro";
+        share = "outgoing-files";
+      };
+    };
+  };
   overlapping = probe "clash-verge" { app.grants.local = {
     purpose = "import"; mode = "ro"; source.home = "Overlap/first"; reason = "VM test";
   }; } {
@@ -71,6 +100,7 @@ let
       domain = "other-domain";
       grants.remote = {
         base = "HOME"; path = "Overlap/second"; kind = "file"; device = null;
+        mode = "rw"; share = null;
       };
     };
   };
@@ -141,11 +171,14 @@ else:
     rm "开发 工作/fifo"
     ${editor}/bin/vscode write "$HOME/开发 工作"
     test -f "开发 工作/written"
+    ${downloads}/bin/telegram-desktop downloads
+    test "$(cat /data/downloads/telegram-desktop/created-by-app)" = saved
     test ! -e .sandboxes/steam-run/.steam
     ${(import ../modules/apps/steam/package.nix { inherit pkgs; })}/bin/steam-run bash -ec 'test -s /usr/lib32/libc.so.6 && test -s /usr/lib64/libc.so.6 && test ! -d /grants && test ! -c /dev/dri/renderD128'
     wine --version >wine.log 2>&1 || { cat wine.log; exit 1; }
     test "$(readlink .sandboxes/wine/wineprefix/dosdevices/d:)" = /home/app/Downloads
     test "$(readlink .sandboxes/wine/wineprefix/dosdevices/e:)" = /home/app/Games
+    test "$(readlink .sandboxes/wine/wineprefix/dosdevices/f:)" = /home/app/Wines
     test "$(readlink .sandboxes/wine/wineprefix/dosdevices/z:)" = /
     test ! -e .sandboxes/wine/.sandboxes
     for i in 1 2; do
@@ -188,6 +221,7 @@ in pkgs.testers.nixosTest {
     machine.succeed("nft 'add chain inet socks_tun_bypass verify { type filter hook output priority -149; }'")
     machine.succeed("nft add rule inet socks_tun_bypass verify ip daddr 192.0.2.44 tcp dport 18081 meta mark 0x55 counter")
     machine.succeed("for d in /mnt /media /data /run/media /dev/shm; do mkdir -p $d; touch $d/marker; chmod 666 $d/marker; done")
+    machine.succeed("mkdir -p /data/downloads/telegram-desktop /data/files; echo 'download fixture' >/data/downloads/telegram-desktop/marker; echo 'shared fixture' >/data/files/outgoing; chown -R alice:users /data")
     machine.succeed("loginctl enable-linger alice; systemctl start user@1234.service")
     machine.fail("su - bob -c '${v}/bin/v2rayn first'")
     machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1234 ${check}'", timeout=320)

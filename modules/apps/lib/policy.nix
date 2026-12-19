@@ -58,12 +58,11 @@ let
   dataPath = s: relative s && !any (part: elem part protected) (splitString "/" s);
   rootPath =
     s:
-    any (prefix: hasPrefix prefix s && dataPath (removePrefix prefix s)) [
-      "/data/"
-      "/media/"
-      "/mnt/"
-      "/run/media/"
-    ];
+    builtins.isString s
+    && !builtins.hasContext s
+    && hasPrefix "/" s
+    && s != "/"
+    && dataPath (removePrefix "/" s);
   option = type: mkOption { inherit type; };
   default =
     type: value:
@@ -83,6 +82,10 @@ let
       purpose = option name;
       mode = option mode;
       reason = option reason;
+      share = nullable name;
+      target = default (types.submodule {
+        options.home = nullable (types.addCheck types.str dataPath);
+      }) { };
       source = option (
         types.submodule {
           options = {
@@ -178,6 +181,9 @@ let
               purpose =
                 spec.optional.files.${g.purpose} or (throw "${id}.${key}: forbidden purpose ${g.purpose}");
               s = g.source;
+              targetConfig = g.target or { };
+              targetHome = targetConfig.home or null;
+              share = g.share or null;
               root = s.root or null;
               home = s.home or null;
               rel = s.relative or null;
@@ -188,14 +194,21 @@ let
             assert safeName label && dataPath path;
             assert (root == null && rel == null) || (root != null && home == null && rootPath base);
             assert elem g.mode purpose.modes && !(elem "files" deny || elem "files.${g.purpose}" deny);
+            assert share == null || purpose.kind == "directory";
+            assert targetHome == null || purpose.kind == "directory";
             {
               inherit base path;
               inherit (purpose) kind;
               inherit (g) mode purpose reason;
+              inherit share;
+              target.home = targetHome;
               device = if root == null then null else settings.devices.${root} or null;
             };
           grants = mapAttrs resolveFile (cfg.grants or { });
           paths = mapAttrsToList (_: g: "${g.base}/${g.path}") grants;
+          targets = mapAttrsToList (label: g:
+            if g.target.home == null then "grants/${label}" else "HOME/${g.target.home}"
+          ) grants;
           requested = cfg.enable or null;
           enabled = if requested == null then !spec.optIn else requested;
         in
@@ -214,6 +227,7 @@ let
           !(permissions ? route)
           || (permissions.network or null == "host" && (settings.bypassGid or null) != null);
         assert disjoint paths;
+        assert disjoint targets;
         {
           inherit
             enabled

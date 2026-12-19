@@ -1,6 +1,79 @@
 { config, lib, ... }:
 
 let
+  dataRoot = "/data";
+  dataDirectories = [
+    "coding"
+    "work"
+    "games"
+    "wines"
+    "files"
+    "downloads"
+    "downloads/firefox"
+    "downloads/firefox-developer-edition"
+    "downloads/microsoft-edge"
+    "downloads/microsoft-edge-dev"
+    "downloads/telegram-desktop"
+    "downloads/qq"
+    "downloads/wechat"
+    "downloads/wine"
+  ];
+  dataSource = relative: {
+    root = "data";
+    inherit relative;
+  };
+  codingGrant = {
+    purpose = "project";
+    mode = "rw";
+    share = "coding-workspaces";
+    source = dataSource "coding";
+    reason = "编辑开发仓库";
+  };
+  sharedFilesGrant = {
+    purpose = "shared";
+    mode = "ro";
+    share = "outgoing-files";
+    source = dataSource "files";
+    reason = "读取待上传或发送的共享文件";
+  };
+  workGrant = {
+    purpose = "work";
+    mode = "rw";
+    source = dataSource "work";
+    reason = "编辑办公文档";
+  };
+  steamGamesGrant = {
+    purpose = "library";
+    mode = "rw";
+    share = "games-library";
+    source = dataSource "games";
+    reason = "Steam 导入额外游戏库";
+  };
+  wineGamesGrant = {
+    purpose = "games";
+    mode = "rw";
+    share = "games-library";
+    source = dataSource "games";
+    reason = "Wine 运行共享游戏目录中的游戏";
+  };
+  wineFilesGrant = {
+    purpose = "games";
+    mode = "rw";
+    source = dataSource "wines";
+    reason = "Wine 启动和运行游戏";
+  };
+  downloadGrant = app: {
+    purpose = "download";
+    mode = "rw";
+    target.home = "Downloads";
+    source = dataSource "downloads/${app}";
+    reason = "将下载保存到独立的数据目录";
+  };
+  downloadAndSharedGrants = app: {
+    downloads = downloadGrant app;
+    shared = sharedFilesGrant;
+  };
+
   graphics = enabled: lib.mkIf enabled (lib.mkDefault "render");
   systemFonts = enabled: lib.mkIf enabled (lib.mkDefault "system");
   appEnabled = name: aliases:
@@ -18,17 +91,23 @@ let
     enable = lib.mkDefault true;
   };
 
-  notificationImeApp = enabled: defaultApp enabled {
+  notificationImeApp = enabled: extraEntries: defaultApp enabled ({
     notifications = lib.mkDefault "notify";
     inputMethod = lib.mkDefault "fcitx";
-  };
+  } // extraEntries);
 
-  inputMethodApp = enabled: defaultApp enabled {
+  inputMethodApp = enabled: extraEntries: defaultApp enabled ({
     inputMethod = lib.mkDefault "fcitx";
-  };
+  } // extraEntries);
 
 in
 {
+  desktop.appPolicy.roots.data = lib.mkDefault dataRoot;
+
+  desktop.storage.paths = lib.genAttrs
+    (map (relative: "${dataRoot}/${relative}") dataDirectories)
+    (_: { });
+
   desktop.apps = {
     clash-verge = defaultApp config.desktop.apps.clash-verge.enable {
       route = lib.mkIf config.services.socks-tun.enable (lib.mkDefault "bypass");
@@ -38,20 +117,43 @@ in
       route = lib.mkIf config.services.socks-tun.enable (lib.mkDefault "bypass");
     };
 
-    firefox-developer-edition = notificationImeApp (appEnabled "firefox-developer-edition" [ "firefox-devedition" ]);
-    wechat = notificationImeApp (appEnabled "wechat" [ "wechat-universal" "weixin" ]);
-    qq = notificationImeApp (appEnabled "qq" [ "linuxqq" ]);
-    vscode-insiders = inputMethodApp (appEnabled "vscode-insiders" [ "code-insiders" "vscode-insider" "code-insider" ]);
-    microsoft-edge = notificationImeApp (appEnabled "microsoft-edge" [ "edge" "microsoft-edge-stable" ]);
-    wine = defaultApp (appEnabled "wine" [ "wine-sandboxed" "wine-box" ]) { };
-    telegram-desktop = notificationImeApp (appEnabled "telegram-desktop" [ "telegram" ]);
+    firefox-developer-edition = notificationImeApp
+      (appEnabled "firefox-developer-edition" [ "firefox-devedition" ])
+      { grants = downloadAndSharedGrants "firefox-developer-edition"; };
+    wechat = notificationImeApp (appEnabled "wechat" [ "wechat-universal" "weixin" ]) {
+      grants = downloadAndSharedGrants "wechat";
+    };
+    qq = notificationImeApp (appEnabled "qq" [ "linuxqq" ]) {
+      grants = downloadAndSharedGrants "qq";
+    };
+    vscode-insiders = inputMethodApp
+      (appEnabled "vscode-insiders" [ "code-insiders" "vscode-insider" "code-insider" ])
+      { grants.coding = codingGrant; };
+    microsoft-edge = notificationImeApp
+      (appEnabled "microsoft-edge" [ "edge" "microsoft-edge-stable" ])
+      { grants = downloadAndSharedGrants "microsoft-edge"; };
+    wine = defaultApp (appEnabled "wine" [ "wine-sandboxed" "wine-box" ]) {
+      grants = {
+        Downloads = downloadGrant "wine";
+        Games = wineGamesGrant;
+        Wines = wineFilesGrant;
+      };
+    };
+    telegram-desktop = notificationImeApp (appEnabled "telegram-desktop" [ "telegram" ]) {
+      grants = downloadAndSharedGrants "telegram-desktop";
+    };
     peazip = defaultApp (appEnabled "peazip" [ "PeaZip" ]) { };
 
     # Steam 和 ChatGPT 主入口已在各自策略中要求 graphics = "render"。
     steam = {
       enable = lib.mkDefault true;
       entries = {
-        app.fonts = systemFonts config.desktop.apps.steam.enable;
+        app = {
+          fonts = systemFonts config.desktop.apps.steam.enable;
+          grants = lib.mkIf config.desktop.apps.steam.enable {
+            library = steamGamesGrant;
+          };
+        };
         steam-run.fonts = systemFonts config.desktop.apps."steam-run".enable;
       };
     };
@@ -62,6 +164,14 @@ in
           notifications = lib.mkDefault "notify";
           inputMethod = lib.mkDefault "fcitx";
           fonts = systemFonts config.desktop.apps.chatgpt.enable;
+          grants = lib.mkIf config.desktop.apps.chatgpt.enable {
+            coding = codingGrant;
+            shared = sharedFilesGrant;
+          };
+        };
+        shell.grants = lib.mkIf config.desktop.apps.chatgpt.enable {
+          coding = codingGrant;
+          shared = sharedFilesGrant;
         };
         container.enable = lib.mkDefault true;
         vm.enable = lib.mkDefault true;
@@ -72,17 +182,21 @@ in
     onlyoffice = appEntryDefaults (appEnabled "onlyoffice" [ "onlyoffice-desktopeditors" "desktopeditors" ]) {
       # ONLYOFFICE 文档区使用 CEF；通过 GTK XIM 和 Fcitx5 的 XIM 前端接入输入法。
       inputMethod = lib.mkDefault "fcitx-xim";
+      grants.work = workGrant;
     };
     firefox = appEntryDefaults config.desktop.apps.firefox.enable {
       notifications = lib.mkDefault "notify";
       inputMethod = lib.mkDefault "fcitx";
+      grants = downloadAndSharedGrants "firefox";
     };
     microsoft-edge-dev = appEntryDefaults (appEnabled "microsoft-edge-dev" [ "edge-dev" ]) {
       notifications = lib.mkDefault "notify";
       inputMethod = lib.mkDefault "fcitx";
+      grants = downloadAndSharedGrants "microsoft-edge-dev";
     };
     vscode = appEntryDefaults (appEnabled "vscode" [ "code" ]) {
       inputMethod = lib.mkDefault "fcitx";
+      grants.coding = codingGrant;
     };
   };
 }

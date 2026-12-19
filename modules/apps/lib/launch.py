@@ -78,6 +78,8 @@ def walk(parent, path, *, create=False, cross=False, directory=True, identity_ch
 
 def absolute(path, directory=True):
     require(path.startswith("/"), "absolute path required")
+    if path == "/":
+        return os.open("/", os.O_RDONLY | os.O_DIRECTORY)
     root = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
     try:
         return walk(root, path[1:], directory=directory, cross=True)
@@ -157,19 +159,19 @@ def graphics_sysfs_mount(args, device_fd, bind, *, sys_root="/sys", open_directo
 def check_tree(fd):
     with os.scandir(fd) as entries:
         for item in entries:
-            child = walk(fd, item.name, directory=False)
-            try:
-                mode = os.fstat(child).st_mode
-                if stat.S_ISDIR(mode):
-                    subdir = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=child)
-                    try:
-                        check_tree(subdir)
-                    finally:
-                        os.close(subdir)
-                else:
-                    require(stat.S_ISREG(mode), "special endpoint in grant")
-            finally:
-                os.close(child)
+            mode = os.stat(item.name, dir_fd=fd, follow_symlinks=False).st_mode
+            if stat.S_ISLNK(mode):
+                # The directory is bind-mounted into the private namespace, so
+                # links resolve there and cannot traverse the host filesystem.
+                continue
+            if stat.S_ISDIR(mode):
+                child = walk(fd, item.name)
+                try:
+                    check_tree(child)
+                finally:
+                    os.close(child)
+            else:
+                require(stat.S_ISREG(mode), "special endpoint in grant")
 
 
 def no_submounts(fd):
@@ -341,21 +343,16 @@ class Session:
         try:
             if source["base"] != "HOME":
                 device = os.fstat(root).st_dev
+                parent = absolute(str(Path(base).parent))
+                try:
+                    separate_mount = mount_id(root) != mount_id(parent)
+                finally:
+                    os.close(parent)
                 if source["device"]:
-                    parent = absolute(str(Path(base).parent))
-                    try:
-                        separate_mount = mount_id(root) != mount_id(parent)
-                    finally:
-                        os.close(parent)
                     require(f"{os.major(device)}:{os.minor(device)}" == source["device"]
                             and separate_mount, "expected registered mount and device")
                 else:
-                    data_root = absolute("/data")
-                    try:
-                        under_data = base.startswith("/data/") and mount_id(root) == mount_id(data_root)
-                    finally:
-                        os.close(data_root)
-                    require(under_data, "external mount requires registered device identity")
+                    require(not separate_mount, "external mount requires registered device identity")
             chain = []
             fd = walk(root, source["path"], directory=directory, identity_chain=chain)
             if inspect_tree and directory:
@@ -379,12 +376,21 @@ class Session:
             fd, path, directory, chain = self.resolve_source(mount["source"], inspect_tree=True)
             pinned[mount["id"]] = (fd, path, directory)
             current.append({"id": mount["id"], "directory": directory,
-                            "target": chain[-1], "chain": chain})
+                            "target": chain[-1], "chain": chain,
+                            "mode": mount["access"],
+                            "share": mount["source"].get("share")})
 
         def overlaps(left, right):
             return (left["target"] == right["target"]
                     or (left["directory"] and left["target"] in right["chain"])
                     or (right["directory"] and right["target"] in left["chain"]))
+
+        def compatible_shared_grant(left, right):
+            return (left["directory"] and right["directory"]
+                    and left["target"] == right["target"]
+                    and left["mode"] == right["mode"]
+                    and left["share"] is not None
+                    and left["share"] == right["share"])
 
         for other in plan.get("conflictGrants", []):
             try:
@@ -393,10 +399,12 @@ class Session:
                 # Missing or currently unmounted grants cannot overlap a mounted grant.
                 continue
             candidate = {"id": other["id"], "directory": directory,
-                         "target": chain[-1], "chain": chain}
+                         "target": chain[-1], "chain": chain,
+                         "mode": other["source"]["mode"],
+                         "share": other["source"].get("share")}
             os.close(fd)
             for own in current:
-                require(not overlaps(own, candidate),
+                require(not overlaps(own, candidate) or compatible_shared_grant(own, candidate),
                         f"overlapping grants after resolution: {own['id']} and {candidate['id']}")
 
         for index, left in enumerate(current):

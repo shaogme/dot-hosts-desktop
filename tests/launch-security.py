@@ -11,8 +11,10 @@ spec.loader.exec_module(launch)
 
 
 def expect_overlap(session, first, second):
+    first = {"mode": "rw", "share": None, **first}
+    second = {"mode": "rw", "share": None, **second}
     plan = {
-        "mounts": [{"kind": "grant", "id": "local.app.first", "source": first}],
+        "mounts": [{"kind": "grant", "id": "local.app.first", "source": first, "access": first.get("mode", "rw")}],
         "conflictGrants": [{"id": "other.app.second", "domain": "other", "source": second}],
     }
     try:
@@ -21,6 +23,19 @@ def expect_overlap(session, first, second):
         assert "overlapping grants after resolution" in str(error)
     else:
         raise AssertionError("resolved overlapping grants were accepted")
+
+
+def expect_shared(session, first, second):
+    first = {"mode": "rw", "share": None, **first}
+    second = {"mode": "rw", "share": None, **second}
+    plan = {
+        "mounts": [{"kind": "grant", "id": "local.app.first", "source": first,
+                    "access": first.get("mode", "rw")}],
+        "conflictGrants": [{"id": "other.app.second", "domain": "other", "source": second}],
+    }
+    pinned = session.check_grant_conflicts(plan)
+    for fd, _, _ in pinned.values():
+        os.close(fd)
 
 
 with tempfile.TemporaryDirectory(prefix="app chooser ") as directory:
@@ -134,7 +149,18 @@ with tempfile.TemporaryDirectory(prefix="app chooser ") as directory:
 
     (home / "shared").mkdir()
     (home / "shared" / "child").write_text("child\n")
-    parent = {"base": "HOME", "path": "shared", "kind": "directory", "device": None}
-    child = {"base": "HOME", "path": "shared/child", "kind": "file", "device": None}
+    (home / "shared" / "link").symlink_to("child")
+    shared_fd = os.open(home / "shared", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        launch.check_tree(shared_fd)
+    finally:
+        os.close(shared_fd)
+    parent = {"base": "HOME", "path": "shared", "kind": "directory", "device": None,
+              "mode": "rw", "share": None}
+    child = {"base": "HOME", "path": "shared/child", "kind": "file", "device": None,
+             "mode": "rw", "share": None}
     expect_overlap(session, parent, child)
+    same_shared = {**parent, "share": "outgoing-files", "mode": "ro"}
+    expect_shared(session, same_shared, {**same_shared})
+    expect_overlap(session, same_shared, {**same_shared, "mode": "rw"})
     os.close(session.root)
