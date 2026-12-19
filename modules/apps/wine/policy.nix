@@ -9,6 +9,7 @@
   entries.app = {
     required.display = "x11";
     optional.graphics = [ "render" ];
+    optional.fonts = [ "system" ];
     optional.files.import = {
       kind = "file";
       modes = [ "ro" ];
@@ -29,6 +30,7 @@
     };
     reasons."display" = "X11 图形界面，共享显示有跨窗口风险";
     reasons."graphics" = "GPU 加速渲染";
+    reasons."fonts" = "读取系统统一字体包以渲染 Windows 程序";
     reasons."files.import" = "读取指定文件";
     reasons."files.download" = "独立下载目录";
     reasons."files.games" = "游戏安装目录";

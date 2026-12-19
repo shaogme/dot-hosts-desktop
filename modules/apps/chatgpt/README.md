@@ -29,7 +29,7 @@ desktop.apps.chatgpt.entries.shell.grants.repo = {
 
 | 命令 | 启用方式 | 主要权限 | 状态域 |
 |---|---|---|---|
-| `chatgpt` | `desktop.apps.chatgpt.enable = true` | Wayland、宿主网络、单个渲染节点、受过滤的桌面 Portal、开发 seccomp 规则；默认通知与 Fcitx 输入法 | `chatgpt` |
+| `chatgpt` | `desktop.apps.chatgpt.enable = true` | Wayland、宿主网络、单个渲染节点、受过滤的桌面 Portal、开发 seccomp 规则；默认通知、Fcitx 输入法和系统字体 | `chatgpt` |
 | `chatgpt-shell` | 随主应用安装 | 宿主网络、嵌套用户命名空间、开发 seccomp；无显示、图形、音频或 Portal | 与应用共享 `chatgpt` |
 | `chatgpt-container` | `entries.container.enable = true` | 宿主网络、嵌套用户命名空间、seccomp、只读 cgroup、TUN | 独立 `chatgpt-container` |
 | `chatgpt-vm` | `entries.vm.enable = true` | 嵌套用户命名空间、seccomp、KVM | 独立 `chatgpt-vm` |
@@ -61,7 +61,7 @@ desktop.apps.chatgpt = {
 
 应用与 Shell 在 `~/.sandboxes/chatgpt` 和私有 Nix Store 中共享可写状态，按同一信任域管理。工具链包括 Nix、npins、Rustup、Python、Node.js、Git、容器工具和常用构建调试工具。容器使用 rootless 单 UID 映射与 VFS；没有宿主 subuid/subgid 映射，镜像内多用户属主会折叠到当前用户。使用容器或虚拟机入口会授予该入口策略中列出的额外内核接口。
 
-应用优先使用宿主 NixOS Fontconfig 配置及其 Store 引用；未提供配置时使用内置字体。字体文件不会从宿主用户 HOME 目录读取。更改系统字体后，退出并重新启动应用。
+ChatGPT 图形入口默认请求 `fonts = "system"`，通过应用闭包中的系统字体包和生成的 Fontconfig 配置读取字体。`chatgpt-shell`、容器和 VM 不请求这项权限；未授权的入口只使用内置回退字体。字体文件不会从宿主用户 HOME 目录读取。更改系统字体后，退出并重新启动应用。
 
 ## 隔离边界
 

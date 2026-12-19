@@ -5,20 +5,12 @@
   fhs,
   tools,
   settings,
-  fontConfigDir,
 }:
 let
   seccomp = pkgs.runCommandCC "chatgpt-seccomp.bpf" { buildInputs = [ pkgs.libseccomp ]; } ''
     $CC ${./seccomp.c} -lseccomp -o compile-filter
     ./compile-filter > "$out"
   '';
-  fallbackFonts = pkgs.makeFontsConf {
-    fontDirectories = [
-      pkgs.dejavu_fonts
-      pkgs.noto-fonts-cjk-sans
-      pkgs.noto-fonts-color-emoji
-    ];
-  };
   nixConf = pkgs.writeText "chatgpt-nix.conf" ''
     experimental-features = nix-command flakes
     build-users-group =
@@ -43,18 +35,6 @@ let
     }
     test -d ${pkgs.mesa}
     test -d ${pkgs.glibc}
-    ${
-      if fontConfigDir != null then
-        ''
-          # NixOS fonts.conf includes /etc/fonts/conf.d by absolute path.
-          ln -s ${fontConfigDir} /etc/fonts
-          export FONTCONFIG_FILE=/etc/fonts/fonts.conf
-        ''
-      else
-        ''
-          export FONTCONFIG_FILE=${fallbackFonts}
-        ''
-    }
     export DIRENV_CONFIG="$HOME/.config/direnv"
     mkdir -p "$DIRENV_CONFIG/lib"
     ln -sfn ${pkgs.nix-direnv}/share/nix-direnv/direnvrc "$DIRENV_CONFIG/lib/nix-direnv.sh"

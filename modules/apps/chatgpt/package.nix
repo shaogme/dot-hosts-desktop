@@ -2,7 +2,6 @@
   pkgs,
   lib ? pkgs.lib,
   settings ? {},
-  fontConfigDir ? null,
 }:
 let
   pin = (import ./npins).chatgpt;
@@ -62,7 +61,6 @@ let
       fhs
       tools
       settings
-      fontConfigDir
       ;
   };
 in

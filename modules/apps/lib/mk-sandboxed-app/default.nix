@@ -79,21 +79,29 @@ let
               else throw "mkSandboxedApp: extraPkgs 必须是列表或函数 (pkgs: [ ... ])";
           in
           fhsBasesLib.extend fhsBase extraFn;
+      hasSystemFonts = lib.any
+        (entry: (lib.attrByPath [ "entries" entry "fonts" ] null settings) == "system")
+        (builtins.attrNames (settings.entries or { }));
+      appFhsBaseWithFonts =
+        if hasSystemFonts then
+          fhsBasesLib.extend appFhsBase (_: settings.fontPackages or [ ])
+        else
+          appFhsBase;
       effectiveFhsBase =
         if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx" then
-          fhsBasesLib.extend appFhsBase (p: [
+          fhsBasesLib.extend appFhsBaseWithFonts (p: [
             p.fcitx5-gtk
             p.libsForQt5.fcitx5-qt
             p.qt6Packages.fcitx5-qt
           ])
         else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "ibus" then
-          fhsBasesLib.extend appFhsBase (p: [ p.ibus ])
+          fhsBasesLib.extend appFhsBaseWithFonts (p: [ p.ibus ])
         else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx-ibus" then
-          fhsBasesLib.extend appFhsBase (p: [ p.fcitx5-gtk p.ibus ])
+          fhsBasesLib.extend appFhsBaseWithFonts (p: [ p.fcitx5-gtk p.ibus ])
         else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx-xim" then
-          fhsBasesLib.extend appFhsBase (p: [ p.glibcLocales ])
+          fhsBasesLib.extend appFhsBaseWithFonts (p: [ p.glibcLocales ])
         else
-          appFhsBase;
+          appFhsBaseWithFonts;
 
       fhs = fhsEnvLib.mkFhsEnv {
         inherit pname extraBuildCommands multiArch multiPkgs includeClosures;
@@ -185,6 +193,16 @@ let
   wineApp = args:
     let
       wineNormalized = typesLib.normalizeWine (args.wine or { });
+      systemFontPackages =
+        if (lib.attrByPath [ "entries" "app" "fonts" ] null settings) == "system" then
+          settings.fontPackages or [ ]
+        else
+          [ ];
+      wineWithSystemFonts = wineNormalized // {
+        fonts = wineNormalized.fonts // {
+          customFonts = wineNormalized.fonts.customFonts ++ systemFontPackages;
+        };
+      };
       customFhs =
         if wineNormalized.dxvk then
           fhsBasesLib.extend fhsBasesLib.fhsBases.desktop-gui-wine (p: [ p.dxvk.bin (p.dxvk.out or p.dxvk) ])
@@ -197,9 +215,9 @@ let
     in
     withDefaults {
       fhsBase = customFhs;
-      wine = wineNormalized;
+      wine = wineWithSystemFonts;
       fhsExtraCommands = wineExtraCommands;
-    } args;
+    } (args // { wine = wineWithSystemFonts; });
 
 in
 {

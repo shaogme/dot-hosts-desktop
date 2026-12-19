@@ -17,6 +17,7 @@ let
       package = import (../modules/apps + "/${id}/package.nix") { inherit pkgs settings; };
       test = pkgs.writeShellScript "${id}-probe" ''
         set -eu
+        export FC_LIST=${pkgs.fontconfig}/bin/fc-list
         ${pkgs.python3}/bin/python3 -I ${./apps-probe.py} ${id} "$@"
         ${lib.optionalString (id == "peazip") ''
           echo compressed >sample
@@ -58,10 +59,11 @@ let
   }; } { };
   office = probe "onlyoffice" {
     app.inputMethod = "fcitx-ibus";
+    app.fonts = "system";
     app.grants.work = {
       purpose = "work"; mode = "rw"; source.home = "Work"; reason = "save";
     };
-  } { };
+  } { fontPackages = [ pkgs.noto-fonts-cjk-serif ]; };
   overlapping = probe "clash-verge" { app.grants.local = {
     purpose = "import"; mode = "ro"; source.home = "Overlap/first"; reason = "VM test";
   }; } {

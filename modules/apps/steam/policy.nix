@@ -13,6 +13,7 @@
     required.nested = "user";
     required.graphics = "render";
     required.drivers32 = "enabled";
+    optional.fonts = [ "system" ];
     optional.gamepad = [ "joystick" ];
     reasons.gamepad = "单个已识别的游戏手柄";
     optional.files.library = {
@@ -25,11 +26,16 @@
     reasons."nested" = "内部沙箱或隔离构建";
     reasons."graphics" = "GPU 加速渲染";
     reasons."drivers32" = "32 位游戏渲染";
+    reasons."fonts" = "读取系统统一字体包以渲染 Steam 界面与游戏";
     reasons."files.library" = "指定游戏库";
     schemes = [
       "steam"
       "steamlink"
     ];
   };
-  entries.steam-run.optIn = true;
+  entries.steam-run = {
+    optIn = true;
+    optional.fonts = [ "system" ];
+    reasons.fonts = "读取系统统一字体包以渲染运行程序界面";
+  };
 }

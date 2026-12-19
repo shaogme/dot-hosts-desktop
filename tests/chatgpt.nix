@@ -13,6 +13,7 @@ let
       entries = let grant = {
         purpose = "project"; mode = "rw"; source.home = "Projects"; reason = "VM fixtures";
       }; in {
+        app.fonts = "system";
         app.grants.repo = grant;
         shell.grants.repo = grant;
         container.enable = true;
@@ -35,6 +36,8 @@ in
     assert cfg.package.plans.shell.run.grants == cfg.package.plans.app.run.grants;
     assert cfg.package.plans.container.run.domain != cfg.package.plans.shell.run.domain;
     assert cfg.package.plans.vm.run.permissions ? kvm;
+    assert cfg.package.plans.app.run.permissions.fonts == "system";
+    assert !(cfg.package.plans.shell.run.permissions ? fonts);
     assert cfg.package.plans.shell.bootstrap.grants == {};
     cfg.package.drvPath;
   package = cfg.package;
@@ -58,7 +61,7 @@ in
       sandbox("test ! -e /home/alice/secret; test ! -S /nix/var/nix/daemon-socket/socket; test ! -e /run/current-system; touch /grants/repo/shared; touch ~/.private")
       machine.succeed("test -f /home/alice/Projects/shared && test ! -e /home/alice/.private")
       sandbox("test -f ~/.private; for t in nix python3 node rg rustup curl wget; do command -v $t; done; nix store info; nix store gc")
-      sandbox("test \"$(fc-match -f %{family} sans-serif)\" = 'DejaVu Serif'; test -r \"$(fc-match -f %{file} sans-serif)\"")
+      sandbox("test -r \"$FONTCONFIG_FILE\"; test -r \"$(fc-match -f %{file} sans-serif)\"")
       sandbox("node --version; python3 --version; nix --version")
       machine.succeed("cp ${./chatgpt-runtime.sh} /home/alice/Projects/check.sh")
       sandbox("bash /grants/repo/check.sh shell")

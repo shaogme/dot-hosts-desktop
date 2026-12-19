@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import urllib.parse
 
@@ -30,6 +31,13 @@ if "DBUS_SESSION_BUS_ADDRESS" in os.environ:
 else:
     assert not Path("/run/user/1234/bus").exists()
 if action == "office":
+    listed_fonts = subprocess.run(
+        [os.environ["FC_LIST"], "--format=%{file}\n"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    assert any("noto-fonts-cjk-serif" in path for path in listed_fonts)
     assert os.environ["QT_IM_MODULE"] == "ibus"
     assert os.environ["GTK_IM_MODULE"] == "fcitx"
     assert os.environ["XMODIFIERS"] == "@im=fcitx"

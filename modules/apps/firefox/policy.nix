@@ -10,6 +10,7 @@
     required.audio = "pulse";
     required.nested = "user";
     optional.graphics = [ "render" ];
+    optional.fonts = [ "system" ];
     optional.notifications = [ "notify" ];
     optional.inputMethod = [ "fcitx" ];
     optional.files.download = {
@@ -21,6 +22,7 @@
     reasons."audio" = "媒体播放或通话，可能录音";
     reasons."nested" = "内部沙箱或隔离构建";
     reasons."graphics" = "GPU 加速网页渲染";
+    reasons."fonts" = "读取系统统一字体包以渲染网页";
     reasons."notifications" = "网页通知";
     reasons."inputMethod" = "Fcitx 中文输入上下文";
     reasons."files.download" = "独立下载目录";

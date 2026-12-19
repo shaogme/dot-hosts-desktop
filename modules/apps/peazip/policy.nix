@@ -8,6 +8,7 @@
   entries.app = {
     required.display = "x11";
     optional.graphics = [ "render" ];
+    optional.fonts = [ "system" ];
     optional.files.import = {
       kind = "file";
       modes = [ "ro" ];
@@ -18,6 +19,7 @@
     };
     reasons."display" = "X11 图形界面，共享显示有跨窗口风险";
     reasons."graphics" = "GPU 加速图形渲染";
+    reasons."fonts" = "读取系统统一字体包以渲染界面";
     reasons."files.import" = "读取指定文件";
     reasons."files.output" = "解压输出";
   };

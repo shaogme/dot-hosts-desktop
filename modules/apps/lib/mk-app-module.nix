@@ -22,6 +22,11 @@ let
   settings = {
     inherit (cfg) entries;
     inherit (config.desktop.appPolicy) roots devices deny gamepad;
+    fontPackages = config.fonts.packages;
+    fontConfig = {
+      defaultFonts = config.fonts.fontconfig.defaultFonts;
+      localConf = config.fonts.fontconfig.localConf or "";
+    };
     bypassGid =
       if config.services.socks-tun.enable or false then config.users.groups.proxy-bypass.gid else null;
   };

@@ -25,13 +25,19 @@ let
     ) (builtins.attrNames entries)
   ) (builtins.attrNames (settings.globalActive or { }));
   private = id == "chatgpt";
-  fonts = pkgs.makeFontsConf {
-    fontDirectories = [
-      pkgs.dejavu_fonts
-      pkgs.noto-fonts-cjk-sans
-      pkgs.noto-fonts-color-emoji
-    ];
-  };
+  fallbackFontPackages = [
+    pkgs.dejavu_fonts
+    pkgs.noto-fonts-cjk-sans
+    pkgs.noto-fonts-color-emoji
+  ];
+  systemFontPackages = settings.fontPackages or [ ];
+  fontConfigSettings = settings.fontConfig or { };
+  fontDefaultFamilies = fontConfigSettings.defaultFonts or { };
+  fontLocalConf = fontConfigSettings.localConf or "";
+  escapeXml = value: lib.replaceStrings
+    [ "&" "<" ">" "\"" "'" ]
+    [ "&amp;" "&lt;" "&gt;" "&quot;" "&apos;" ]
+    value;
   ca = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
   inputMethodMachineId = pkgs.writeText "${id}-input-method-machine-id" "${builtins.substring 0 32 (builtins.hashString "sha256" id)}\n";
   fcitxInputMethodServices = [
@@ -86,6 +92,44 @@ let
       ibusEnabled = builtins.elem (p.inputMethod or null) [ "ibus" "fcitx-ibus" ];
       fcitxEnabled = builtins.elem (p.inputMethod or null) [ "fcitx" "fcitx-ibus" ];
       inputMethodEnabled = builtins.elem (p.inputMethod or null) [ "fcitx" "ibus" "fcitx-ibus" ];
+      fontPackages = fallbackFontPackages
+        ++ lib.optionals ((p.fonts or null) == "system") systemFontPackages;
+      baseFontsConf = pkgs.makeFontsConf { fontDirectories = fontPackages; };
+      fontFamilies = {
+        serif = fontDefaultFamilies.serif or [ ];
+        sans-serif = fontDefaultFamilies.sansSerif or [ ];
+        monospace = fontDefaultFamilies.monospace or [ ];
+        emoji = fontDefaultFamilies.emoji or [ ];
+      };
+      fontAliases = lib.concatMapStrings (family:
+        let preferred = fontFamilies.${family}; in
+        lib.optionalString (preferred != [ ]) ''
+          <alias>
+            <family>${escapeXml family}</family>
+            <prefer>
+              ${lib.concatMapStringsSep "\n" (name: "<family>${escapeXml name}</family>") preferred}
+            </prefer>
+          </alias>
+        ''
+      ) [ "serif" "sans-serif" "monospace" "emoji" ];
+      fontLocalConfFile =
+        if (p.fonts or null) == "system" && fontLocalConf != "" then
+          pkgs.writeText "${id}-fontconfig-local.conf" fontLocalConf
+        else
+          null;
+      fonts =
+        if (p.fonts or null) == "system" then
+          pkgs.writeText "${id}-fonts.conf" ''
+            <?xml version="1.0"?>
+            <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+            <fontconfig>
+              <include>${baseFontsConf}</include>
+              ${lib.optionalString (fontLocalConfFile != null) "<include>${fontLocalConfFile}</include>"}
+              ${fontAliases}
+            </fontconfig>
+          ''
+        else
+          baseFontsConf;
       gtkInputMethodModule =
         if fcitxEnabled then
           "${pkgs.fcitx5-gtk}/lib/gtk-3.0/3.0.0/immodules/im-fcitx5.so"
@@ -141,7 +185,7 @@ let
         LC_CTYPE = "zh_CN.UTF-8";
         LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
       }
-      // lib.optionalAttrs (!private) { FONTCONFIG_FILE = toString fonts; }
+      // { FONTCONFIG_FILE = toString fonts; }
       // lib.optionalAttrs (display == "wayland") {
         WAYLAND_DISPLAY = "wayland-0";
         XDG_SESSION_TYPE = "wayland";
@@ -309,12 +353,13 @@ let
           "-ec"
           ''
             "$1-store" --load-db < "$2"
-            "$1" copy --offline --quiet --to "local?root=/target" --no-check-sigs "$3"
+            "$1" copy --offline --quiet --to "local?root=/target" --no-check-sigs "$3" "$4"
           ''
           "bootstrap"
           "${pkgs.nix}/bin/nix"
           "${closure}/registration"
           (builtins.head argv)
+          (toString fonts)
         ];
       };
     in

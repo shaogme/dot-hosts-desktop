@@ -10,6 +10,7 @@ let
     audio = [ "pulse" ];
     route = [ "bypass" ];
     graphics = [ "render" ];
+    fonts = [ "system" ];
     drivers32 = [ "enabled" ];
     nested = [ "user" ];
     portal = [ "desktop" ];

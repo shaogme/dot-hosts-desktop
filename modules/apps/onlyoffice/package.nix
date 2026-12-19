@@ -16,6 +16,22 @@ let
       match = builtins.match ".*/download/v?([0-9.]+)/.*" pin.url;
     in
     if match != null then builtins.head match else "9.4.0";
+  systemFontsEnabled = (lib.attrByPath [ "entries" "app" "fonts" ] null settings) == "system";
+  officeFontPackages = [ pkgs.noto-fonts-cjk-sans pkgs.dejavu_fonts ]
+    ++ lib.optionals systemFontsEnabled (settings.fontPackages or [ ]);
+  materializedOfficeFonts = pkgs.runCommand "onlyoffice-fonts" { } ''
+    mkdir -p "$out"
+    ${lib.concatMapStrings (fontPackage: ''
+      if [ -d "${fontPackage}/share/fonts" ]; then
+        find -L "${fontPackage}/share/fonts" -type f \( -iname "*.ttf" -o -iname "*.ttc" -o -iname "*.otf" \) -print0 \
+          | while IFS= read -r -d "" font; do
+              name=$(basename "$font")
+              digest=$(sha256sum "$font" | cut -c1-16)
+              install -m644 "$font" "$out/$digest-$name"
+            done
+      fi
+    '') officeFontPackages}
+  '';
 in
 mkSandboxedApp.qtApp {
   pname = "onlyoffice";
@@ -65,13 +81,8 @@ mkSandboxedApp.qtApp {
     QT_XKB_CONFIG_ROOT = "${pkgs.xkeyboard_config}/share/X11/xkb";
     QTCOMPOSE = "${pkgs.libx11}/share/X11/locale";
     GST_PLUGIN_SYSTEM_PATH_1_0 = "/usr/lib/gstreamer-1.0:/usr/lib64/gstreamer-1.0";
-    # 只使用 FHS 树中的构建期字体。
-    CUSTOM_FONTS_PATH = if pkgs.stdenv.hostPlatform.isx86_64 then "/usr/share/fonts"
-      else toString (pkgs.runCommand "office-fonts" {} ''
-        mkdir "$out"
-        cp -rL ${pkgs.noto-fonts-cjk-sans}/share/fonts/. "$out/"
-        cp -rL ${pkgs.dejavu_fonts}/share/fonts/. "$out/"
-      '');
+    # ONLYOFFICE 内部扫描器不可靠地处理软链接，使用已实体化的统一字体树。
+    CUSTOM_FONTS_PATH = toString materializedOfficeFonts;
   };
 
   postUnpackHooks = [

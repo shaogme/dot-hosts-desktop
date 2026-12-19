@@ -10,6 +10,7 @@
     required.seccomp = "development";
     optional.notifications = [ "notify" ];
     optional.inputMethod = [ "fcitx" ];
+    optional.fonts = [ "system" ];
     optional.files.project = {
       kind = "directory";
       modes = [
@@ -25,6 +26,7 @@
     reasons."seccomp" = "限制开发进程的内核调用";
     reasons."notifications" = "接收应用通知";
     reasons."inputMethod" = "Fcitx 中文输入上下文";
+    reasons."fonts" = "读取系统统一字体包以渲染界面与文档";
     reasons."files.project" = "编辑指定项目";
     schemes = [ "codex" ];
   };

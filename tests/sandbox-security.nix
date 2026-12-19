@@ -48,6 +48,9 @@ let
   onlyofficeXim = (evaluate {
     desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-xim";
   }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
+  systemFonts = (evaluate {
+    desktop.apps.onlyoffice.entries.app.fonts = "system";
+  }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
 in
 assert builtins.length (builtins.attrNames plans) == 16;
 assert builtins.deepSeq plans (lib.all lib.id (lib.mapAttrsToList inspect plans));
@@ -88,6 +91,13 @@ assert onlyofficeXim.environment.GTK_IM_MODULE == "xim";
 assert !(onlyofficeXim.environment ? GTK_IM_MODULE_FILE);
 assert onlyofficeXim.environment.XMODIFIERS == "@im=fcitx";
 assert onlyofficeXim.environment.LC_CTYPE == "zh_CN.UTF-8";
+assert systemFonts.permissions.fonts == "system";
+assert systemFonts.environment.FONTCONFIG_FILE != "";
+assert !(plans.chatgpt.shell.run.permissions ? fonts);
+assert reject "onlyoffice" {
+  desktop.apps.onlyoffice.entries.app.fonts = "system";
+  desktop.appPolicy.deny = [ "fonts" ];
+};
 assert lib.hasInfix "glibc-locales" onlyofficeXim.environment.LOCALE_ARCHIVE;
 assert onlyofficeXim.services == { };
 assert reject "vscode" { desktop.apps.vscode.entries.app.grants = {
