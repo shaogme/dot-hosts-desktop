@@ -4,8 +4,8 @@
       "type": "MutableUrl",
       "update_url": "https://update.code.visualstudio.com/latest/linux-deb-x64/insider",
       "unpack": false,
-      "url": "https://vscode.download.prss.microsoft.com/dbazure/download/insider/fe7fbeb4f45333484fdc51dac4c1a2b532cb33a2/code-insiders_1.151.0-1797046091_amd64.deb",
-      "hash": "sha256-xf5xH2Uqu5HKQPYH4qR+ZhXThwF0P4McZryu1HK8WMc="
+      "url": "https://vscode.download.prss.microsoft.com/dbazure/download/insider/c8a9e84ff2ee7145a054e64601e1e08d43ac3951/code-insiders_1.152.0-1797639372_amd64.deb",
+      "hash": "sha256-potGDdwLHU0r3nR2uiF+DvQJPyomSNenCou5cBlTPDI="
     }
   },
   "version": 8

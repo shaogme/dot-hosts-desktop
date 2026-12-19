@@ -22,9 +22,9 @@
       },
       "branch": "main",
       "submodules": false,
-      "revision": "01d637d3e10bff43bba443c4955bb8b6a9e17050",
-      "url": "https://github.com/shaogme/dot-exts/archive/01d637d3e10bff43bba443c4955bb8b6a9e17050.tar.gz",
-      "hash": "sha256-euLPj9z6KLFbq95Aof9i5czDdrQUrqCTCeKGKR0w7B0="
+      "revision": "61bdbaeb1b53a3b25510d126d6a132fd27314017",
+      "url": "https://github.com/shaogme/dot-exts/archive/61bdbaeb1b53a3b25510d126d6a132fd27314017.tar.gz",
+      "hash": "sha256-aH5ug7gS0V/o1q/nvxj3c/+QXrwkYbXeFCNdZY+QPqQ="
     },
     "home-manager": {
       "type": "Git",
@@ -35,16 +35,16 @@
       },
       "branch": "master",
       "submodules": false,
-      "revision": "e07373d2912055ee814b53067971ab098ac153d6",
-      "url": "https://github.com/nix-community/home-manager/archive/e07373d2912055ee814b53067971ab098ac153d6.tar.gz",
-      "hash": "sha256-Pxvay1c8AFqkWxksNkV3MF1vt8HlNSbP+hqBeVnub4U="
+      "revision": "3c830b3ed879d0919da958ec9f3e30ab54e736bc",
+      "url": "https://github.com/nix-community/home-manager/archive/3c830b3ed879d0919da958ec9f3e30ab54e736bc.tar.gz",
+      "hash": "sha256-vsrt3LMW0FZYh1oYJD2IWq3IHsS3ec9Js1DhaBrWd3U="
     },
     "nixpkgs": {
       "type": "Channel",
       "name": "nixpkgs-unstable",
       "artifact": "nixexprs.tar.xz",
-      "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1140914.5845f98838c9/nixexprs.tar.xz",
-      "hash": "sha256-xAEEzGwcA8fmOi+Ru9FYV3NxOk5dY4TaR9F99weRPB4="
+      "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1144026.1e69be93f906/nixexprs.tar.xz",
+      "hash": "sha256-TqYGLvvevR9E1EF4SG3Juq2yTNZ3bhzbSDR5BchNoX4="
     }
   },
   "version": 8
