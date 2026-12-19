@@ -55,7 +55,7 @@
 | `nested` | `user` | 允许沙箱进程再创建用户命名空间，供 Chromium、容器等使用。 |
 | `portal` | `desktop` | 通过 D-Bus 代理开放桌面 Portal 的设置读取方法。 |
 | `notifications` | `notify` | 通过 D-Bus 代理开放通知发送方法。 |
-| `inputMethod` | `fcitx`、`ibus`、`fcitx-ibus` | 通过 D-Bus 代理开放对应输入上下文接口；Fcitx 模式加入 GTK、Qt 5 和 Qt 6 客户端模块，IBus 模式加入 IBus 客户端；GTK 模式会生成并指定含对应模块的 GTK 3 缓存；`fcitx-ibus` 同时开放两种接口，GTK 使用 Fcitx，Qt 使用 IBus。 |
+| `inputMethod` | `fcitx`、`ibus`、`fcitx-ibus`、`fcitx-xim` | D-Bus 模式通过代理开放对应输入上下文接口；Fcitx 模式加入 GTK、Qt 5 和 Qt 6 客户端模块，IBus 模式加入 IBus 客户端；GTK 模式会生成并指定含对应模块的 GTK 3 缓存；`fcitx-ibus` 同时开放两种接口，GTK 使用 Fcitx，Qt 使用 IBus；`fcitx-xim` 不开放输入法 D-Bus 接口、不设置 `QT_IM_MODULE`，改用 GTK 的 XIM 模块和 `XMODIFIERS`，并提供 Fcitx XIM 要求的 UTF-8 `LC_CTYPE`。 |
 | `seccomp` | `development` | 加载开发工具使用的 seccomp 规则。 |
 | `cgroup` | `read` | 只读挂载 cgroup 信息。 |
 | `kvm` | `device` | 挂载 `/dev/kvm`。 |
@@ -75,7 +75,7 @@
 | `clash-verge.app` | Wayland、宿主网络 | GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
 | `firefox.app`、`firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录 |
 | `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录 |
-| `onlyoffice.app` | X11 | 默认选择 GPU 渲染、GTK/Fcitx 与 Qt/IBus 双协议；`files.import`：只读文件；`files.work`：ro/rw 目录 |
+| `onlyoffice.app` | X11 | 默认选择 GPU 渲染与 Fcitx XIM；`files.import`：只读文件；`files.work`：ro/rw 目录 |
 | `peazip.app` | X11 | GPU 渲染；`files.import`：只读文件；`files.output`：rw 目录 |
 | `qq.app` | Wayland、宿主网络、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录 |
 | `steam.app`（opt-in） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 游戏手柄；`files.library`：rw 目录 |
@@ -86,7 +86,7 @@
 | `wechat.app` | X11、宿主网络 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录 |
 | `wine.app` | X11 | 渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
 
-启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"`；ChatGPT、QQ、微信、Telegram Desktop、Firefox、Firefox Developer Edition、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；VS Code 与 VS Code Insiders 默认选择 Fcitx，ONLYOFFICE 默认选择 `fcitx-ibus`，由 GTK 客户端走 Fcitx、Qt 客户端走 IBus。这些值使用 `lib.mkDefault`，可由主机配置覆盖。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"`；ChatGPT、QQ、微信、Telegram Desktop、Firefox、Firefox Developer Edition、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；VS Code 与 VS Code Insiders 默认选择 Fcitx，ONLYOFFICE 默认选择 `fcitx-xim`，由 CEF/X11 通过 XIM 接入。这些值使用 `lib.mkDefault`，可由主机配置覆盖。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
 
 
 ### 授予可选权限和文件路径

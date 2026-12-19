@@ -1,0 +1,19 @@
+diff --git a/main.c b/main.c
+--- a/main.c
++++ b/main.c
+@@ -192,0 +193,15 @@
++		// Sway maps virtual keyboard events by evdev code; use the matching US physical key for each character.
++		static const wchar_t us_keychars[] =
++			L"1234567890-=qwertyuiop[]asdfghjkl;'`\\zxcvbnm,./ ";
++		if (wtype->literal_only) {
++			for (size_t i = 0; i < ARRAY_SIZE(text_keycodes); i++) {
++				if (us_keychars[i] == ch) {
++					while (wtype->keymap_len <= i) {
++						wchar_t key = us_keychars[wtype->keymap_len];
++						append_keymap_entry(wtype, key, xkb_utf32_to_keysym(key));
++					}
++					return i + 1;
++				}
++			}
++		}
++

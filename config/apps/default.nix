@@ -58,7 +58,8 @@ in
 
     # 这些应用由主机配置启用；这里只为已启用的入口补上常用权限默认值。
     onlyoffice = appEntryDefaults config.desktop.apps.onlyoffice.enable {
-      inputMethod = lib.mkDefault "fcitx-ibus";
+      # ONLYOFFICE 文档区使用 CEF；通过 GTK XIM 和 Fcitx5 的 XIM 前端接入输入法。
+      inputMethod = lib.mkDefault "fcitx-xim";
     };
     firefox = appEntryDefaults config.desktop.apps.firefox.enable {
       notifications = lib.mkDefault "notify";

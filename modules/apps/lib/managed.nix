@@ -33,7 +33,7 @@ let
     ];
   };
   ca = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
-  ibusMachineId = pkgs.writeText "${id}-ibus-machine-id" "${builtins.substring 0 32 (builtins.hashString "sha256" id)}\n";
+  inputMethodMachineId = pkgs.writeText "${id}-input-method-machine-id" "${builtins.substring 0 32 (builtins.hashString "sha256" id)}\n";
   fcitxInputMethodServices = [
     "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputMethod1.CreateInputContext@/org/freedesktop/portal/inputmethod"
     "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputContext1.*"
@@ -85,6 +85,7 @@ let
         };
       ibusEnabled = builtins.elem (p.inputMethod or null) [ "ibus" "fcitx-ibus" ];
       fcitxEnabled = builtins.elem (p.inputMethod or null) [ "fcitx" "fcitx-ibus" ];
+      inputMethodEnabled = builtins.elem (p.inputMethod or null) [ "fcitx" "ibus" "fcitx-ibus" ];
       gtkInputMethodModule =
         if fcitxEnabled then
           "${pkgs.fcitx5-gtk}/lib/gtk-3.0/3.0.0/immodules/im-fcitx5.so"
@@ -114,7 +115,7 @@ let
             "--call=org.freedesktop.Notifications=org.freedesktop.Notifications.Notify@/org/freedesktop/Notifications"
           ];
         }
-        // lib.optionalAttrs (p ? inputMethod) {
+        // lib.optionalAttrs (inputMethodEnabled) {
           inputMethod =
             (lib.optionals fcitxEnabled fcitxInputMethodServices)
             ++ (lib.optionals ibusEnabled ibusInputMethodServices);
@@ -133,6 +134,12 @@ let
           [ "/usr/share" ] ++ map (d: "${d}/share") (builtins.attrNames drivers)
         );
         SSL_CERT_FILE = ca;
+      }
+      // lib.optionalAttrs ((p.inputMethod or null) == "fcitx-xim") {
+        # Fcitx XIM rejects clients whose LC_CTYPE is C/POSIX. The editor
+        # process uses CEF/XIM, so provide a real UTF-8 locale in this mode.
+        LC_CTYPE = "zh_CN.UTF-8";
+        LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
       }
       // lib.optionalAttrs (!private) { FONTCONFIG_FILE = toString fonts; }
       // lib.optionalAttrs (display == "wayland") {
@@ -153,8 +160,21 @@ let
       // lib.optionalAttrs (p ? audio) { PULSE_SERVER = "unix:${runtime}/pulse/native"; }
       // lib.optionalAttrs (p ? inputMethod) {
         XMODIFIERS = "@im=fcitx";
-        QT_IM_MODULE = if p.inputMethod == "fcitx-ibus" then "ibus" else p.inputMethod;
-        GTK_IM_MODULE = if p.inputMethod == "fcitx-ibus" then "fcitx" else p.inputMethod;
+      }
+      // lib.optionalAttrs (p ? inputMethod) {
+        GTK_IM_MODULE =
+          if p.inputMethod == "fcitx-xim" then "xim"
+          else if p.inputMethod == "fcitx-ibus" then "fcitx"
+          else p.inputMethod;
+      }
+      // lib.optionalAttrs (p ? inputMethod && p.inputMethod != "fcitx-xim") {
+        QT_IM_MODULE =
+          if p.inputMethod == "fcitx-ibus" then "ibus"
+          else if p.inputMethod == "fcitx" then "fcitx"
+          else p.inputMethod;
+      }
+      // lib.optionalAttrs ((p.inputMethod or null) == "fcitx") {
+        QT_PLUGIN_PATH = "/usr/${pkgs.qt5.qtbase.qtPluginPrefix}";
       }
       // lib.optionalAttrs (gtkInputMethodCache != null) {
         GTK_IM_MODULE_FILE = toString gtkInputMethodCache;
@@ -184,7 +204,7 @@ let
           pkgs.cacert
           fonts
         ]
-        ++ lib.optional ibusEnabled ibusMachineId
+        ++ lib.optional inputMethodEnabled inputMethodMachineId
         ++ lib.optional (gtkInputMethodCache != null) gtkInputMethodCache
         ++ builtins.attrValues drivers
         ++ [ (builtins.head argv) ];
@@ -211,8 +231,8 @@ let
           (record "baseline" "generated" "group" "/etc/group" "ro" "当前组")
           (record "baseline" "link" ca "/etc/ssl/certs/ca-certificates.crt" "ro" "CA 根证书")
         ]
-        ++ lib.optional ibusEnabled (
-          record "baseline" "link" ibusMachineId "/etc/machine-id" "ro" "应用私有 machine-id"
+        ++ lib.optional inputMethodEnabled (
+          record "baseline" "link" inputMethodMachineId "/etc/machine-id" "ro" "应用私有 machine-id"
         )
         ++ map (name: record "baseline" "link" "usr/${name}" "/${name}" "ro" "FHS 兼容链接") [ "bin" "lib" "sbin" "lib32" "lib64" "libexec" ]
         ++ lib.optionals (!private) [

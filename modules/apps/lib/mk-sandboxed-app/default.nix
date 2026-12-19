@@ -90,6 +90,8 @@ let
           fhsBasesLib.extend appFhsBase (p: [ p.ibus ])
         else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx-ibus" then
           fhsBasesLib.extend appFhsBase (p: [ p.fcitx5-gtk p.ibus ])
+        else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx-xim" then
+          fhsBasesLib.extend appFhsBase (p: [ p.glibcLocales ])
         else
           appFhsBase;
 

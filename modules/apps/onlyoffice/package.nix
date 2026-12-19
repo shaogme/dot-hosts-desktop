@@ -39,11 +39,11 @@ mkSandboxedApp.qtApp {
     pkgs.libvpx
     pkgs.xkeyboard_config
   ]);
-
-
   # 设置内部依赖库搜索路径，解决 converter 内部依赖库 (如 libUnicodeConverter.so 等) 缺失的问题
   preRunHooks = [
-    ''export LD_LIBRARY_PATH="@UNPACKED@/opt/onlyoffice/desktopeditors:@UNPACKED@/opt/onlyoffice/desktopeditors/converter''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"''
+    ''export LD_LIBRARY_PATH="/usr/lib64:/usr/lib:@UNPACKED@/opt/onlyoffice/desktopeditors:@UNPACKED@/opt/onlyoffice/desktopeditors/converter''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"''
+  ] ++ lib.optional
+    (lib.elem (lib.attrByPath [ "entries" "app" "inputMethod" ] null settings) [ "ibus" "fcitx-ibus" ])
     ''
       # Qt 5.9's bundled IBus plugin reads the IBus address file and checks
       # for ibus-daemon before connecting. The sandbox address points to the
@@ -54,8 +54,7 @@ mkSandboxedApp.qtApp {
       mkdir -p "$ibus_bus_dir"
       printf 'IBUS_ADDRESS=%s\nIBUS_DAEMON_PID=%s\n' "$DBUS_SESSION_BUS_ADDRESS" "$$" \
         > "$ibus_bus_dir/$(cat /etc/machine-id)-unix-$display_number"
-    ''
-  ];
+    '';
 
   env = {
     QT_XKB_CONFIG_ROOT = "${pkgs.xkeyboard_config}/share/X11/xkb";

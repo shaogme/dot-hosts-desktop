@@ -45,6 +45,9 @@ let
   onlyofficeHybrid = (evaluate {
     desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-ibus";
   }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
+  onlyofficeXim = (evaluate {
+    desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-xim";
+  }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
 in
 assert builtins.length (builtins.attrNames plans) == 16;
 assert builtins.deepSeq plans (lib.all lib.id (lib.mapAttrsToList inspect plans));
@@ -79,6 +82,14 @@ assert onlyofficeHybrid.environment.XMODIFIERS == "@im=fcitx";
 assert onlyofficeHybrid.environment ? GTK_IM_MODULE_FILE;
 assert lib.any (rule: lib.hasInfix "org.fcitx.Fcitx5" rule) onlyofficeHybrid.services.inputMethod;
 assert lib.any (rule: lib.hasInfix "org.freedesktop.IBus" rule) onlyofficeHybrid.services.inputMethod;
+assert onlyofficeXim.permissions.inputMethod == "fcitx-xim";
+assert !(onlyofficeXim.environment ? QT_IM_MODULE);
+assert onlyofficeXim.environment.GTK_IM_MODULE == "xim";
+assert !(onlyofficeXim.environment ? GTK_IM_MODULE_FILE);
+assert onlyofficeXim.environment.XMODIFIERS == "@im=fcitx";
+assert onlyofficeXim.environment.LC_CTYPE == "zh_CN.UTF-8";
+assert lib.hasInfix "glibc-locales" onlyofficeXim.environment.LOCALE_ARCHIVE;
+assert onlyofficeXim.services == { };
 assert reject "vscode" { desktop.apps.vscode.entries.app.grants = {
   first = project; second = project // { source.home = "Projects"; };
 }; };
