@@ -80,12 +80,18 @@ for target in "${SORTED_TARGETS[@]}"; do
     echo "=========================================="
     (
         cd "$target_dir"
+        has_custom_update=0
         if [ -f "update.sh" ]; then
+            has_custom_update=1
             echo "Running custom update script for: $target"
             bash update.sh "$@"
         fi
         run_npins upgrade
-        run_npins update "$@"
+        if ((has_custom_update)); then
+            echo "Skipping npins update for $target: custom update script is present."
+        else
+            run_npins update "$@"
+        fi
     )
 done
 

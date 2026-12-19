@@ -66,6 +66,7 @@ for version in $versions; do
   command -v npins >/dev/null || pins=(nix shell nixpkgs#npins -c npins)
   stage() { "${pins[@]}" -d "$tmp/npins" "$@"; }
   cp -R npins "$tmp/"
+  # Keep this pin frozen because its hash was authenticated against signed metadata.
   stage add url --frozen --name chatgpt "$url" || unavailable
   archive=$(stage get-path chatgpt) || unavailable
   printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -

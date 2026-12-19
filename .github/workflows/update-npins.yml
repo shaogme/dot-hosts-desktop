@@ -24,6 +24,7 @@ jobs:
             experimental-features = nix-command flakes
 
       - name: Update npins for all hosts
+        # Targets with update.sh are updated by that script; generic npins update is skipped.
         run: bash scripts/update-npins.sh
 
       - name: Create Pull Request
