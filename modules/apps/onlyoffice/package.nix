@@ -57,6 +57,11 @@ mkSandboxedApp.qtApp {
     '';
 
   env = {
+    # Opt ONLYOFFICE into the DPI advertised by the X11 server. Under Niri,
+    # xwayland-satellite supplies this from the active output; do not pin an
+    # application scale here.
+    QT_AUTO_SCREEN_SCALE_FACTOR = "1";
+    QT_SCALE_FACTOR_ROUNDING_POLICY = "PassThrough";
     QT_XKB_CONFIG_ROOT = "${pkgs.xkeyboard_config}/share/X11/xkb";
     QTCOMPOSE = "${pkgs.libx11}/share/X11/locale";
     GST_PLUGIN_SYSTEM_PATH_1_0 = "/usr/lib/gstreamer-1.0:/usr/lib64/gstreamer-1.0";
