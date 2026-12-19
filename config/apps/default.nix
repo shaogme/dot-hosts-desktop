@@ -96,6 +96,11 @@ let
     inputMethod = lib.mkDefault "fcitx";
   } // extraEntries);
 
+  notificationWaylandImeApp = enabled: extraEntries: defaultApp enabled ({
+    notifications = lib.mkDefault "notify";
+    inputMethod = lib.mkDefault "wayland-text-v3";
+  } // extraEntries);
+
   inputMethodApp = enabled: extraEntries: defaultApp enabled ({
     inputMethod = lib.mkDefault "fcitx";
   } // extraEntries);
@@ -119,7 +124,7 @@ in
       route = lib.mkIf config.services.socks-tun.enable (lib.mkDefault "bypass");
     };
 
-    firefox-developer-edition = notificationImeApp
+    firefox-developer-edition = notificationWaylandImeApp
       (appEnabled "firefox-developer-edition" [ "firefox-devedition" ])
       { grants = downloadAndSharedGrants "firefox-developer-edition"; };
     wechat = notificationImeApp (appEnabled "wechat" [ "wechat-universal" "weixin" ]) {

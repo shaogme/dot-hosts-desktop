@@ -239,6 +239,8 @@ let
           else p.inputMethod;
       }
       // lib.optionalAttrs (waylandTextInput) {
+        # Leave GTK_IM_MODULE unset so GTK Wayland clients use their native
+        # text-input-v3 frontend; QT_IM_MODULE selects the corresponding Qt frontend.
         QT_IM_MODULE = "text-input-unstable-v3";
       }
       // lib.optionalAttrs (p ? inputMethod && p.inputMethod != "fcitx-xim" && !waylandTextInput) {

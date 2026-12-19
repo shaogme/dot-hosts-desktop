@@ -12,7 +12,7 @@
     optional.graphics = [ "render" ];
     optional.fonts = [ "system" ];
     optional.notifications = [ "notify" ];
-    optional.inputMethod = [ "fcitx" ];
+    optional.inputMethod = [ "fcitx" "wayland-text-v3" ];
     optional.files.download = {
       kind = "directory";
       modes = [ "rw" ];
@@ -28,7 +28,7 @@
     reasons."graphics" = "GPU 加速网页渲染";
     reasons."fonts" = "读取系统统一字体包以渲染网页";
     reasons."notifications" = "网页通知";
-    reasons."inputMethod" = "Fcitx 中文输入上下文";
+    reasons."inputMethod" = "通过 GTK Fcitx 模块或原生 Wayland text-input-v3 输入中文";
     reasons."files.download" = "独立下载目录";
     reasons."files.shared" = "读取待上传或发送的共享文件";
     schemes = [

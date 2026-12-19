@@ -11,7 +11,7 @@
 | `chatgpt` | ChatGPT Desktop | — | 独立的私有 Nix Store、Shell、容器和 VM 入口；详见 [专用说明](./chatgpt/README.md)。 |
 | `clash-verge` | Clash Verge Rev | — | WebKit 应用。 |
 | `firefox` | Firefox | — | 支持 `http`、`https`、`ftp` URI。 |
-| `firefox-developer-edition` | Firefox Developer Edition | `firefox-devedition` | 支持 `http`、`https` URI。 |
+| `firefox-developer-edition` | Firefox Developer Edition | `firefox-devedition` | 默认使用原生 Wayland text-input-v3 输入法前端；支持 `http`、`https` URI。 |
 | `microsoft-edge` | Microsoft Edge 稳定版 | `edge`、`microsoft-edge-stable` | Electron 应用。 |
 | `microsoft-edge-dev` | Microsoft Edge Dev | `edge-dev` | Electron 应用。 |
 | `onlyoffice` | ONLYOFFICE Desktop Editors | `onlyoffice-desktopeditors`、`desktopeditors` | Qt 应用。 |
@@ -75,7 +75,8 @@
 | `chatgpt.container`（opt-in） | 宿主网络、嵌套用户命名空间、开发 seccomp、只读 cgroup、TUN | 默认无文件用途 |
 | `chatgpt.vm`（opt-in） | 开发 seccomp、KVM | 默认无文件用途 |
 | `clash-verge.app` | Wayland、宿主网络 | 默认选择 StatusNotifier 托盘；GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
-| `firefox.app`、`firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录，`files.shared`：ro 目录 |
+| `firefox.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、GTK Fcitx 模块；`files.download`：rw 目录，`files.shared`：ro 目录 |
+| `firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Wayland text-input-v3；也可选 GTK Fcitx 模块；`files.download`：rw 目录，`files.shared`：ro 目录 |
 | `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录，`files.shared`：ro 目录 |
 | `onlyoffice.app` | X11 | 默认选择 GPU 渲染与 Fcitx XIM；`files.import`：只读文件；`files.work`：ro/rw 目录 |
 | `peazip.app` | X11 | GPU 渲染；`files.import`：只读文件；`files.output`：rw 目录 |
@@ -88,7 +89,7 @@
 | `wechat.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Wayland text-input-v3 输入法；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
 | `wine.app` | X11 | 用户会话启动 XEmbed 到 StatusNotifier 桥接服务；渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
 
-启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"` 和 `fonts = "system"`；字体权限仅对各应用 `policy.nix` 声明了该可选权限的入口生效，可由主机配置覆盖。字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、QQ、Telegram Desktop、Firefox、Firefox Developer Edition、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；微信默认使用 Wayland text-input-v3 输入协议。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限；这些入口的默认值使用 `lib.mkDefault`，可由主机配置覆盖。托盘权限只在用户会话 D-Bus 代理上开放 StatusNotifier watcher 与托盘项名称，不连接 system bus；为允许规范要求的 PID-ID 名称，应用可以占用 `org.kde.*` 与 `org.freedesktop.*` 下的名称。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"` 和 `fonts = "system"`；字体权限仅对各应用 `policy.nix` 声明了该可选权限的入口生效，可由主机配置覆盖。字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、QQ、Telegram Desktop、Firefox、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；Firefox Developer Edition 默认使用原生 Wayland text-input-v3，避免 GTK 输入模块覆盖 Firefox 的 Wayland 输入路径，也可由主机配置切换为 GTK Fcitx。微信同样默认使用 Wayland text-input-v3 输入协议。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限；这些入口的默认值使用 `lib.mkDefault`，可由主机配置覆盖。托盘权限只在用户会话 D-Bus 代理上开放 StatusNotifier watcher 与托盘项名称，不连接 system bus；为允许规范要求的 PID-ID 名称，应用可以占用 `org.kde.*` 与 `org.freedesktop.*` 下的名称。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
 
 ### 授予可选权限和文件路径
 
