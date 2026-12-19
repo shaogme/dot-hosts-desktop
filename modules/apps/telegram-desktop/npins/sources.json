@@ -2,9 +2,9 @@
   "pins": {
     "telegram-desktop": {
       "type": "Url",
-      "url": "https://github.com/telegramdesktop/tdesktop/releases/download/v7.5.1/td-setup-linux-x64-7.5.1.tar.xz",
+      "url": "https://github.com/telegramdesktop/tdesktop/releases/download/v7.5.3/td-setup-linux-x64-7.5.3.tar.xz",
       "unpack": true,
-      "hash": "sha256-BNgaUqIsbfU3JNHy+p73HwH/3O1tdBGc+rj/u+LP2RU="
+      "hash": "sha256-GZNbZogUmKtXdXOKZ7OSkejhvfRUpGOkwNG5eYGFf54="
     }
   },
   "version": 8

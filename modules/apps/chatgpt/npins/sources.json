@@ -2,9 +2,9 @@
   "pins": {
     "chatgpt": {
       "type": "Url",
-      "url": "https://persistent.oaistatic.com/codex-app-prod/linux/arch/26.1212.21740/x86_64/chatgpt-bin-26.1212.21740-1-x86_64.pkg.tar.zst",
+      "url": "https://persistent.oaistatic.com/codex-app-prod/linux/arch/26.1215.41732/x86_64/chatgpt-bin-26.1215.41732-1-x86_64.pkg.tar.zst",
       "unpack": false,
-      "hash": "sha256-uJl7krrW4myVW7Iq+3VhfyfUnhuqyKlQJSqMRPskpwY=",
+      "hash": "sha256-18CsSxrUo1gNn1Vb9C1Slyn9e3EgMx6g7YOpqP1HQBU=",
       "frozen": true
     }
   },

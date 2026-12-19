@@ -2,15 +2,15 @@
   "pins": {
     "v2rayn-aarch64": {
       "type": "Url",
-      "url": "https://github.com/2dust/v2rayN/releases/download/8.0.5/v2rayN-linux-arm64.deb",
+      "url": "https://github.com/2dust/v2rayN/releases/download/8.0.6/v2rayN-linux-arm64.deb",
       "unpack": false,
-      "hash": "sha256-r/nGejxNVAQjkMbDm4qIbJ4dqFwUmlGmbg1ZAGgnltY="
+      "hash": "sha256-QGXExDphQBKI3dU4X3j7OVlipFhvKxy0QHhslXksk34="
     },
     "v2rayn-x86_64": {
       "type": "Url",
-      "url": "https://github.com/2dust/v2rayN/releases/download/8.0.5/v2rayN-linux-64.deb",
+      "url": "https://github.com/2dust/v2rayN/releases/download/8.0.6/v2rayN-linux-64.deb",
       "unpack": false,
-      "hash": "sha256-3Qmy1wR39Nw7rYNgf3OgoEkVtsPfdIMmWFvVKzxnS3o="
+      "hash": "sha256-rX9z/GGf+aUuB9uZGIi7zo4c65TjVzwzUrxR/yJ+zhE="
     }
   },
   "version": 8

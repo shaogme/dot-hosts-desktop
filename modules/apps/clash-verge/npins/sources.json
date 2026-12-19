@@ -2,9 +2,9 @@
   "pins": {
     "clash-verge": {
       "type": "Url",
-      "url": "https://github.com/clash-verge-rev/clash-verge-rev/releases/download/v2.5.10/Clash.Verge_2.5.10_amd64.deb",
+      "url": "https://github.com/clash-verge-rev/clash-verge-rev/releases/download/v2.6.0/Clash.Verge_2.6.0_amd64.deb",
       "unpack": false,
-      "hash": "sha256-rdhWSBG6TSMF2kQyiNI6JsXtGWdLZ2oLtYuZ7E99E88="
+      "hash": "sha256-Cy93q7sf0MS7+QabXKpTfkP8eFERddp/v8bebePUbm0="
     }
   },
   "version": 8

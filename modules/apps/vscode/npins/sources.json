@@ -4,8 +4,8 @@
       "type": "MutableUrl",
       "update_url": "https://update.code.visualstudio.com/latest/linux-deb-x64/stable",
       "unpack": false,
-      "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/c1c08d4bc39acf595a956a93846b9cd257d466af/code_1.150.0-1796795979_amd64.deb",
-      "hash": "sha256-YvDzRE/W2gC1y7URLjXDLZdJE759GaqcO0Lq/CDdcG4="
+      "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/5333c1dd678257d8b3d71cbd683e0923ad2d3d0d/code_1.151.1-1797643246_amd64.deb",
+      "hash": "sha256-pkDDDXER1tC9356Ko+vsmppUGkPSKZRT63WtdxI/fZM="
     }
   },
   "version": 8

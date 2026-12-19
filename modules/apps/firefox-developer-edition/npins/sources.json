@@ -2,9 +2,9 @@
   "pins": {
     "firefox-developer-edition": {
       "type": "Url",
-      "url": "https://archive.mozilla.org/pub/devedition/releases/163.0b3/linux-x86_64/en-US/firefox-163.0b3.tar.xz",
+      "url": "https://archive.mozilla.org/pub/devedition/releases/163.0b6/linux-x86_64/en-US/firefox-163.0b6.tar.xz",
       "unpack": true,
-      "hash": "sha256-WBNhxAih/ATWSqHXfwBGPZPrs0E1Ro30/3efDJzr1nE="
+      "hash": "sha256-7bgk5bOBA1NIitlzJ+jshkK+ZSTbUIcr1XnUDrRJF7A="
     }
   },
   "version": 8
