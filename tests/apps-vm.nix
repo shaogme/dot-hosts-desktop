@@ -1,6 +1,7 @@
 { pkgs ? import <nixpkgs> { config.allowUnfree = true; } }:
 let
   inherit (pkgs) lib;
+  trayProbePython = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.dbus-next ]);
   selector = pkgs.writeShellScriptBin "zenity" ''
     for arg in "$@"; do
       case "$arg" in
@@ -18,6 +19,12 @@ let
       test = pkgs.writeShellScript "${id}-probe" ''
         set -eu
         export FC_LIST=${pkgs.fontconfig}/bin/fc-list
+        ${lib.optionalString (id == "v2rayn") ''
+          if [ "''${1-}" = tray ]; then
+            ${trayProbePython}/bin/python3 ${./status-notifier-app-probe.py}
+            exit 0
+          fi
+        ''}
         ${pkgs.python3}/bin/python3 -I ${./apps-probe.py} ${id} "$@"
         ${lib.optionalString (id == "peazip") ''
           echo compressed >sample
@@ -44,6 +51,10 @@ let
       inherit selector;
     }).launcher;
   v = probe "v2rayn" { app.route = "bypass"; } { };
+  vTray = probe "v2rayn" {
+    app.route = "bypass";
+    app.tray = "status-notifier";
+  } { };
   c = probe "clash-verge" { app.route = "bypass"; } { };
   editor = probe "vscode" { app.grants.repo = {
     purpose = "project"; mode = "rw"; source.home = "开发 工作"; reason = "VM test";
@@ -93,6 +104,7 @@ let
       };
     };
   };
+  wineTrayProbePython = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.xlib ]);
   overlapping = probe "clash-verge" { app.grants.local = {
     purpose = "import"; mode = "ro"; source.home = "Overlap/first"; reason = "VM test";
   }; } {
@@ -117,6 +129,40 @@ let
       sleep .2
     done
     mkdir Downloads 下载 Work Output Overlap
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    ${trayProbePython}/bin/python3 \
+      ${./status-notifier-watcher.py} >watcher.log 2>&1 &
+    watcher_pid=$!
+    trap 'kill "$watcher_pid" 2>/dev/null || true; wait "$watcher_pid" 2>/dev/null || true' EXIT
+    for i in {1..100}; do
+      if test -e watcher.ready; then break; fi
+      sleep .1
+    done
+    test -e watcher.ready || { cat watcher.log; exit 1; }
+    systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
+    systemctl --user start wine-sni-bridge.service
+    systemctl --user is-active wine-sni-bridge.service
+    for i in {1..50}; do
+      if journalctl --user -u wine-sni-bridge.service --no-pager | grep -q '\[bridge\] Ready'; then break; fi
+      sleep .1
+    done
+    journalctl --user -u wine-sni-bridge.service --no-pager | grep '\[bridge\] Ready'
+    ${wineTrayProbePython}/bin/python3 ${./status-notifier-xembed-probe.py}
+    for i in {1..50}; do
+      if test -f watcher.registered && grep -Eq '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered; then break; fi
+      sleep .1
+    done
+    grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
+    systemctl --user stop wine-sni-bridge.service
+    ${vTray}/bin/v2rayn tray
+    for i in {1..50}; do
+      if test -e watcher.registered; then break; fi
+      sleep .1
+    done
+    grep -Fx org.kde.StatusNotifierItem-test-1234 watcher.registered
+    kill "$watcher_pid"
+    wait "$watcher_pid" || true
+    trap - EXIT
     ${archive}/bin/peazip archive
     grep compressed Output/sample
     ${office}/bin/onlyoffice office

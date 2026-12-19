@@ -14,7 +14,9 @@
     required.graphics = "render";
     required.drivers32 = "enabled";
     optional.fonts = [ "system" ];
+    optional.tray = [ "status-notifier" ];
     optional.gamepad = [ "joystick" ];
+    reasons.tray = "通过会话总线向桌面托盘注册状态项";
     reasons.gamepad = "单个已识别的游戏手柄";
     optional.files.library = {
       kind = "directory";

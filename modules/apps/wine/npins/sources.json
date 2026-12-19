@@ -1,0 +1,18 @@
+{
+  "pins": {
+    "wine-sni-bridge": {
+      "type": "Git",
+      "repository": {
+        "type": "GitHub",
+        "owner": "waliori",
+        "repo": "wine-sni-bridge"
+      },
+      "branch": "main",
+      "submodules": false,
+      "revision": "676c5dd2b9320c18c5c776e052791399dd43edc6",
+      "url": "https://github.com/waliori/wine-sni-bridge/archive/676c5dd2b9320c18c5c776e052791399dd43edc6.tar.gz",
+      "hash": "sha256-vP05dcrMH3KzqY7UEBjOLg1/vBjxRMs6LB/SKtbFsis="
+    }
+  },
+  "version": 8
+}

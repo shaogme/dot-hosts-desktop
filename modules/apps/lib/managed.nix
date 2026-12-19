@@ -52,6 +52,16 @@ let
     "--broadcast=org.freedesktop.IBus=org.freedesktop.IBus.GlobalEngineChanged@/org/freedesktop/IBus"
     "--broadcast=org.freedesktop.IBus=org.freedesktop.IBus.InputContext.*@/org/freedesktop/IBus/*"
   ];
+  statusNotifierServices = [
+    "--talk=org.kde.StatusNotifierWatcher"
+    "--talk=org.freedesktop.StatusNotifierWatcher"
+    # StatusNotifierItem service names contain a PID-ID suffix (with a
+    # hyphen), while xdg-dbus-proxy only supports dot-suffix wildcards.
+    # The namespace grants therefore also permit ownership of other names
+    # under these two namespaces.
+    "--own=org.kde.*"
+    "--own=org.freedesktop.*"
+  ];
   record = owner: kind: source: target: access: reason: {
     inherit
       owner
@@ -162,6 +172,9 @@ let
           notifications = [
             "--call=org.freedesktop.Notifications=org.freedesktop.Notifications.Notify@/org/freedesktop/Notifications"
           ];
+        }
+        // lib.optionalAttrs ((p.tray or null) == "status-notifier") {
+          tray = statusNotifierServices;
         }
         // lib.optionalAttrs (inputMethodEnabled) {
           inputMethod =

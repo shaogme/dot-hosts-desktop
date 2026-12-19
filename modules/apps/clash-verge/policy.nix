@@ -9,6 +9,7 @@
     required.network = "host";
     optional.graphics = [ "render" ];
     optional.fonts = [ "system" ];
+    optional.tray = [ "status-notifier" ];
     optional.route = [ "bypass" ];
     optional.files.import = {
       kind = "file";
@@ -18,6 +19,7 @@
     reasons."network" = "订阅、出站与本机代理监听";
     reasons."graphics" = "GPU 加速图形渲染";
     reasons."fonts" = "读取系统统一字体包以渲染界面";
+    reasons.tray = "通过会话总线向桌面托盘注册 StatusNotifierItem";
     reasons."route" = "防止透明代理回环";
     reasons."files.import" = "读取指定文件";
   };

@@ -56,6 +56,7 @@
 | `nested` | `user` | 允许沙箱进程再创建用户命名空间，供 Chromium、容器等使用。 |
 | `portal` | `desktop` | 通过 D-Bus 代理开放桌面 Portal 的设置读取方法。 |
 | `notifications` | `notify` | 通过 D-Bus 代理开放通知发送方法。 |
+| `tray` | `status-notifier` | 通过过滤后的用户会话 D-Bus 代理注册 StatusNotifierItem。为兼容规范中的 PID-ID 服务名，允许应用在 `org.kde.*` 和 `org.freedesktop.*` 名称空间中请求名称；应用因此也能占用这些名称空间中的其他名称。 |
 | `inputMethod` | `fcitx`、`ibus`、`fcitx-ibus`、`fcitx-xim` | D-Bus 模式通过代理开放对应输入上下文接口；Fcitx 模式加入 GTK、Qt 5 和 Qt 6 客户端模块，IBus 模式加入 IBus 客户端；GTK 模式会生成并指定含对应模块的 GTK 3 缓存；`fcitx-ibus` 同时开放两种接口，GTK 使用 Fcitx，Qt 使用 IBus；`fcitx-xim` 不开放输入法 D-Bus 接口、不设置 `QT_IM_MODULE`，改用 GTK 的 XIM 模块和 `XMODIFIERS`，并提供 Fcitx XIM 要求的 UTF-8 `LC_CTYPE`。 |
 | `seccomp` | `development` | 加载开发工具使用的 seccomp 规则。 |
 | `cgroup` | `read` | 只读挂载 cgroup 信息。 |
@@ -69,25 +70,25 @@
 
 | 模块 ID / 入口 | 默认必需权限 | 可选权限及文件用途 |
 | --- | --- | --- |
-| `chatgpt.app` | Wayland、宿主网络、嵌套用户命名空间、渲染设备、Portal、开发 seccomp | 默认选择通知、Fcitx；`files.project`：目录，ro/rw；`files.shared`：只读目录 |
+| `chatgpt.app` | Wayland、宿主网络、嵌套用户命名空间、渲染设备、Portal、开发 seccomp | 默认选择通知、StatusNotifier 托盘、Fcitx；`files.project`：目录，ro/rw；`files.shared`：只读目录 |
 | `chatgpt.shell` | 宿主网络、嵌套用户命名空间、开发 seccomp | `files.project`：目录，ro/rw；`files.shared`：只读目录；与 `app` 共用状态和完全相同的授权 |
 | `chatgpt.container`（opt-in） | 宿主网络、嵌套用户命名空间、开发 seccomp、只读 cgroup、TUN | 默认无文件用途 |
 | `chatgpt.vm`（opt-in） | 开发 seccomp、KVM | 默认无文件用途 |
-| `clash-verge.app` | Wayland、宿主网络 | GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
+| `clash-verge.app` | Wayland、宿主网络 | 默认选择 StatusNotifier 托盘；GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
 | `firefox.app`、`firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录，`files.shared`：ro 目录 |
 | `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录，`files.shared`：ro 目录 |
 | `onlyoffice.app` | X11 | 默认选择 GPU 渲染与 Fcitx XIM；`files.import`：只读文件；`files.work`：ro/rw 目录 |
 | `peazip.app` | X11 | GPU 渲染；`files.import`：只读文件；`files.output`：rw 目录 |
-| `qq.app` | Wayland、宿主网络、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
-| `steam.app`（opt-in） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 游戏手柄；`files.library`：rw 目录 |
+| `qq.app` | Wayland、宿主网络、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
+| `steam.app`（opt-in） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 默认选择 StatusNotifier 托盘；游戏手柄；`files.library`：rw 目录 |
 | `steam.steam-run`（opt-in） | 无 | 无 |
-| `telegram-desktop.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
-| `v2rayn.app` | X11、宿主网络 | GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
+| `telegram-desktop.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
+| `v2rayn.app` | X11、宿主网络 | 默认选择 StatusNotifier 托盘；GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
 | `vscode.app`、`vscode-insiders.app` | Wayland、嵌套用户命名空间 | 默认选择 GPU 渲染、Fcitx；宿主网络；`files.project`：ro/rw 目录 |
-| `wechat.app` | X11、宿主网络 | 默认选择 GPU 渲染、通知、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
-| `wine.app` | X11 | 渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
+| `wechat.app` | X11、宿主网络 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
+| `wine.app` | X11 | 用户会话启动 XEmbed 到 StatusNotifier 桥接服务；渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
 
-启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"` 和 `fonts = "system"`；字体权限仅对各应用 `policy.nix` 声明了该可选权限的入口生效，可由主机配置覆盖。字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、QQ、微信、Telegram Desktop、Firefox、Firefox Developer Edition、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；VS Code 与 VS Code Insiders 默认选择 Fcitx，ONLYOFFICE 默认选择 `fcitx-xim`，由 CEF/X11 通过 XIM 接入。这些值使用 `lib.mkDefault`，可由主机配置覆盖。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"` 和 `fonts = "system"`；字体权限仅对各应用 `policy.nix` 声明了该可选权限的入口生效，可由主机配置覆盖。字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、QQ、微信、Telegram Desktop、Firefox、Firefox Developer Edition、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限；这些入口的默认值使用 `lib.mkDefault`，可由主机配置覆盖。托盘权限只在用户会话 D-Bus 代理上开放 StatusNotifier watcher 与托盘项名称，不连接 system bus；为允许规范要求的 PID-ID 名称，应用可以占用 `org.kde.*` 与 `org.freedesktop.*` 下的名称。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
 
 ### 授予可选权限和文件路径
 

@@ -15,6 +15,7 @@ let
     nested = [ "user" ];
     portal = [ "desktop" ];
     notifications = [ "notify" ];
+    tray = [ "status-notifier" ];
     inputMethod = [ "fcitx" "ibus" "fcitx-ibus" "fcitx-xim" ];
     seccomp = [ "development" ];
     cgroup = [ "read" ];

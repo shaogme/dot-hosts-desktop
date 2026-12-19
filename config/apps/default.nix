@@ -110,10 +110,12 @@ in
 
   desktop.apps = {
     clash-verge = defaultApp config.desktop.apps.clash-verge.enable {
+      tray = lib.mkDefault "status-notifier";
       route = lib.mkIf config.services.socks-tun.enable (lib.mkDefault "bypass");
     };
 
     v2rayn = defaultApp config.desktop.apps.v2rayn.enable {
+      tray = lib.mkDefault "status-notifier";
       route = lib.mkIf config.services.socks-tun.enable (lib.mkDefault "bypass");
     };
 
@@ -121,9 +123,11 @@ in
       (appEnabled "firefox-developer-edition" [ "firefox-devedition" ])
       { grants = downloadAndSharedGrants "firefox-developer-edition"; };
     wechat = notificationImeApp (appEnabled "wechat" [ "wechat-universal" "weixin" ]) {
+      tray = lib.mkDefault "status-notifier";
       grants = downloadAndSharedGrants "wechat";
     };
     qq = notificationImeApp (appEnabled "qq" [ "linuxqq" ]) {
+      tray = lib.mkDefault "status-notifier";
       grants = downloadAndSharedGrants "qq";
     };
     vscode-insiders = inputMethodApp
@@ -140,6 +144,7 @@ in
       };
     };
     telegram-desktop = notificationImeApp (appEnabled "telegram-desktop" [ "telegram" ]) {
+      tray = lib.mkDefault "status-notifier";
       grants = downloadAndSharedGrants "telegram-desktop";
     };
     peazip = defaultApp (appEnabled "peazip" [ "PeaZip" ]) { };
@@ -149,6 +154,7 @@ in
       enable = lib.mkDefault true;
       entries = {
         app = {
+          tray = lib.mkDefault "status-notifier";
           fonts = systemFonts config.desktop.apps.steam.enable;
           grants = lib.mkIf config.desktop.apps.steam.enable {
             library = steamGamesGrant;
@@ -162,6 +168,7 @@ in
       entries = {
         app = {
           notifications = lib.mkDefault "notify";
+          tray = lib.mkDefault "status-notifier";
           inputMethod = lib.mkDefault "fcitx";
           fonts = systemFonts config.desktop.apps.chatgpt.enable;
           grants = lib.mkIf config.desktop.apps.chatgpt.enable {

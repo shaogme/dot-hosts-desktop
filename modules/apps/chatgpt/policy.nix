@@ -9,6 +9,7 @@
     required.portal = "desktop";
     required.seccomp = "development";
     optional.notifications = [ "notify" ];
+    optional.tray = [ "status-notifier" ];
     optional.inputMethod = [ "fcitx" ];
     optional.fonts = [ "system" ];
     optional.files.project = {
@@ -29,6 +30,7 @@
     reasons."portal" = "桌面设置读取";
     reasons."seccomp" = "限制开发进程的内核调用";
     reasons."notifications" = "接收应用通知";
+    reasons.tray = "通过会话总线向桌面托盘注册 StatusNotifierItem";
     reasons."inputMethod" = "Fcitx 中文输入上下文";
     reasons."fonts" = "读取系统统一字体包以渲染界面与文档";
     reasons."files.project" = "编辑指定项目";

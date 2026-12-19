@@ -107,6 +107,9 @@ let
     pkgs.libxkbcommon
     pkgs.gtk3
     pkgs.glib
+    pkgs.libappindicator
+    pkgs.libayatana-appindicator
+    pkgs.libdbusmenu-gtk3
     pkgs.cairo
     pkgs.pixman
     pkgs.libpng

@@ -11,6 +11,7 @@
     optional.fonts = [ "system" ];
     optional.audio = [ "pulse" ];
     optional.notifications = [ "notify" ];
+    optional.tray = [ "status-notifier" ];
     optional.inputMethod = [ "fcitx" ];
     optional.files.download = {
       kind = "directory";
@@ -34,6 +35,7 @@
     reasons."fonts" = "读取系统统一字体包以渲染界面与消息";
     reasons."audio" = "媒体播放或通话，可能录音";
     reasons."notifications" = "发送消息通知";
+    reasons.tray = "通过会话总线向桌面托盘注册 StatusNotifierItem";
     reasons."inputMethod" = "中文输入上下文";
     reasons."files.download" = "独立下载目录";
     reasons."files.shared" = "读取待上传或发送的共享文件";

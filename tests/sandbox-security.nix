@@ -10,11 +10,32 @@ let
     inherit pkgs;
     modules = [
       ../modules/apps
+      ../modules/services/socks-tun.nix
       ../modules/storage
       ../config/storage/default.nix
       ../config/apps/default.nix
       { system.stateVersion = "26.05"; }
       settings
+    ];
+  }).config;
+  niriWineProbe = (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+    inherit pkgs;
+    modules = [
+      ../modules/apps
+      ({ lib, ... }: {
+        options.desktop.windowManager.niri = {
+          enable = lib.mkEnableOption "Niri regression probe";
+          autostart = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+          };
+        };
+        config.desktop.windowManager.niri.enable = true;
+      })
+      {
+        system.stateVersion = "26.05";
+        desktop.apps.wine.enable = true;
+      }
     ];
   }).config;
   apps = (evaluate {
@@ -94,11 +115,19 @@ let
     desktop.apps.vscode.enable = true;
     desktop.apps.vscode-insiders.enable = true;
     desktop.apps.telegram-desktop.enable = true;
+    desktop.apps.clash-verge.enable = true;
     desktop.apps.qq.enable = true;
     desktop.apps.wechat.enable = true;
+    desktop.apps.v2rayn.enable = true;
+    desktop.apps.wine.enable = true;
     desktop.apps.onlyoffice.enable = true;
   };
   configuredFirefoxPlan = configuredData.desktop.apps.firefox.package.passthru.plans.app.run;
+  configuredTelegramPlan = configuredData.desktop.apps.telegram-desktop.package.passthru.plans.app.run;
+  configuredClashPlan = configuredData.desktop.apps.clash-verge.package.passthru.plans.app.run;
+  configuredQQPlan = configuredData.desktop.apps.qq.package.passthru.plans.app.run;
+  configuredWeChatPlan = configuredData.desktop.apps.wechat.package.passthru.plans.app.run;
+  configuredV2RayNPlan = configuredData.desktop.apps.v2rayn.package.passthru.plans.app.run;
   configuredSteamPlan = configuredData.desktop.apps.steam.package.passthru.plans.app.run;
   configuredWinePlan = configuredData.desktop.apps.wine.package.passthru.plans.app.run;
   configuredChatGPTApp = configuredData.desktop.apps.chatgpt.package.passthru.plans.app.run;
@@ -143,6 +172,24 @@ assert (lib.findFirst (m: m.kind == "grant" && m.source.purpose == "download") {
 assert (lib.findFirst (m: m.kind == "grant" && m.source.purpose == "shared") {} configuredFirefoxPlan.mounts).access
   == "ro";
 assert configuredChatGPTApp.grants == configuredChatGPTShell.grants;
+assert configuredChatGPTApp.permissions.tray == "status-notifier";
+assert lib.hasAttr "tray" configuredChatGPTApp.services;
+assert !(configuredChatGPTShell.services ? tray);
+assert configuredSteamPlan.permissions.tray == "status-notifier";
+assert configuredQQPlan.permissions.tray == "status-notifier";
+assert configuredWeChatPlan.permissions.tray == "status-notifier";
+assert configuredV2RayNPlan.permissions.tray == "status-notifier";
+assert configuredTelegramPlan.permissions.tray == "status-notifier";
+assert configuredClashPlan.permissions.tray == "status-notifier";
+assert lib.all (plan: lib.hasAttr "tray" plan.services) [
+  configuredSteamPlan configuredQQPlan configuredWeChatPlan configuredV2RayNPlan
+  configuredTelegramPlan configuredClashPlan
+];
+assert lib.hasSuffix "/bin/wine-sni-bridge"
+  configuredData.systemd.user.services.wine-sni-bridge.serviceConfig.ExecStart;
+assert lib.any (rule: (rule.match._props.app-id or "") == "^(wine-sni-bridge)$")
+  configuredData.desktop.apps.wine.windowRules;
+assert niriWineProbe.desktop.windowManager.niri.autostart != [ ];
 assert configuredSteamPlan.grants.library.share == configuredWinePlan.grants.Games.share;
 assert configuredSteamPlan.grants.library.base == "/data";
 assert rejectProxy { extraBwrapArgs = []; };

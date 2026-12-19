@@ -29,7 +29,7 @@ desktop.apps.chatgpt.entries.shell.grants.repo = {
 
 | 命令 | 启用方式 | 主要权限 | 状态域 |
 |---|---|---|---|
-| `chatgpt` | `desktop.apps.chatgpt.enable = true` | Wayland、宿主网络、单个渲染节点、受过滤的桌面 Portal、开发 seccomp 规则；默认通知、Fcitx 输入法和系统字体 | `chatgpt` |
+| `chatgpt` | `desktop.apps.chatgpt.enable = true` | Wayland、宿主网络、单个渲染节点、受过滤的桌面 Portal、开发 seccomp 规则；默认通知、StatusNotifier 托盘、Fcitx 输入法和系统字体 | `chatgpt` |
 | `chatgpt-shell` | 随主应用安装 | 宿主网络、嵌套用户命名空间、开发 seccomp；无显示、图形、音频或 Portal | 与应用共享 `chatgpt` |
 | `chatgpt-container` | `entries.container.enable = true` | 宿主网络、嵌套用户命名空间、seccomp、只读 cgroup、TUN | 独立 `chatgpt-container` |
 | `chatgpt-vm` | `entries.vm.enable = true` | 嵌套用户命名空间、seccomp、KVM | 独立 `chatgpt-vm` |
