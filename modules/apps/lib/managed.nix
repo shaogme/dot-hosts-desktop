@@ -34,6 +34,7 @@ let
   fontConfigSettings = settings.fontConfig or { };
   fontDefaultFamilies = fontConfigSettings.defaultFonts or { };
   fontLocalConf = fontConfigSettings.localConf or "";
+  fontConfigConfDirs = map (package: "${package}/etc/fonts/conf.d") (fontConfigSettings.confPackages or [ ]);
   escapeXml = value: lib.replaceStrings
     [ "&" "<" ">" "\"" "'" ]
     [ "&amp;" "&lt;" "&gt;" "&quot;" "&apos;" ]
@@ -127,10 +128,15 @@ let
         ''
       ) [ "serif" "sans-serif" "monospace" "emoji" ];
       fontLocalConfFile =
-        if (p.fonts or null) == "system" && fontLocalConf != "" then
+        if (p.fonts or null) == "system" && fontConfigConfDirs == [ ] && fontLocalConf != "" then
           pkgs.writeText "${id}-fontconfig-local.conf" fontLocalConf
         else
           null;
+      fontConfigIncludes = lib.concatMapStrings (directory: "<include>${directory}</include>\n") fontConfigConfDirs;
+      fontConfigFallbacks = lib.optionalString (fontConfigConfDirs == [ ]) (
+        lib.optionalString (fontLocalConfFile != null) "<include>${fontLocalConfFile}</include>\n"
+        + fontAliases
+      );
       fonts =
         if (p.fonts or null) == "system" then
           pkgs.writeText "${id}-fonts.conf" ''
@@ -138,8 +144,8 @@ let
             <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
             <fontconfig>
               <include>${baseFontsConf}</include>
-              ${lib.optionalString (fontLocalConfFile != null) "<include>${fontLocalConfFile}</include>"}
-              ${fontAliases}
+              ${fontConfigIncludes}
+              ${fontConfigFallbacks}
             </fontconfig>
           ''
         else

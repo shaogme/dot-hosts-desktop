@@ -369,7 +369,15 @@ let
   chatgptPlans = cfg.desktop.apps.chatgpt.package.plans;
   proxyPolicyOK = lib.all (id:
     let run = cfg.desktop.apps.${id}.package.plans.app.run;
-    in run.grants == {} && run.services == {} && run.permissions.network == "host"
+        expectedServices = if (run.permissions.tray or null) == "status-notifier" then {
+          tray = [
+            "--talk=org.kde.StatusNotifierWatcher"
+            "--talk=org.freedesktop.StatusNotifierWatcher"
+            "--own=org.kde.*"
+            "--own=org.freedesktop.*"
+          ];
+        } else { };
+    in run.grants == {} && run.services == expectedServices && run.permissions.network == "host"
       && (run.permissions.route or null) == (if socksTunEnabled then "bypass" else null)
       && run.bypassGid == (if socksTunEnabled then proxyBypassGid else null)
   ) [ "v2rayn" "clash-verge" ];

@@ -26,6 +26,7 @@ let
     fontConfig = {
       defaultFonts = config.fonts.fontconfig.defaultFonts;
       localConf = config.fonts.fontconfig.localConf or "";
+      confPackages = config.fonts.fontconfig.confPackages or [ ];
     };
     bypassGid =
       if config.services.socks-tun.enable or false then config.users.groups.proxy-bypass.gid else null;
