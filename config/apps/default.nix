@@ -124,6 +124,7 @@ in
       { grants = downloadAndSharedGrants "firefox-developer-edition"; };
     wechat = notificationImeApp (appEnabled "wechat" [ "wechat-universal" "weixin" ]) {
       tray = lib.mkDefault "status-notifier";
+      inputMethod = lib.mkDefault "wayland-text-v3";
       grants = downloadAndSharedGrants "wechat";
     };
     qq = notificationImeApp (appEnabled "qq" [ "linuxqq" ]) {

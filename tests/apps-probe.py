@@ -33,7 +33,18 @@ if "DBUS_SESSION_BUS_ADDRESS" in os.environ:
     assert Path("/run/user/1234/bus").exists()
 else:
     assert not Path("/run/user/1234/bus").exists()
-if action == "office":
+if action == "wayland":
+    assert os.environ["QT_QPA_PLATFORM"] == "wayland"
+    assert os.environ["QT_IM_MODULE"] == "text-input-unstable-v3"
+    assert os.environ["WAYLAND_DISPLAY"] == "wayland-0"
+    assert "DISPLAY" not in os.environ
+    assert "GTK_IM_MODULE" not in os.environ
+    assert "QT_IM_MODULES" not in os.environ
+    socket_path = Path("/run/user/1234/wayland-0")
+    assert socket_path.is_socket()
+    with socket.socket(socket.AF_UNIX) as wayland:
+        wayland.connect(str(socket_path))
+elif action == "office":
     listed_fonts = subprocess.run(
         [os.environ["FC_LIST"], "--format=%{file}\n"],
         check=True,

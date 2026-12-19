@@ -107,6 +107,7 @@ let
       ibusEnabled = builtins.elem (p.inputMethod or null) [ "ibus" "fcitx-ibus" ];
       fcitxEnabled = builtins.elem (p.inputMethod or null) [ "fcitx" "fcitx-ibus" ];
       inputMethodEnabled = builtins.elem (p.inputMethod or null) [ "fcitx" "ibus" "fcitx-ibus" ];
+      waylandTextInput = (p.inputMethod or null) == "wayland-text-v3";
       fontPackages = fallbackFontPackages
         ++ lib.optionals ((p.fonts or null) == "system") systemFontPackages;
       baseFontsConf = pkgs.makeFontsConf { fontDirectories = fontPackages; };
@@ -228,16 +229,19 @@ let
         QT_QPA_PLATFORM = "xcb";
       }
       // lib.optionalAttrs (p ? audio) { PULSE_SERVER = "unix:${runtime}/pulse/native"; }
-      // lib.optionalAttrs (p ? inputMethod) {
+      // lib.optionalAttrs (p ? inputMethod && !waylandTextInput) {
         XMODIFIERS = "@im=fcitx";
       }
-      // lib.optionalAttrs (p ? inputMethod) {
+      // lib.optionalAttrs (p ? inputMethod && !waylandTextInput) {
         GTK_IM_MODULE =
           if p.inputMethod == "fcitx-xim" then "xim"
           else if p.inputMethod == "fcitx-ibus" then "fcitx"
           else p.inputMethod;
       }
-      // lib.optionalAttrs (p ? inputMethod && p.inputMethod != "fcitx-xim") {
+      // lib.optionalAttrs (waylandTextInput) {
+        QT_IM_MODULE = "text-input-unstable-v3";
+      }
+      // lib.optionalAttrs (p ? inputMethod && p.inputMethod != "fcitx-xim" && !waylandTextInput) {
         QT_IM_MODULE =
           if p.inputMethod == "fcitx-ibus" then "ibus"
           else if p.inputMethod == "fcitx" then "fcitx"

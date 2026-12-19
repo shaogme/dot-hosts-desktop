@@ -104,6 +104,9 @@ let
       };
     };
   };
+  wechatWayland = probe "wechat" {
+    app.inputMethod = "wayland-text-v3";
+  } { };
   wineTrayProbePython = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.xlib ]);
   overlapping = probe "clash-verge" { app.grants.local = {
     purpose = "import"; mode = "ro"; source.home = "Overlap/first"; reason = "VM test";
@@ -128,6 +131,7 @@ let
       if test -S "$XDG_RUNTIME_DIR/custom-wl" && test -S /tmp/.X11-unix/X88; then break; fi
       sleep .2
     done
+    ${wechatWayland}/bin/wechat wayland
     mkdir Downloads 下载 Work Output Overlap
     export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
     ${trayProbePython}/bin/python3 \

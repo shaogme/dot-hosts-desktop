@@ -16,7 +16,7 @@ let
     portal = [ "desktop" ];
     notifications = [ "notify" ];
     tray = [ "status-notifier" ];
-    inputMethod = [ "fcitx" "ibus" "fcitx-ibus" "fcitx-xim" ];
+    inputMethod = [ "fcitx" "ibus" "fcitx-ibus" "fcitx-xim" "wayland-text-v3" ];
     seccomp = [ "development" ];
     cgroup = [ "read" ];
     kvm = [ "device" ];
