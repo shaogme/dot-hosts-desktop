@@ -22,9 +22,9 @@
       },
       "branch": "main",
       "submodules": false,
-      "revision": "61bdbaeb1b53a3b25510d126d6a132fd27314017",
-      "url": "https://github.com/shaogme/dot-exts/archive/61bdbaeb1b53a3b25510d126d6a132fd27314017.tar.gz",
-      "hash": "sha256-aH5ug7gS0V/o1q/nvxj3c/+QXrwkYbXeFCNdZY+QPqQ="
+      "revision": "43e46850a1d528e734bfa01c91ffb20dd22f9b22",
+      "url": "https://github.com/shaogme/dot-exts/archive/43e46850a1d528e734bfa01c91ffb20dd22f9b22.tar.gz",
+      "hash": "sha256-uAaybQt8j8iyre2uzwjW3WFXw9+jZzT2qovBJ+1pStM="
     },
     "home-manager": {
       "type": "Git",
