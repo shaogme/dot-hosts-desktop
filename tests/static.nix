@@ -369,15 +369,26 @@ let
   chatgptPlans = cfg.desktop.apps.chatgpt.package.plans;
   proxyPolicyOK = lib.all (id:
     let run = cfg.desktop.apps.${id}.package.plans.app.run;
-        expectedServices = if (run.permissions.tray or null) == "status-notifier" then {
-          tray = [
-            "--talk=org.kde.StatusNotifierWatcher"
-            "--talk=org.freedesktop.StatusNotifierWatcher"
-            "--own=org.kde.*"
-            "--own=org.freedesktop.*"
-          ];
-        } else { };
+        expectedServices =
+          (if (run.permissions.tray or null) == "status-notifier" then {
+            tray = [
+              "--talk=org.kde.StatusNotifierWatcher"
+              "--talk=org.freedesktop.StatusNotifierWatcher"
+              "--own=org.kde.*"
+              "--own=org.freedesktop.*"
+            ];
+          } else { })
+          // (if (run.permissions.xdgOpen or null) == "host" then {
+            xdgOpen = [
+              "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.OpenURI@/org/freedesktop/portal/desktop"
+              "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.OpenFile@/org/freedesktop/portal/desktop"
+            ];
+          } else { });
     in run.grants == {} && run.services == expectedServices && run.permissions.network == "host"
+      && ((run.permissions.xdgOpen or null) != "host" || (
+        run.environment.GIO_USE_PORTALS == "1"
+        && lib.any (mount: mount.target == "/run/app-bin/xdg-open" && mount.kind == "executable") run.mounts
+      ))
       && (run.permissions.route or null) == (if socksTunEnabled then "bypass" else null)
       && run.bypassGid == (if socksTunEnabled then proxyBypassGid else null)
   ) [ "v2rayn" "clash-verge" ];

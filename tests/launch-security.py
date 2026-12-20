@@ -59,9 +59,30 @@ with tempfile.TemporaryDirectory(prefix="app chooser ") as directory:
     assert launch.rewrite("file://" + str(outside), [], [], allow_ungranted=True) is None
     os.close(fd)
 
+    document_root = root / "runtime" / "doc" / "document-id"
+    document_root.mkdir(parents=True)
+    document_file = document_root / "received.txt"
+    document_file.write_text("passed through the XDG document portal\n")
+    session = object.__new__(launch.Session)
+    session.runtime = str(root / "runtime")
+    copied, target = launch.import_portal_document(
+        session, {"transfers": ["import"]}, str(document_file), "0-portal-file")
+    with os.fdopen(os.dup(copied), "rb") as imported:
+        assert imported.read() == b"passed through the XDG document portal\n"
+    assert target == "/tmp/import/0-portal-file"
+    os.close(copied)
+    try:
+        launch.import_portal_document(
+            session, {"transfers": []}, str(document_file), "denied")
+    except ValueError as error:
+        assert "file transfer forbidden by policy" in str(error)
+    else:
+        raise AssertionError("portal document import bypassed files.import policy")
+
     session = object.__new__(launch.Session)
     session.uid = os.getuid()
     session.imported = []
+    session.runtime = str(root / "runtime")
     captured = []
     old_call, old_bwrap = launch.subprocess.call, getattr(launch, "BWRAP", None)
     launch.BWRAP = "/bin/bwrap"
@@ -83,6 +104,25 @@ with tempfile.TemporaryDirectory(prefix="app chooser ") as directory:
     assert command[-2:] == ["/bin/probe", "/tmp/import/0-external config.yaml"]
     batch = os.pread(int(command[2]), 65536, 0).decode()
     assert "--ro-bind-data" in batch and "/tmp/import/0-external config.yaml" in batch
+    for fd, _ in session.imported:
+        os.close(fd)
+    session.imported = []
+
+    captured.clear()
+    launch.BWRAP = "/bin/bwrap"
+    launch.subprocess.call = lambda command, **kwargs: captured.append(command) or 0
+    portal_plan = dict(plan)
+    portal_plan["command"] = ["/bin/portal-target"]
+    portal_plan["cwd"] = "/"
+    try:
+        assert session.execute(portal_plan, ["file://" + str(document_file)]) == 0
+    finally:
+        launch.subprocess.call = old_call
+    assert captured[0][-2:] == ["/bin/portal-target", "/tmp/import/0-portal-file"]
+    portal_batch = os.pread(int(captured[0][2]), 65536, 0).decode()
+    assert "--ro-bind-data" in portal_batch and "/tmp/import/0-portal-file" in portal_batch
+    for fd in session.imported:
+        os.close(fd[0])
 
     # The graphics sysfs view exposes one DRM device subtree and only empty
     # bus target directories needed to resolve its subsystem/driver links.

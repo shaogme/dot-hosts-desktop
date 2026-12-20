@@ -12,6 +12,7 @@
     optional.fonts = [ "system" ];
     optional.network = [ "host" ];
     optional.inputMethod = [ "fcitx" ];
+    optional.xdgOpen = [ "host" ];
     optional.files.project = {
       kind = "directory";
       modes = [
@@ -24,6 +25,7 @@
     reasons."graphics" = "GPU 加速编辑器渲染";
     reasons."fonts" = "读取系统统一字体包以渲染编辑器界面";
     reasons."inputMethod" = "Fcitx 中文输入上下文";
+    reasons."xdgOpen" = "调用宿主机默认应用或其他桌面应用";
     reasons."files.project" = "编辑指定项目";
   };
 }

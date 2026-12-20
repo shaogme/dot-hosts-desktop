@@ -82,6 +82,7 @@ let
 
   appEntryDefaults = enabled: appEntries: {
     entries.app = (lib.optionalAttrs enabled appEntries) // {
+      xdgOpen = lib.mkIf enabled (lib.mkDefault "host");
       graphics = graphics enabled;
       fonts = systemFonts enabled;
     };
@@ -160,6 +161,7 @@ in
       enable = lib.mkDefault true;
       entries = {
         app = {
+          xdgOpen = lib.mkIf config.desktop.apps.steam.enable (lib.mkDefault "host");
           tray = lib.mkDefault "status-notifier";
           fonts = systemFonts config.desktop.apps.steam.enable;
           grants = lib.mkIf config.desktop.apps.steam.enable {
@@ -173,6 +175,7 @@ in
       enable = lib.mkDefault true;
       entries = {
         app = {
+          xdgOpen = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "host");
           notifications = lib.mkDefault "notify";
           tray = lib.mkDefault "status-notifier";
           inputMethod = lib.mkDefault "fcitx";
@@ -211,5 +214,18 @@ in
       inputMethod = lib.mkDefault "fcitx";
       grants.coding = codingGrant;
     };
+  };
+
+  # Only assign defaults for unique application protocols. Browser defaults
+  # remain a host preference because several browsers can be installed.
+  xdg.mime.defaultApplications = {
+    "x-scheme-handler/codex" = lib.mkIf config.desktop.apps.chatgpt.enable
+      (lib.mkDefault [ "chatgpt.desktop" ]);
+    "x-scheme-handler/steam" = lib.mkIf config.desktop.apps.steam.enable
+      (lib.mkDefault [ "steam.desktop" ]);
+    "x-scheme-handler/steamlink" = lib.mkIf config.desktop.apps.steam.enable
+      (lib.mkDefault [ "steam.desktop" ]);
+    "x-scheme-handler/tg" = lib.mkIf (appEnabled "telegram-desktop" [ "telegram" ])
+      (lib.mkDefault [ "telegram-desktop.desktop" ]);
   };
 }

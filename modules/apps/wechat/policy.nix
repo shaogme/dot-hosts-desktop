@@ -14,6 +14,7 @@
     optional.tray = [ "status-notifier" ];
     optional.audio = [ "pulse" ];
     optional.notifications = [ "notify" ];
+    optional.xdgOpen = [ "host" ];
     optional.inputMethod = [ "fcitx" "wayland-text-v3" ];
     optional.files.download = {
       kind = "directory";
@@ -38,6 +39,7 @@
     reasons.tray = "通过会话总线向桌面托盘注册状态项";
     reasons."audio" = "媒体播放或通话，可能录音";
     reasons."notifications" = "发送消息通知";
+    reasons."xdgOpen" = "调用宿主机默认应用或其他桌面应用";
     reasons."inputMethod" = "通过 Wayland text-input-v3 协议使用 Fcitx 输入法";
     reasons."files.download" = "独立下载目录";
     reasons."files.shared" = "读取待上传或发送的共享文件";

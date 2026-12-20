@@ -12,6 +12,7 @@
   wineAliases ? [ ],
 }:
 let
+  xdgOpenHelper = import ./xdg-open.nix { inherit pkgs; };
   policies = (import ./policy.nix { inherit lib; }).compile id settings;
   globalGrants = lib.concatMap (appId:
     let entries = settings.globalActive.${appId}; in
@@ -92,6 +93,7 @@ let
       inherit (policy) domain permissions reasons;
       p = permissions;
       display = p.display or null;
+      xdgOpen = (p.xdgOpen or null) == "host";
       home = if private then "/home/chatgpt" else "/home/app";
       downloadGrant = lib.findFirst
         (grant: grant.purpose == "download" && grant.target.home != null)
@@ -175,6 +177,12 @@ let
             "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.Read@/org/freedesktop/portal/desktop"
           ];
         }
+        // lib.optionalAttrs xdgOpen {
+          xdgOpen = [
+            "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.OpenURI@/org/freedesktop/portal/desktop"
+            "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.OpenFile@/org/freedesktop/portal/desktop"
+          ];
+        }
         // lib.optionalAttrs (p ? notifications) {
           notifications = [
             "--call=org.freedesktop.Notifications=org.freedesktop.Notifications.Notify@/org/freedesktop/Notifications"
@@ -191,7 +199,7 @@ let
       environment = {
         HOME = home;
         USER = if private then "chatgpt" else "app";
-        PATH = "/usr/bin:/usr/sbin";
+        PATH = (if xdgOpen then "/run/app-bin:" else "") + "/usr/bin:/usr/sbin";
         LANG = "C.UTF-8";
         TZ = "UTC";
         XDG_RUNTIME_DIR = runtime;
@@ -202,6 +210,9 @@ let
           [ "/usr/share" ] ++ map (d: "${d}/share") (builtins.attrNames drivers)
         );
         SSL_CERT_FILE = ca;
+      }
+      // lib.optionalAttrs xdgOpen {
+        GIO_USE_PORTALS = "1";
       }
       // lib.optionalAttrs (downloadGrant != null) {
         XDG_DOWNLOAD_DIR = "${home}/${downloadGrant.target.home}";
@@ -280,6 +291,7 @@ let
           pkgs.cacert
           fonts
         ]
+        ++ lib.optional xdgOpen xdgOpenHelper
         ++ lib.optional inputMethodEnabled inputMethodMachineId
         ++ lib.optional (gtkInputMethodCache != null) gtkInputMethodCache
         ++ builtins.attrValues drivers
@@ -337,6 +349,9 @@ let
         ++ lib.optional (p ? audio) (resource "audio" "socket" "pulse" "${runtime}/pulse/native" "ro")
         ++ lib.optional (services != { }) (
           record "services" "socket" "proxy" "${runtime}/bus" "ro" "按方法过滤的会话代理"
+        )
+        ++ lib.optional xdgOpen (
+          resource "xdgOpen" "executable" "${xdgOpenHelper}/bin/xdg-open" "/run/app-bin/xdg-open" "ro"
         )
         ++ lib.optional (p ? graphics) (device "graphics" "/dev/dri/renderD128")
         ++ lib.mapAttrsToList (
@@ -424,7 +439,7 @@ let
     let
       targets = map (m: m.target) plan.mounts;
       home = plan.environment.HOME or null;
-      parents = [ "/dev" "/tmp" "/etc" "/run" "${pkgs.glibc}/etc" ]
+      parents = [ "/dev" "/tmp" "/etc" "/run" "/usr" "${pkgs.glibc}/etc" ]
         ++ lib.optional (home != null) home;
       valid = path: lib.all (parent:
         !(lib.hasPrefix (parent + "/") path) || builtins.elem parent parents || (parent == "/nix/store" && (path == "${pkgs.glibc}/etc" || lib.hasPrefix "${pkgs.glibc}/etc/" path))

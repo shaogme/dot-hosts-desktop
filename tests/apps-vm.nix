@@ -25,6 +25,18 @@ let
             exit 0
           fi
         ''}
+        ${lib.optionalString (id == "clash-verge") ''
+          case "''${1-}" in
+            portal-uri) exec xdg-open "mailto:portal-probe@example.invalid" ;;
+            portal-file) exec xdg-open "$HOME/portal-source" ;;
+            /tmp/import/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
+          esac
+        ''}
+        ${lib.optionalString (id == "telegram-desktop") ''
+          case "''${1-}" in
+            /tmp/import/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
+          esac
+        ''}
         ${pkgs.python3}/bin/python3 -I ${./apps-probe.py} ${id} "$@"
         ${lib.optionalString (id == "peazip") ''
           echo compressed >sample
@@ -59,6 +71,7 @@ let
   editor = probe "vscode" { app.grants.repo = {
     purpose = "project"; mode = "rw"; source.home = "开发 工作"; reason = "VM test";
   }; } { };
+  portalApp = probe "clash-verge" { app.xdgOpen = "host"; } { };
   file = probe "clash-verge" { app.grants.input = {
     purpose = "import"; mode = "ro"; source.home = "单个 文件"; reason = "VM test";
   }; } { };
@@ -76,6 +89,7 @@ let
     };
   } { fontPackages = [ pkgs.noto-fonts-cjk-serif ]; };
   downloads = probe "telegram-desktop" {
+    app.xdgOpen = "host";
     app.grants.downloads = {
       purpose = "download";
       mode = "rw";
@@ -134,6 +148,25 @@ let
     ${wechatWayland}/bin/wechat wayland
     mkdir Downloads 下载 Work Output Overlap
     export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    mkdir -p "$HOME/.sandboxes/clash-verge"
+    echo 'private app file' >"$HOME/.sandboxes/clash-verge/portal-source"
+    ${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} \
+      ${downloads}/bin/telegram-desktop "$HOME/portal.log" >portal-mock.log 2>&1 &
+    portal_pid=$!
+    trap 'kill "$portal_pid" 2>/dev/null || true; wait "$portal_pid" 2>/dev/null || true' EXIT
+    for i in {1..100}; do
+      if test -e portal.log.ready; then break; fi
+      sleep .1
+    done
+    test -e portal.log.ready || { cat portal-mock.log; exit 1; }
+    ${portalApp}/bin/clash-verge portal-uri
+    grep -Fx 'URI mailto:portal-probe@example.invalid' portal.log
+    ${portalApp}/bin/clash-verge portal-file
+    grep -Fx 'FILE file:///run/user/1234/doc/xdg-open-test/received.txt' portal.log
+    test "$(cat "$HOME/.sandboxes/telegram-desktop/portal-received")" = 'private app file'
+    kill "$portal_pid"
+    wait "$portal_pid" || true
+    trap - EXIT
     ${trayProbePython}/bin/python3 \
       ${./status-notifier-watcher.py} >watcher.log 2>&1 &
     watcher_pid=$!

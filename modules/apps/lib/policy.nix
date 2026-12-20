@@ -14,6 +14,7 @@ let
     drivers32 = [ "enabled" ];
     nested = [ "user" ];
     portal = [ "desktop" ];
+    xdgOpen = [ "host" ];
     notifications = [ "notify" ];
     tray = [ "status-notifier" ];
     inputMethod = [ "fcitx" "ibus" "fcitx-ibus" "fcitx-xim" "wayland-text-v3" ];

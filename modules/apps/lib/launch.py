@@ -255,6 +255,28 @@ def select_transfer(session, plan, purpose, initial_path=None, target_name=None)
             with os.fdopen(output, "wb") as out:
                 shutil.copyfileobj(source, out)
 
+
+def import_portal_document(session, plan, path, target_name):
+    """Copy one XDG document-portal file into an app that allows file imports."""
+    require("import" in plan["transfers"], "file transfer forbidden by policy")
+    prefix = session.runtime + "/doc/"
+    require(path.startswith(prefix), "not an XDG document-portal path")
+    relative = path[len(prefix):]
+    components = parts(relative)
+    require(len(components) >= 2, "invalid XDG document-portal path")
+    fd = absolute(path, False)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode), "XDG document import requires a regular file")
+        with open(f"/proc/self/fd/{fd}", "rb") as source:
+            copy = os.memfd_create("portal-import")
+            with os.fdopen(os.dup(copy), "wb") as out:
+                shutil.copyfileobj(source, out)
+            os.lseek(copy, 0, os.SEEK_SET)
+        return copy, "/tmp/import/" + target_name
+    finally:
+        os.close(fd)
+
 def rewrite(arg, grants, schemes, allow_ungranted=False):
     require(not re.search(r"[\x00-\x1f\x7f]", arg), "control character in argument")
     uri = urllib.parse.urlsplit(arg)
@@ -495,6 +517,13 @@ class Session:
                     args.extend(["--ro-bind", path, path])
             elif kind == "link":
                 args.extend(["--symlink", src, target])
+            elif kind == "executable":
+                fd = absolute(src, False)
+                info = os.fstat(fd)
+                require(stat.S_ISREG(info.st_mode) and info.st_mode & 0o111,
+                        "expected executable file")
+                args.extend(["--dir", os.path.dirname(target)])
+                bind(fd, target, "ro")
             elif kind == "volume":
                 fd = self.volume(src)
                 if src == plan["domain"]:
@@ -569,9 +598,13 @@ class Session:
                                    if parsed.scheme == "file" else argument)
                         if not initial.startswith("/"):
                             initial = os.path.abspath(initial)
-                        value_fd, target = select_transfer(
-                            self, plan, "import", initial,
-                            f"{len(self.imported)}-{Path(initial).name}")
+                        if initial.startswith(self.runtime + "/doc/"):
+                            value_fd, target = import_portal_document(
+                                self, plan, initial, f"{len(self.imported)}-portal-file")
+                        else:
+                            value_fd, target = select_transfer(
+                                self, plan, "import", initial,
+                                f"{len(self.imported)}-{Path(initial).name}")
                         self.imported.append((value_fd, target))
                         value = target
                     rewritten.append(value)

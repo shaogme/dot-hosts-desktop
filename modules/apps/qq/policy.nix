@@ -10,6 +10,7 @@
     optional.fonts = [ "system" ];
     optional.audio = [ "pulse" ];
     optional.notifications = [ "notify" ];
+    optional.xdgOpen = [ "host" ];
     optional.tray = [ "status-notifier" ];
     optional.inputMethod = [ "fcitx" ];
     optional.files.download = {
@@ -34,6 +35,7 @@
     reasons."fonts" = "读取系统统一字体包以渲染界面";
     reasons."audio" = "媒体播放或通话，可能录音";
     reasons."notifications" = "发送消息通知";
+    reasons."xdgOpen" = "调用宿主机默认应用或其他桌面应用";
     reasons.tray = "通过会话总线向桌面托盘注册 StatusNotifierItem";
     reasons."inputMethod" = "中文输入上下文";
     reasons."files.download" = "独立下载目录";

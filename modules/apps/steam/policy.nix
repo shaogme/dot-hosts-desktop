@@ -14,6 +14,7 @@
     required.graphics = "render";
     required.drivers32 = "enabled";
     optional.fonts = [ "system" ];
+    optional.xdgOpen = [ "host" ];
     optional.tray = [ "status-notifier" ];
     optional.gamepad = [ "joystick" ];
     reasons.tray = "通过会话总线向桌面托盘注册状态项";
@@ -29,6 +30,7 @@
     reasons."graphics" = "GPU 加速渲染";
     reasons."drivers32" = "32 位游戏渲染";
     reasons."fonts" = "读取系统统一字体包以渲染 Steam 界面与游戏";
+    reasons."xdgOpen" = "调用宿主机默认应用或其他桌面应用";
     reasons."files.library" = "指定游戏库";
     schemes = [
       "steam"

@@ -10,6 +10,7 @@
     required.seccomp = "development";
     optional.notifications = [ "notify" ];
     optional.tray = [ "status-notifier" ];
+    optional.xdgOpen = [ "host" ];
     optional.inputMethod = [ "fcitx" ];
     optional.fonts = [ "system" ];
     optional.files.project = {
@@ -28,6 +29,7 @@
     reasons."nested" = "内部沙箱或隔离构建";
     reasons."graphics" = "GPU 加速渲染";
     reasons."portal" = "桌面设置读取";
+    reasons."xdgOpen" = "调用宿主机默认应用或其他桌面应用";
     reasons."seccomp" = "限制开发进程的内核调用";
     reasons."notifications" = "接收应用通知";
     reasons.tray = "通过会话总线向桌面托盘注册 StatusNotifierItem";

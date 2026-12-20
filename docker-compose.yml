@@ -55,7 +55,7 @@ services:
     <<: *podman-engine
   dev:
     <<: *app-base
-    container_name: dot-hosts-desktop-dev
+    container_name: dot-hosts-desktop
     depends_on:
       podman:
         condition: service_healthy

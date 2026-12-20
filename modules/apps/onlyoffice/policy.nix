@@ -10,6 +10,7 @@
     optional.graphics = [ "render" ];
     optional.fonts = [ "system" ];
     optional.inputMethod = [ "fcitx" "ibus" "fcitx-ibus" "fcitx-xim" ];
+    optional.xdgOpen = [ "host" ];
     optional.files.import = {
       kind = "file";
       modes = [ "ro" ];
@@ -25,6 +26,7 @@
     reasons."graphics" = "GPU 加速文档渲染";
     reasons."fonts" = "读取系统统一字体包以排版文档";
     reasons."inputMethod" = "通过输入法客户端模块或 XIM 连接会话输入法";
+    reasons."xdgOpen" = "调用宿主机默认应用或其他桌面应用";
     reasons."files.import" = "读取指定文件";
     reasons."files.work" = "文档编辑";
   };
