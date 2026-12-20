@@ -187,10 +187,11 @@ let
   sandboxSecurityCheck = import ./sandbox-security.nix;
   dependencyManagementCheck = import ./dependency-check.nix;
   vscodeLifecycleVM = import ./vscode-lifecycle-vm.nix { pkgs = variantPkgs; };
+  chatgptVM = (import ./chatgpt.nix { pkgs = variantPkgs; }).vm;
 
 in
 allTests // themeCoverage // {
   __themeVariants = themeVariantDefs;
   appsVM = import ./apps-vm.nix { pkgs = variantPkgs; };
-  inherit sandboxSecurityCheck dependencyManagementCheck vscodeLifecycleVM;
+  inherit sandboxSecurityCheck dependencyManagementCheck vscodeLifecycleVM chatgptVM;
 }

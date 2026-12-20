@@ -1,0 +1,14 @@
+[package]
+name = "app-instance-host"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+app-instance-protocol = { path = "../app-instance-protocol" }
+app-plan = { path = "../app-plan" }
+app-safe-fs = { path = "../app-safe-fs" }
+rustix = { workspace = true, features = ["fs", "net", "process", "rand"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

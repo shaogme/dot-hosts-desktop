@@ -1,0 +1,11 @@
+[package]
+name = "app-instance-protocol"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+base64.workspace = true
+rustix = { workspace = true, features = ["event", "fs", "net"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "app-launcher"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+base64.workspace = true
+app-instance-host = { path = "../app-instance-host" }
+app-plan = { path = "../app-plan" }
+app-safe-fs = { path = "../app-safe-fs" }
+app-sandbox = { path = "../app-sandbox" }
+app-transfer = { path = "../app-transfer" }
+rustix = { workspace = true, features = ["fs", "process"] }
+
+[[bin]]
+name = "app-launcher"
+path = "src/main.rs"

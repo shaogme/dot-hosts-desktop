@@ -344,7 +344,9 @@ ChatGPT 还有专用的静态检查、包构建和私有 Store VM 测试，命�
 - [lib/policy.nix](./lib/policy.nix)：权限维度、授权校验和运行计划编译。
 - [lib/system-policy.nix](./lib/system-policy.nix)：全局拒绝列表、数据根、游戏手柄和跨状态域授权检查。
 - [lib/managed.nix](./lib/managed.nix)：每个入口的挂载清单、环境、服务代理和启动计划。
-- [lib/launch.py](./lib/launch.py)：运行时路径校验、交互导入/导出、D-Bus 代理、单实例请求桥接和 Bubblewrap 执行。
-- [lib/instance.py](./lib/instance.py)：沙箱内的长期应用进程和参数转发代理。
+- [lib/rust-runtime.nix](./lib/rust-runtime.nix)：离线构建并测试 Rust launcher、singleton runner 和 Portal opener。
+- [`rust/crates/app-launcher`](../../rust/crates/app-launcher)：宿主入口编排、路由组切换、transfer 与沙箱生命周期。
+- [`rust/crates/app-instance-runner`](../../rust/crates/app-instance-runner)：沙箱内的长期应用进程和参数转发代理。
+- [`rust/crates/xdg-open-portal`](../../rust/crates/xdg-open-portal)：Portal `OpenURI` / `OpenFile` 客户端，安装为沙箱内的 `xdg-open`。
 - [lib/fetch-with-retry.nix](./lib/fetch-with-retry.nix)：带哈希验证的重试下载器，支持断点续传。
 - [lib/mk-sandboxed-app/](./lib/mk-sandboxed-app/)：源码解包、FHS 构建、启动器、Wine 和桌面项构造器。

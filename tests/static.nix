@@ -367,6 +367,17 @@ let
       pkgs.emptyFile;
 
   chatgptPlans = cfg.desktop.apps.chatgpt.package.plans;
+  managedPackages = lib.filterAttrs
+    (appId: _: builtins.pathExists (../modules/apps + "/${appId}/default.nix"))
+    cfg.desktop.apps;
+  rustRunnerPathsValid = lib.all
+    (app:
+      let run = app.package.plans.app.run;
+      in run.instance == null || (
+        lib.hasPrefix "/nix/store/" run.instance.runner
+        && lib.hasSuffix "/bin/app-instance-runner" run.instance.runner
+      ))
+    (builtins.attrValues managedPackages);
   proxyPolicyOK = lib.all (id:
     let run = cfg.desktop.apps.${id}.package.plans.app.run;
         expectedServices =
@@ -387,7 +398,13 @@ let
     in run.grants == {} && run.services == expectedServices && run.permissions.network == "host"
       && ((run.permissions.xdgOpen or null) != "host" || (
         run.environment.GIO_USE_PORTALS == "1"
-        && lib.any (mount: mount.target == "/run/app-bin/xdg-open" && mount.kind == "executable") run.mounts
+        && lib.any (mount:
+          mount.target == "/run/app-bin/xdg-open"
+          && mount.kind == "executable"
+          && lib.hasPrefix "/nix/store/" mount.source
+          && lib.hasInfix "sandboxed-xdg-open-rust" mount.source
+          && lib.hasSuffix "/bin/xdg-open" mount.source
+        ) run.mounts
       ))
       && (run.permissions.route or null) == (if socksTunEnabled then "bypass" else null)
       && run.bypassGid == (if socksTunEnabled then proxyBypassGid else null)
@@ -401,6 +418,13 @@ pkgs.runCommand "${name}-static-check" {
   passthru = { inherit eval evalThemeDark evalThemeLight evalThemeGeoclue evalThemeCustom evalThemeDisabled evalThemeIconsDisabled evalThemeHMDisabled; };
 } ''
   echo "--- 正在执行静态检查 [${name}] ---"
+
+  ${if rustRunnerPathsValid then ''
+    echo "[${name}] Rust singleton runner 路径检查通过。"
+  '' else ''
+    echo "错误: singleton manifest 未指向 Rust app-instance-runner"
+    exit 1
+  ''}
 
   ${if failedCount > 0 then ''
     ${failuresBash}

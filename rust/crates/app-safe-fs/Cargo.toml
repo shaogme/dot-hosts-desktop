@@ -1,0 +1,8 @@
+[package]
+name = "app-safe-fs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+app-plan = { path = "../app-plan" }
+rustix = { workspace = true, features = ["fs", "process", "rand"] }

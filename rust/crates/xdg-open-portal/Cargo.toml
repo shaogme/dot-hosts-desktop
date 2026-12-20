@@ -1,0 +1,13 @@
+[package]
+name = "xdg-open-portal"
+version.workspace = true
+edition.workspace = true
+
+
+[dependencies]
+serde.workspace = true
+zbus.workspace = true
+
+[[bin]]
+name = "xdg-open-portal"
+path = "src/main.rs"

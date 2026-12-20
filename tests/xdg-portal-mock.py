@@ -1,6 +1,7 @@
 import asyncio
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 from urllib.parse import quote
@@ -27,6 +28,13 @@ class OpenURIPortal(ServiceInterface):
 
     @method()
     def OpenFile(self, parent_window: "s", fd: "h", options: "a{sv}") -> "o":
+        descriptor_info = os.fstat(fd)
+        if stat.S_ISDIR(descriptor_info.st_mode):
+            with open(log_path, "a", encoding="utf-8") as log:
+                log.write("DIRECTORY\n")
+            return "/org/freedesktop/portal/desktop/request/directory"
+        if not stat.S_ISREG(descriptor_info.st_mode):
+            raise DBusError("org.freedesktop.DBus.Error.InvalidArgs", "unsupported file type")
         os.makedirs(document_path.parent, mode=0o700, exist_ok=True)
         with os.fdopen(os.dup(fd), "rb") as source, open(document_path, "wb") as target:
             target.write(source.read())

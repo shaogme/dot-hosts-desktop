@@ -64,9 +64,49 @@ jobs:
           echo "Running tests for host: ${{ matrix.host }}"
           bash tests/run.sh "${{ matrix.host }}"
 
+  managed-app-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@main
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@master
+        with:
+          enable_kvm: true
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            system-features = kvm big-parallel nixos-test
+            substituters = https://cache.nixos.org
+            trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }} api.github.com=${{ secrets.GITHUB_TOKEN }}
+
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -la /dev/kvm
+
+      - name: Run managed app Rust and Nix security tests
+        run: nix-build tests -A sandboxSecurityCheck --no-out-link
+
+      - name: Run managed app VM integration tests
+        run: |
+          nix-build tests -A appsVM --no-out-link \
+            --option substituters https://cache.nixos.org \
+            --option trusted-public-keys cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+
+      - name: Run VS Code lifecycle VM integration test
+        run: nix-build tests -A vscodeLifecycleVM --no-out-link
+
+      - name: Run ChatGPT private Store VM integration test
+        run: nix-build tests -A chatgptVM --no-out-link
+
   ci-success:
     needs: 
       - host-tests
+      - managed-app-tests
     runs-on: ubuntu-latest
     if: always()
     steps:

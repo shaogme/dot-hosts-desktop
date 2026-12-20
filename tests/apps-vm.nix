@@ -29,12 +29,18 @@ let
           case "''${1-}" in
             portal-uri) exec xdg-open "mailto:portal-probe@example.invalid" ;;
             portal-file) exec xdg-open "$HOME/portal-source" ;;
+            portal-help) exec xdg-open --help ;;
+            portal-empty) exec xdg-open ;;
+            portal-separator-empty) exec xdg-open -- ;;
+            portal-localhost) exec xdg-open "file://localhost/home/app/portal-source" ;;
+            portal-directory) exec xdg-open "$HOME/portal-directory" ;;
+            portal-stop) exec xdg-open "mailto:first-error-probe@example.invalid" "file://remote/tmp/file" "mailto:should-not-open@example.invalid" ;;
             /tmp/import/*|/tmp/app-import-inbox/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
           esac
         ''}
         ${lib.optionalString (id == "telegram-desktop") ''
           case "''${1-}" in
-            /tmp/import/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
+            /tmp/import/*|/tmp/app-import-inbox/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
           esac
         ''}
         ${pkgs.python3}/bin/python3 -I ${./apps-probe.py} ${id} "$@"
@@ -114,6 +120,9 @@ let
         kind = "directory";
         device = null;
         mode = "ro";
+        purpose = "shared";
+        reason = "VM conflict fixture";
+        target.home = null;
         share = "outgoing-files";
       };
     };
@@ -130,11 +139,13 @@ let
       grants.remote = {
         base = "HOME"; path = "Overlap/second"; kind = "file"; device = null;
         mode = "rw"; share = null;
+        purpose = "project"; reason = "VM conflict fixture"; target.home = null;
       };
     };
   };
   check = pkgs.writeShellScript "test-managed-apps" ''
     set -eux
+    grep -F '/bin/app-launcher' "$(readlink -f ${v}/bin/v2rayn)"
     cd "$HOME"
     export DISPLAY=:88 XAUTHORITY=$XDG_RUNTIME_DIR/auth WAYLAND_DISPLAY=custom-wl
     export SSH_AUTH_SOCK=/secret HTTP_PROXY=http://127.0.0.1:1
@@ -150,6 +161,7 @@ let
     export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
     mkdir -p "$HOME/.sandboxes/clash-verge"
     echo 'private app file' >"$HOME/.sandboxes/clash-verge/portal-source"
+    mkdir "$HOME/.sandboxes/clash-verge/portal-directory"
     ${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} \
       ${downloads}/bin/telegram-desktop "$HOME/portal.log" >portal-mock.log 2>&1 &
     portal_pid=$!
@@ -159,11 +171,23 @@ let
       sleep .1
     done
     test -e portal.log.ready || { cat portal-mock.log; exit 1; }
+    ${portalApp}/bin/clash-verge portal-help >portal-help.log
+    grep -Fx 'Usage: xdg-open URI|FILE [URI|FILE ...]' portal-help.log
+    if ${portalApp}/bin/clash-verge portal-empty >portal-empty.log 2>&1; then exit 1; fi
+    grep -F 'xdg-open: expected at least one URI or file path' portal-empty.log
+    if ${portalApp}/bin/clash-verge portal-separator-empty >portal-separator-empty.log 2>&1; then exit 1; fi
+    grep -F 'xdg-open: expected at least one URI or file path' portal-separator-empty.log
     ${portalApp}/bin/clash-verge portal-uri
     grep -Fx 'URI mailto:portal-probe@example.invalid' portal.log
     ${portalApp}/bin/clash-verge portal-file
     grep -Fx 'FILE file:///run/user/1234/doc/xdg-open-test/received.txt' portal.log
     test "$(cat "$HOME/.sandboxes/telegram-desktop/portal-received")" = 'private app file'
+    ${portalApp}/bin/clash-verge portal-localhost
+    ${portalApp}/bin/clash-verge portal-directory
+    grep -Fx 'DIRECTORY' portal.log
+    if ${portalApp}/bin/clash-verge portal-stop >portal-stop.log 2>&1; then exit 1; fi
+    grep -Fx 'URI mailto:first-error-probe@example.invalid' portal.log
+    if grep -F 'URI mailto:should-not-open@example.invalid' portal.log; then exit 1; fi
     kill "$portal_pid"
     wait "$portal_pid" || true
     trap - EXIT
@@ -224,7 +248,13 @@ for _ in range(100):
 else:
     raise SystemExit("local proxy did not listen")
 '
-      curl --noproxy "" -x http://127.0.0.1:18080 --max-time 5 http://192.0.2.44:18081/subscription | grep fixture || { cat core.log; exit 1; }
+      for attempt in {1..10}; do
+        if curl --silent --show-error --noproxy "" -x http://127.0.0.1:18080 --max-time 2 http://192.0.2.44:18081/subscription | grep -q fixture; then
+          break
+        fi
+        if [ "$attempt" = 10 ]; then cat core.log; exit 1; fi
+        sleep .1
+      done
       "$bin" instance-check
       if [ "$bin" = "${c}/bin/clash-verge" ]; then
         echo 'forwarded import' >instance-import-source

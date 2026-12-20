@@ -1,0 +1,9 @@
+[package]
+name = "app-transfer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+app-plan = { path = "../app-plan" }
+app-safe-fs = { path = "../app-safe-fs" }
+rustix = { workspace = true, features = ["fs", "rand"] }

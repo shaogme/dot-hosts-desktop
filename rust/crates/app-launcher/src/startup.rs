@@ -1,0 +1,553 @@
+use crate::{
+    cli::Cli,
+    route::RouteController,
+    transfer::TransferController,
+    types::{AccountContext, ActiveRule, PreparedArguments, StartupFailure, WrapperPaths},
+};
+use app_instance_host::{ClaimOutcome, ClaimRequest, HostLimits, InstanceManager};
+use app_plan::{ManifestValidator, Nullable, PhasePlan};
+use app_safe_fs::{FsRoot, VolumeHandle, VolumeRequest};
+use app_sandbox::{
+    BubblewrapArgs, BubblewrapBuilder, BubblewrapRequest, BusProxy, ImportedDescriptor,
+    InstanceDescriptors, ProxySettings,
+};
+use app_transfer::PreparedImport;
+use rustix::{
+    fd::{AsRawFd, BorrowedFd},
+    fs::{flock, fstat, open, FlockOperation, Mode, OFlags, RawDir},
+    io::{dup, fcntl_setfd, Errno, FdFlags},
+    process::{getegid, getuid, umask},
+};
+use std::{
+    env::{self, vars_os},
+    ffi::{OsStr, OsString},
+    fs::read_to_string,
+    io::{Error, ErrorKind, Result},
+    mem::MaybeUninit,
+    os::unix::process::{CommandExt, ExitStatusExt},
+    process::{Child, Command, ExitStatus},
+    result::Result as StdResult,
+    str::from_utf8,
+    time::Duration,
+};
+
+pub struct Launcher;
+
+enum InstanceClaim {
+    Forwarded,
+    Primary(Option<Box<InstanceManager>>),
+}
+
+enum ShortcutResult {
+    Completed,
+    Launch {
+        arguments: Vec<OsString>,
+        imports: Vec<PreparedImport>,
+    },
+}
+
+struct RunContext<'a> {
+    phase: &'a PhasePlan,
+    account: &'a AccountContext,
+    inherited_environment: &'a [(String, String)],
+    prepared: PreparedArguments,
+    manager: Option<&'a InstanceManager>,
+    proxy: Option<&'a BusProxy>,
+}
+
+struct InvocationParts {
+    command: Vec<OsString>,
+    arguments: Vec<OsString>,
+    imports: Vec<ImportedDescriptor>,
+    instance: Option<InstanceDescriptors>,
+}
+
+struct LauncherFailure {
+    application_id: String,
+    entry_name: String,
+    failure: StartupFailure,
+}
+
+impl LauncherFailure {
+    fn new(
+        application_id: &str,
+        entry_name: &str,
+        rule: ActiveRule,
+        message: impl ToString,
+    ) -> Self {
+        Self {
+            application_id: application_id.to_owned(),
+            entry_name: entry_name.to_owned(),
+            failure: StartupFailure::new(rule, message),
+        }
+    }
+}
+
+impl Launcher {
+    pub fn run() -> i32 {
+        umask(Mode::from_raw_mode(0o077));
+        match Self::run_inner() {
+            Ok(status) => status,
+            Err(failure) => {
+                eprintln!(
+                    "managed-app {}.{} {}: {}",
+                    failure.application_id,
+                    failure.entry_name,
+                    failure.failure.rule().label(),
+                    failure.failure.message()
+                );
+                1
+            }
+        }
+    }
+
+    fn run_inner() -> StdResult<i32, LauncherFailure> {
+        let parsed = Cli::parse(env::args_os().skip(1)).map_err(|error| {
+            LauncherFailure::new("unknown", "unknown", ActiveRule::new("arguments"), error)
+        })?;
+        let manifest_text = read_to_string(&parsed.paths.manifest).map_err(|error| {
+            LauncherFailure::new("unknown", "unknown", ActiveRule::new("manifest"), error)
+        })?;
+        let manifest = ManifestValidator::parse_json(&manifest_text).map_err(|error| {
+            LauncherFailure::new("unknown", "unknown", ActiveRule::new("manifest"), error)
+        })?;
+        let run = manifest.run();
+        let routed_arguments =
+            RouteController::prepare(run, &parsed.paths, parsed.arguments.application_arguments)
+                .map_err(|error| Self::failure(run, "route.bypass", error))?;
+        let account =
+            Self::account_context().map_err(|error| Self::failure(run, "account", error))?;
+        let inherited_environment = Self::inherited_environment();
+        let transfer = TransferController::new(
+            parsed.paths.selector.clone(),
+            account.home_path.clone(),
+            account.runtime_directory.clone(),
+            inherited_environment.clone(),
+        );
+        let (arguments, initial_imports) =
+            match Self::transfer_shortcut(run, routed_arguments, &transfer)
+                .map_err(|error| Self::failure(run, "transfer", error))?
+            {
+                ShortcutResult::Completed => return Ok(0),
+                ShortcutResult::Launch { arguments, imports } => (arguments, imports),
+            };
+        if Self::requires_runtime_directory(run) {
+            Self::validate_runtime_directory(&account, &inherited_environment)
+                .map_err(|error| Self::failure(run, "runtime", error))?;
+        }
+        let mut active_rule = ActiveRule::new("instance");
+        let single_instance = matches!(run.instance, Nullable::Value(_));
+        let prepared = transfer
+            .prepare(run, arguments, initial_imports, single_instance)
+            .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
+        let manager = match Self::claim_instance(run, &account, &prepared)
+            .map_err(|error| Self::failure(run, &active_rule.label(), error))?
+        {
+            InstanceClaim::Forwarded => return Ok(0),
+            InstanceClaim::Primary(manager) => manager,
+        };
+        let bootstrap_status = if let Some(bootstrap) = manifest.bootstrap() {
+            active_rule = ActiveRule::new("bootstrap");
+            Self::execute_bootstrap(&parsed.paths, &account, bootstrap)
+                .map_err(|error| Self::failure(run, &active_rule.label(), error))?
+        } else {
+            0
+        };
+        if bootstrap_status != 0 {
+            return Err(Self::failure(
+                run,
+                "bootstrap",
+                "offline private Store bootstrap failed",
+            ));
+        }
+        active_rule = ActiveRule::new("services");
+        let proxy = Self::start_proxy(&parsed.paths, &account, run)
+            .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
+        active_rule = ActiveRule::new("run");
+        let request = Self::run_request(RunContext {
+            phase: run,
+            account: &account,
+            inherited_environment: &inherited_environment,
+            prepared,
+            manager: manager.as_deref(),
+            proxy: proxy.as_ref(),
+        })
+        .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
+        let mut child = Self::spawn_bubblewrap(&parsed.paths, request)
+            .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
+        let status = match manager {
+            Some(manager) => manager
+                .run(child)
+                .map_err(|error| Self::failure(run, &active_rule.label(), error))?,
+            None => child
+                .wait()
+                .map_err(|error| Self::failure(run, &active_rule.label(), error))?,
+        };
+        Ok(Self::exit_code(status))
+    }
+
+    fn transfer_shortcut(
+        phase: &PhasePlan,
+        arguments: Vec<OsString>,
+        transfer: &TransferController,
+    ) -> Result<ShortcutResult> {
+        if phase.entry != "app" || arguments.len() != 1 {
+            return Ok(ShortcutResult::Launch {
+                arguments,
+                imports: Vec::new(),
+            });
+        }
+        let singleton = matches!(phase.instance, Nullable::Value(_));
+        if arguments[0] == OsStr::new("--app-export") {
+            transfer.export_interactive(phase)?;
+            return Ok(ShortcutResult::Completed);
+        }
+        if arguments[0] == OsStr::new("--app-import") {
+            let imported = transfer.import_from_chooser(phase, 0, singleton)?;
+            return Ok(ShortcutResult::Launch {
+                arguments: Vec::new(),
+                imports: vec![imported],
+            });
+        }
+        Ok(ShortcutResult::Launch {
+            arguments,
+            imports: Vec::new(),
+        })
+    }
+
+    fn requires_runtime_directory(phase: &PhasePlan) -> bool {
+        phase
+            .services
+            .as_ref()
+            .is_some_and(|services| !services.is_empty())
+            || phase.permissions.as_ref().is_some_and(|permissions| {
+                permissions
+                    .get("display")
+                    .is_some_and(|value| value == "wayland")
+            })
+            || phase
+                .permissions
+                .as_ref()
+                .is_some_and(|permissions| permissions.contains_key("audio"))
+            || matches!(phase.instance, Nullable::Value(_))
+    }
+
+    fn validate_runtime_directory(
+        account: &AccountContext,
+        inherited_environment: &[(String, String)],
+    ) -> Result<()> {
+        if inherited_environment
+            .iter()
+            .find(|(name, _)| name == "XDG_RUNTIME_DIR")
+            .is_some_and(|(_, path)| path != &account.runtime_directory)
+        {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "invalid XDG_RUNTIME_DIR",
+            ));
+        }
+        let runtime = FsRoot::open_absolute(&account.runtime_directory, Some(account.user_id))?;
+        if fstat(runtime.descriptor())?.st_mode & 0o077 != 0 {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "invalid XDG_RUNTIME_DIR",
+            ));
+        }
+        Ok(())
+    }
+
+    fn account_context() -> Result<AccountContext> {
+        let user_id = getuid().as_raw();
+        let group_id = getegid().as_raw();
+        let passwd = read_to_string("/etc/passwd")?;
+        let home_path = passwd
+            .lines()
+            .filter_map(|line| {
+                let fields = line.split(':').collect::<Vec<_>>();
+                if fields.len() < 7 || fields[2].parse::<u32>().ok() != Some(user_id) {
+                    return None;
+                }
+                Some(fields[5].to_owned())
+            })
+            .next()
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "current account is missing"))?;
+        if !home_path.starts_with('/') || home_path.chars().any(char::is_control) {
+            return Err(Error::new(ErrorKind::InvalidData, "invalid account HOME"));
+        }
+        let home = FsRoot::open_absolute(&home_path, Some(user_id))?;
+        if home.display_path() != home_path {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "invalid account HOME",
+            ));
+        }
+        Ok(AccountContext {
+            user_id,
+            group_id,
+            home_path,
+            runtime_directory: format!("/run/user/{user_id}"),
+        })
+    }
+
+    fn inherited_environment() -> Vec<(String, String)> {
+        vars_os()
+            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+            .collect()
+    }
+
+    fn claim_instance(
+        phase: &PhasePlan,
+        account: &AccountContext,
+        prepared: &PreparedArguments,
+    ) -> Result<InstanceClaim> {
+        if !matches!(phase.instance, Nullable::Value(_)) {
+            return Ok(InstanceClaim::Primary(None));
+        }
+        let descriptors = prepared
+            .imports
+            .iter()
+            .map(|import| dup(import.descriptor()).map_err(Error::from))
+            .collect::<Result<Vec<_>>>()?;
+        let result = InstanceManager::claim(ClaimRequest {
+            runtime_directory: account.runtime_directory.clone(),
+            phase: phase.clone(),
+            command: phase.command.iter().map(OsString::from).collect(),
+            arguments: prepared.arguments.clone(),
+            import_names: prepared.instance_import_names.clone(),
+            descriptors,
+            user_id: account.user_id,
+            limits: HostLimits {
+                maximum_pending_requests: 64,
+                lock_timeout: Duration::from_secs(95),
+                bridge_poll_interval: Duration::from_millis(100),
+            },
+        })
+        .map_err(|error| Error::other(error.to_string()))?;
+        match result {
+            ClaimOutcome::Forwarded => Ok(InstanceClaim::Forwarded),
+            ClaimOutcome::Primary { manager } => Ok(InstanceClaim::Primary(Some(manager))),
+        }
+    }
+
+    fn execute_bootstrap(
+        paths: &WrapperPaths,
+        account: &AccountContext,
+        phase: &PhasePlan,
+    ) -> Result<i32> {
+        let home = FsRoot::open_absolute(&account.home_path, Some(account.user_id))?;
+        let store = VolumeHandle::open(
+            &home,
+            &VolumeRequest {
+                domain: phase.domain.clone(),
+                path: format!(".sandboxes/{}-nix", phase.domain),
+                owner: account.user_id,
+                create: true,
+                mode: 0o700,
+            },
+        )?;
+        flock(store.descriptor(), FlockOperation::LockExclusive)?;
+        let request = BubblewrapRequest {
+            phase: phase.clone(),
+            command: phase.command.iter().map(OsString::from).collect(),
+            arguments: Vec::new(),
+            home_path: account.home_path.clone(),
+            runtime_directory: account.runtime_directory.clone(),
+            user_id: account.user_id,
+            group_id: account.group_id,
+            inherited_environment: Vec::new(),
+            proxy_socket: None,
+            imports: Vec::new(),
+            instance: None,
+        };
+        let status = Self::spawn_bubblewrap(paths, request)?.wait()?;
+        flock(store.descriptor(), FlockOperation::Unlock)?;
+        Ok(Self::exit_code(status))
+    }
+
+    fn start_proxy(
+        paths: &WrapperPaths,
+        account: &AccountContext,
+        phase: &PhasePlan,
+    ) -> Result<Option<BusProxy>> {
+        let rules = phase
+            .services
+            .as_ref()
+            .into_iter()
+            .flat_map(|services| services.values())
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>();
+        BusProxy::start(
+            ProxySettings {
+                executable: paths.proxy.clone(),
+                bus_address: format!("unix:path={}/bus", account.runtime_directory),
+                service_rules: rules,
+                timeout_millis: 10_000,
+            },
+            &account.runtime_directory,
+            account.user_id,
+        )
+    }
+
+    fn run_request(context: RunContext<'_>) -> Result<BubblewrapRequest> {
+        let RunContext {
+            phase,
+            account,
+            inherited_environment,
+            prepared,
+            manager,
+            proxy,
+        } = context;
+        let invocation = if let Some(manager) = manager {
+            let instance = match &phase.instance {
+                Nullable::Value(instance) => instance,
+                Nullable::Null(()) => {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "instance runner is missing",
+                    ))
+                }
+            };
+            let bridge_path = format!("{}/app-control.sock", account.runtime_directory);
+            let mut arguments = vec![OsString::from(&bridge_path), OsString::from("--")];
+            arguments.extend(phase.command.iter().map(OsString::from));
+            arguments.extend(prepared.arguments);
+            let descriptors = InstanceDescriptors {
+                bridge: dup(manager.bridge_descriptor())?,
+                inbox: manager.inbox_descriptor().map(dup).transpose()?,
+                runtime_directory: account.runtime_directory.clone(),
+            };
+            InvocationParts {
+                command: vec![OsString::from(&instance.runner)],
+                arguments,
+                imports: Vec::new(),
+                instance: Some(descriptors),
+            }
+        } else {
+            let imports = prepared
+                .imports
+                .into_iter()
+                .map(|import| {
+                    Ok(ImportedDescriptor {
+                        descriptor: dup(import.descriptor())?,
+                        target_path: import.file().target_path.clone(),
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            InvocationParts {
+                command: phase.command.iter().map(OsString::from).collect(),
+                arguments: prepared.arguments,
+                imports,
+                instance: None,
+            }
+        };
+        Ok(BubblewrapRequest {
+            phase: phase.clone(),
+            command: invocation.command,
+            arguments: invocation.arguments,
+            home_path: account.home_path.clone(),
+            runtime_directory: account.runtime_directory.clone(),
+            user_id: account.user_id,
+            group_id: account.group_id,
+            inherited_environment: inherited_environment.to_vec(),
+            proxy_socket: proxy.map(|running| running.socket_path().to_owned()),
+            imports: invocation.imports,
+            instance: invocation.instance,
+        })
+    }
+
+    fn spawn_bubblewrap(paths: &WrapperPaths, request: BubblewrapRequest) -> Result<Child> {
+        let BubblewrapArgs {
+            arguments,
+            passed_descriptors,
+            data_descriptors,
+        } = BubblewrapBuilder::build(request)?;
+        let descriptors = passed_descriptors
+            .iter()
+            .map(AsRawFd::as_raw_fd)
+            .chain(
+                data_descriptors
+                    .iter()
+                    .map(|descriptor| descriptor.descriptor.as_raw_fd()),
+            )
+            .collect::<Vec<_>>();
+        let inherited_descriptors = Self::open_descriptors()?;
+        let mut command = Command::new(&paths.bubblewrap);
+        command.args(arguments).env_clear().current_dir("/");
+        // Mark inherited descriptors close-on-exec, then preserve only bubblewrap's explicit inputs.
+        unsafe {
+            command.pre_exec(move || {
+                for descriptor in &inherited_descriptors {
+                    if descriptors.contains(descriptor) {
+                        continue;
+                    }
+                    match fcntl_setfd(BorrowedFd::borrow_raw(*descriptor), FdFlags::CLOEXEC) {
+                        Ok(()) | Err(Errno::BADF) => {}
+                        Err(error) => return Err(Error::from(error)),
+                    }
+                }
+                for descriptor in &descriptors {
+                    fcntl_setfd(BorrowedFd::borrow_raw(*descriptor), FdFlags::empty())
+                        .map_err(Error::from)?;
+                }
+                Ok(())
+            });
+        }
+        command.spawn()
+    }
+
+    fn open_descriptors() -> Result<Vec<i32>> {
+        let directory = open(
+            "/proc/self/fd",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        let directory_descriptor = directory.as_raw_fd();
+        let mut buffer = [MaybeUninit::<u8>::uninit(); 8192];
+        let mut entries = RawDir::new(&directory, &mut buffer);
+        let mut descriptors = Vec::new();
+        while let Some(entry) = entries.next() {
+            let entry = entry?;
+            let Some(descriptor) = from_utf8(entry.file_name().to_bytes())
+                .ok()
+                .and_then(|name| name.parse::<i32>().ok())
+            else {
+                continue;
+            };
+            if descriptor > 2 && descriptor != directory_descriptor {
+                descriptors.push(descriptor);
+            }
+        }
+        Ok(descriptors)
+    }
+
+    fn exit_code(status: ExitStatus) -> i32 {
+        status
+            .code()
+            .unwrap_or_else(|| -status.signal().unwrap_or(1))
+    }
+
+    fn failure(phase: &PhasePlan, rule: &str, error: impl ToString) -> LauncherFailure {
+        LauncherFailure::new(&phase.id, &phase.entry, ActiveRule::new(rule), error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Launcher;
+    use std::{os::unix::process::ExitStatusExt, process::ExitStatus};
+
+    #[test]
+    fn signaled_application_status_remains_negative_for_sys_exit_compatibility() {
+        let status = ExitStatus::from_raw(15);
+
+        assert_eq!(Launcher::exit_code(status), -15);
+    }
+
+    #[test]
+    fn normal_application_status_is_preserved() {
+        let status = ExitStatus::from_raw(9 << 8);
+
+        assert_eq!(Launcher::exit_code(status), 9);
+    }
+}

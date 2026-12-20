@@ -1,6 +1,7 @@
 let
   sources = import ../hosts/virtual-box/npins;
   pkgs = import sources.nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; };
+  rustRuntime = import ../modules/apps/lib/rust-runtime.nix { inherit pkgs; };
   inherit (pkgs) lib;
   evaluate = settings: (import (pkgs.path + "/nixos/lib/eval-config.nix") {
     inherit pkgs;
@@ -195,7 +196,7 @@ assert lib.all (plan: lib.hasAttr "tray" plan.services) [
   configuredSteamPlan configuredQQPlan configuredWeChatPlan configuredV2RayNPlan
   configuredTelegramPlan configuredClashPlan
 ];
-assert lib.hasSuffix "/bin/wine-sni-bridge"
+assert lib.hasInfix "/bin/wine-sni-bridge --byte-order native"
   configuredData.systemd.user.services.wine-sni-bridge.serviceConfig.ExecStart;
 assert lib.any (rule: (rule.match._props.app-id or "") == "^(wine-sni-bridge)$")
   configuredData.desktop.apps.wine.windowRules;
@@ -248,7 +249,9 @@ assert reject "v2rayn" { desktop.apps.v2rayn.entries.shell.enable = true; };
 assert reject "v2rayn" { desktop.appPolicy.deny = [ "network" ]; };
 assert reject "v2rayn" { desktop.apps.v2rayn.package = pkgs.hello; };
 assert reject "v2rayn" { desktop.apps.v2rayn.entries.app.grants.f = project; };
-pkgs.runCommand "sandbox-security-check" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-  python3 ${./launch-security.py} ${../modules/apps/lib/launch.py}
+pkgs.runCommand "sandbox-security-check" { } ''
+  test -x ${rustRuntime}/bin/app-launcher
+  test -x ${rustRuntime}/bin/app-instance-runner
+  test -x ${rustRuntime}/bin/xdg-open-portal
   touch "$out"
 ''

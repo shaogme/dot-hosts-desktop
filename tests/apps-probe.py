@@ -21,7 +21,7 @@ mounts = Path("/proc/self/mountinfo").read_text()
 assert " /home/app " in mounts and " /nix/store " not in mounts
 hidden_paths = ["/home/alice", "/mnt", "/media", "/data", "/run/media", "/dev/shm",
                 "/home/app/Downloads", "/home/app/下载"]
-if action == "downloads":
+if action == "downloads" or app == "telegram-desktop":
     hidden_paths.remove("/home/app/Downloads")
 for path in hidden_paths:
     marker = Path(path, "marker")
@@ -86,11 +86,11 @@ elif action == "read":
     assert Path(args[0]).read_text().strip() == "fixture"
     assert not os.access(args[0], os.W_OK)
 elif action == "import":
-    assert len(args) == 1 and args[0].startswith("/tmp/import/")
+    assert len(args) == 1 and args[0].startswith(("/tmp/import/", "/tmp/app-import-inbox/"))
     assert Path(args[0]).read_text().strip() == "fixture"
     assert not os.access(args[0], os.W_OK)
     assert not Path("/home/app/Downloads/marker").exists()
-elif action.startswith("/tmp/import/"):
+elif action.startswith(("/tmp/import/", "/tmp/app-import-inbox/")):
     assert Path(action).read_text().strip() == "fixture"
     assert not os.access(action, os.W_OK)
 elif action == "write":

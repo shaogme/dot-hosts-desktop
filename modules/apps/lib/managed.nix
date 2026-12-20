@@ -14,6 +14,7 @@
 }:
 let
   xdgOpenHelper = import ./xdg-open.nix { inherit pkgs; };
+  rustRuntime = import ./rust-runtime.nix { inherit pkgs; };
   policies = (import ./policy.nix { inherit lib; }).compile id settings;
   globalGrants = lib.concatMap (appId:
     let entries = settings.globalActive.${appId}; in
@@ -50,7 +51,6 @@ let
     [ "&amp;" "&lt;" "&gt;" "&quot;" "&apos;" ]
     value;
   ca = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
-  instanceHelper = pkgs.writeText "${id}-instance.py" (builtins.readFile ./instance.py);
   inputMethodMachineId = pkgs.writeText "${id}-input-method-machine-id" "${builtins.substring 0 32 (builtins.hashString "sha256" id)}\n";
   fcitxInputMethodServices = [
     "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputMethod1.CreateInputContext@/org/freedesktop/portal/inputmethod"
@@ -289,9 +289,9 @@ let
           { LIBGL_ALWAYS_SOFTWARE = "1"; }
       );
       argv = if private then command entry else runtimeArgv "${id}-runtime" (command entry);
-      # Private Store bootstrap must copy runtime helpers as well as the primary app.
+      # Private Store bootstrap must copy the singleton runner with the primary app.
       bootstrapRoots = [ (builtins.head argv) (toString fonts) ]
-        ++ lib.optionals singleInstance [ pkgs.python3 instanceHelper ];
+        ++ lib.optional singleInstance "${rustRuntime}/bin/app-instance-runner";
       closure = pkgs.closureInfo {
         rootPaths = [
           fhs
@@ -301,7 +301,7 @@ let
           fonts
         ]
         ++ lib.optional xdgOpen xdgOpenHelper
-        ++ lib.optionals singleInstance [ pkgs.python3 instanceHelper ]
+        ++ lib.optional singleInstance rustRuntime
         ++ lib.optional inputMethodEnabled inputMethodMachineId
         ++ lib.optional (gtkInputMethodCache != null) gtkInputMethodCache
         ++ builtins.attrValues drivers
@@ -437,8 +437,7 @@ let
           packageEnvironment = if entry == "app" then env else { };
           command = argv;
           instance = if singleInstance then {
-            python = "${pkgs.python3}/bin/python3";
-            helper = toString instanceHelper;
+            runner = "${rustRuntime}/bin/app-instance-runner";
             key = builtins.substring 0 24 (builtins.hashString "sha256" "${id}.${entry}");
             commands = [ argv ] ++ map (alias: [ (builtins.head argv) alias ]) wineAliases;
           } else null;
@@ -467,12 +466,13 @@ let
       manifest = pkgs.writeText "${name}-plan.json" (builtins.toJSON plan);
     in
     pkgs.writeScriptBin name ''
-      #!${pkgs.python3}/bin/python3 -I
-      MANIFEST = "${manifest}"
-      BWRAP = "${pkgs.bubblewrap}/bin/bwrap"
-      PROXY = "${pkgs.xdg-dbus-proxy}/bin/xdg-dbus-proxy"
-      SELECTOR = "${selector}/bin/zenity"
-      ${builtins.readFile ./launch.py}
+      #!${pkgs.runtimeShell}
+      exec ${rustRuntime}/bin/app-launcher \
+        --manifest ${lib.escapeShellArg (toString manifest)} \
+        --bubblewrap ${lib.escapeShellArg "${pkgs.bubblewrap}/bin/bwrap"} \
+        --proxy ${lib.escapeShellArg "${pkgs.xdg-dbus-proxy}/bin/xdg-dbus-proxy"} \
+        --selector ${lib.escapeShellArg "${selector}/bin/zenity"} \
+        -- "$@"
     '';
   launcher = pkgs.symlinkJoin {
     name = "${id}-launchers";
@@ -497,9 +497,17 @@ let
         }
       ) wineAliases;
   };
-  desktopLauncher = if desktopArgv == null then null else wrapper "${id}-gui" (plans.app // {
-    run = plans.app.run // { command = desktopArgv; };
-  });
+  desktopLauncher = if desktopArgv == null then null else
+    let
+      appRun = plans.app.run;
+      desktopRun = appRun // {
+        command = desktopArgv;
+        instance = if appRun.instance == null then null else appRun.instance // {
+          commands = [ desktopArgv ];
+        };
+      };
+    in
+    wrapper "${id}-gui" (plans.app // { run = desktopRun; });
 in
 {
   inherit plans launcher desktopLauncher;

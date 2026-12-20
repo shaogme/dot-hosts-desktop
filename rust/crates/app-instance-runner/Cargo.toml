@@ -1,0 +1,13 @@
+[package]
+name = "app-instance-runner"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+app-instance-protocol = { path = "../app-instance-protocol" }
+rustix = { workspace = true, features = ["process"] }
+thiserror.workspace = true
+
+[[bin]]
+name = "app-instance-runner"
+path = "src/main.rs"

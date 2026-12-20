@@ -1,0 +1,14 @@
+[package]
+name = "app-sandbox"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+app-instance-host = { path = "../app-instance-host" }
+app-plan = { path = "../app-plan" }
+app-safe-fs = { path = "../app-safe-fs" }
+app-transfer = { path = "../app-transfer" }
+rustix = { workspace = true, features = ["event", "fs", "pipe", "process", "system"] }
+
+[dev-dependencies]
+serde_json.workspace = true
