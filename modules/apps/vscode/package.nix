@@ -16,6 +16,9 @@ mkSandboxedApp.electronApp {
   src = { deb = mkSandboxedApp.fetchWithRetry sources.vscode; };
   execPath = "share/code/bin/code";
   preRunHooks = [ ''set -- --ozone-platform=wayland --wait "$@"'' ];
+  desktopExecPath = "share/code/code";
+  desktopPreRunHooks = [ ''export VSCODE_PATH="@UNPACKED@/share/code"; set -- --ozone-platform=wayland "$@"'' ];
+  desktopBinaryName = "vscode-gui";
 
   extraPkgs = pkgs: [
     pkgs.git

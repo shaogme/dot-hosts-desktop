@@ -154,6 +154,7 @@ rec {
     , desktopItem
     , iconsDrv ? null
     , aliasesDrv ? null
+    , desktopLauncher ? null
     , postBuildHooks ? [ ]
     , windowRules ? [ ]
     , unpacked
@@ -165,10 +166,11 @@ rec {
       paths =
         [ wrapper desktopItem ]
         ++ lib.optionals (iconsDrv != null) [ iconsDrv ]
+        ++ lib.optionals (desktopLauncher != null) [ desktopLauncher ]
         ++ lib.optionals (aliasesDrv != null) [ aliasesDrv ];
       postBuild = lib.concatStringsSep "\n" (map toString postBuildHooks);
       passthru = {
-        inherit unpacked fhs windowRules plans;
+        inherit unpacked fhs windowRules plans desktopLauncher;
       };
     };
 }

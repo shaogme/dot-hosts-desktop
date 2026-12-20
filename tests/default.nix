@@ -186,10 +186,11 @@ let
 
   sandboxSecurityCheck = import ./sandbox-security.nix;
   dependencyManagementCheck = import ./dependency-check.nix;
+  vscodeLifecycleVM = import ./vscode-lifecycle-vm.nix { pkgs = variantPkgs; };
 
 in
 allTests // themeCoverage // {
   __themeVariants = themeVariantDefs;
   appsVM = import ./apps-vm.nix { pkgs = variantPkgs; };
-  inherit sandboxSecurityCheck dependencyManagementCheck;
+  inherit sandboxSecurityCheck dependencyManagementCheck vscodeLifecycleVM;
 }

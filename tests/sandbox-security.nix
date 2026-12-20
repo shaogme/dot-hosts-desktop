@@ -73,6 +73,7 @@ let
       source = { root = "media"; relative = "repo"; };
     };
   };
+  vscodeGuiPackage = (evaluate { desktop.apps.vscode.enable = true; }).desktop.apps.vscode.package;
   crossPlan = crossDomain.desktop.apps.vscode.package.plans.app.run;
   homeTarget = (evaluate {
     desktop.apps.firefox.enable = true;
@@ -153,6 +154,7 @@ assert !(builtins.elem steamRunOnly.desktop.apps.steam.package steamRunOnly.envi
 assert lib.any (package: package.name == "steam-run-entry") steamRunOnly.environment.systemPackages;
 assert !(steamRunOnly.hardware.graphics.enable or false);
 assert lib.any (grant: grant.id == "vscode-insiders.app.repo") crossPlan.conflictGrants;
+assert vscodeGuiPackage.passthru.desktopLauncher != null;
 assert plans.chatgpt.shell.run.domain == plans.chatgpt.app.run.domain;
 assert !(plans.chatgpt ? vm || plans.chatgpt ? container);
 assert plans.chatgpt.shell.run.services == {} && plans.chatgpt.shell.run.capabilities == [];

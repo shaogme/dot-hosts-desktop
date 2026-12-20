@@ -9,6 +9,7 @@
   selector ? pkgs.zenity,
   env ? { },
   filter ? null,
+  desktopCommand ? null,
   wineAliases ? [ ],
 }:
 let
@@ -26,6 +27,14 @@ let
     ) (builtins.attrNames entries)
   ) (builtins.attrNames (settings.globalActive or { }));
   private = id == "chatgpt";
+  runtimeArgv = name: executable: [ (toString (pkgs.writeShellScript name ''
+    set -e
+    printf '/usr/lib64\n/usr/lib32\n/usr/lib\n' >/etc/ld.so.conf
+    ${pkgs.glibc.bin}/bin/ldconfig -X -f /etc/ld.so.conf -C /etc/ld.so.cache
+    exec ${lib.escapeShellArgs [ (builtins.head executable) ]} "$@"
+  '')) ] ++ builtins.tail executable;
+  desktopArgv = if desktopCommand == null then null
+    else if private then desktopCommand else runtimeArgv "${id}-desktop-runtime" desktopCommand;
   fallbackFontPackages = [
     pkgs.dejavu_fonts
     pkgs.noto-fonts-cjk-sans
@@ -277,12 +286,7 @@ let
         else
           { LIBGL_ALWAYS_SOFTWARE = "1"; }
       );
-      argv = if private then command entry else [ (toString (pkgs.writeShellScript "${id}-runtime" ''
-        set -e
-        printf '/usr/lib64\n/usr/lib32\n/usr/lib\n' >/etc/ld.so.conf
-        ${pkgs.glibc.bin}/bin/ldconfig -X -f /etc/ld.so.conf -C /etc/ld.so.cache
-        exec ${lib.escapeShellArgs [ (builtins.head (command entry)) ]} "$@"
-      '')) ] ++ builtins.tail (command entry);
+      argv = if private then command entry else runtimeArgv "${id}-runtime" (command entry);
       closure = pkgs.closureInfo {
         rootPaths = [
           fhs
@@ -295,7 +299,8 @@ let
         ++ lib.optional inputMethodEnabled inputMethodMachineId
         ++ lib.optional (gtkInputMethodCache != null) gtkInputMethodCache
         ++ builtins.attrValues drivers
-        ++ [ (builtins.head argv) ];
+        ++ [ (builtins.head argv) ]
+        ++ lib.optional (desktopArgv != null) (builtins.head desktopArgv);
       };
       resource =
         owner: kind: source: target: access:
@@ -482,7 +487,10 @@ let
         }
       ) wineAliases;
   };
+  desktopLauncher = if desktopArgv == null then null else wrapper "${id}-gui" (plans.app // {
+    run = plans.app.run // { command = desktopArgv; };
+  });
 in
 {
-  inherit plans launcher;
+  inherit plans launcher desktopLauncher;
 }

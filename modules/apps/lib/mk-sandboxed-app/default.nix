@@ -16,6 +16,9 @@ let
     , version
     , src
     , execPath ? null
+    , desktopExecPath ? null
+    , desktopPreRunHooks ? [ ]
+    , desktopBinaryName ? "${pname}-gui"
     , winExecPath ? null
     , wine ? null
     , binaryName ? pname
@@ -67,6 +70,16 @@ let
             inherit preRunHooks runInDirectory;
           };
 
+      desktopLauncher =
+        if desktopExecPath == null then null
+        else launcherLib.mkLauncherEnv {
+          pname = "${pname}-desktop";
+          inherit unpacked env;
+          execPath = desktopExecPath;
+          preRunHooks = desktopPreRunHooks;
+          inherit runInDirectory;
+        };
+
       extraBuildCommands = typesLib.resolveExtraBuildCommands { inherit fhsExtraCommands; };
 
       appFhsBase =
@@ -112,12 +125,18 @@ let
         ${launcher.profile}
         exec "${launcher.runScript}" "$@"
       '';
+      desktopInit = if desktopLauncher == null then null else pkgs.writeShellScript "${pname}-desktop-init" ''
+        set -e
+        ${desktopLauncher.profile}
+        exec "${desktopLauncher.runScript}" "$@"
+      '';
       managed = import ../managed.nix {
         inherit pkgs lib settings fhs env;
         id = pname;
         command = entry: if entry == "steam-run" then [
           "${pkgs.bash}/bin/bash" "-ec" ''test "$#" -gt 0 && exec "$@"'' "steam-run"
         ] else [ (toString init) ] ++ lib.optional isWine "wine";
+        desktopCommand = if desktopInit == null then null else [ (toString desktopInit) ] ++ lib.optional isWine "wine";
         wineAliases = lib.optionals isWine aliases;
         cwd = if runInDirectory == null then "/home/app" else "${unpacked}/${runInDirectory}";
       };
@@ -125,13 +144,16 @@ let
       ordinaryAliases = if isWine then [ "wine-box" "wine-sandboxed" ] else aliases;
 
       iconsADT = typesLib.normalizeIcons { inherit icons; };
-      desktopItem = desktopLib.mkDesktopItem { inherit pname binaryName desktop; };
+      desktopItem = desktopLib.mkDesktopItem {
+        inherit pname desktop;
+        binaryName = if desktopExecPath == null then binaryName else desktopBinaryName;
+      };
       iconsDrv = desktopLib.mkIcons { inherit pname unpacked iconsADT aliases; };
       aliasesDrv = desktopLib.mkAliases { inherit pname binaryName wrapper; aliases = ordinaryAliases; };
     in
     assert _checkExec;
     desktopLib.mkFinalPackage {
-      inherit pname version wrapper desktopItem iconsDrv aliasesDrv postBuildHooks unpacked fhs; inherit (managed) plans;
+      inherit pname version wrapper desktopItem iconsDrv aliasesDrv postBuildHooks unpacked fhs; inherit (managed) plans desktopLauncher;
       windowRules = lib.unique windowRules;
     };
 

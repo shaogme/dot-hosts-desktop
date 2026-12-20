@@ -16,6 +16,9 @@ mkSandboxedApp.electronApp {
   src = { deb = mkSandboxedApp.fetchWithRetry sources.vscode-insiders; };
   execPath = "share/code-insiders/bin/code-insiders";
   preRunHooks = [ ''set -- --ozone-platform=wayland --wait "$@"'' ];
+  desktopExecPath = "share/code-insiders/code-insiders";
+  desktopPreRunHooks = [ ''export VSCODE_PATH="@UNPACKED@/share/code-insiders"; set -- --ozone-platform=wayland "$@"'' ];
+  desktopBinaryName = "vscode-insiders-gui";
 
   extraPkgs = pkgs: [
     pkgs.git
