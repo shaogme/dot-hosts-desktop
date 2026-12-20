@@ -9,6 +9,7 @@
     required.network = "host";
     required.audio = "pulse";
     required.nested = "user";
+    required.dbus = "firefox-developer-edition";
     optional.graphics = [ "render" ];
     optional.fonts = [ "system" ];
     optional.notifications = [ "notify" ];
@@ -26,6 +27,7 @@
     reasons."network" = "连接远程服务或下载依赖";
     reasons."audio" = "媒体播放或通话，可能录音";
     reasons."nested" = "内部沙箱或隔离构建";
+    reasons."dbus" = "让 Developer Edition 在同一沙箱会话内转发后续打开链接请求";
     reasons."graphics" = "GPU 加速网页渲染";
     reasons."fonts" = "读取系统统一字体包以渲染网页";
     reasons."notifications" = "网页通知";

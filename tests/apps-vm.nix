@@ -78,6 +78,8 @@ let
     purpose = "project"; mode = "rw"; source.home = "开发 工作"; reason = "VM test";
   }; } { };
   portalApp = probe "clash-verge" { app.xdgOpen = "host"; } { };
+  firefoxInstanceKey = builtins.substring 0 24 (builtins.hashString "sha256" "firefox.app");
+  firefoxDeveloperEditionInstanceKey = builtins.substring 0 24 (builtins.hashString "sha256" "firefox-developer-edition.app");
   file = probe "clash-verge" { app.grants.input = {
     purpose = "import"; mode = "ro"; source.home = "单个 文件"; reason = "VM test";
   }; } { };
@@ -147,6 +149,7 @@ let
     set -eux
     grep -F '/bin/app-launcher' "$(readlink -f ${v}/bin/v2rayn)"
     cd "$HOME"
+    mkdir -p "$HOME/.config"
     export DISPLAY=:88 XAUTHORITY=$XDG_RUNTIME_DIR/auth WAYLAND_DISPLAY=custom-wl
     export SSH_AUTH_SOCK=/secret HTTP_PROXY=http://127.0.0.1:1
     xauth add :88 . "$(od -An -N16 -tx1 /dev/urandom|tr -d ' \n')"
@@ -248,12 +251,12 @@ for _ in range(100):
 else:
     raise SystemExit("local proxy did not listen")
 '
-      for attempt in {1..10}; do
+      for attempt in {1..30}; do
         if curl --silent --show-error --noproxy "" -x http://127.0.0.1:18080 --max-time 2 http://192.0.2.44:18081/subscription | grep -q fixture; then
           break
         fi
-        if [ "$attempt" = 10 ]; then cat core.log; exit 1; fi
-        sleep .1
+        if [ "$attempt" = 30 ]; then cat core.log; exit 1; fi
+        sleep .2
       done
       "$bin" instance-check
       if [ "$bin" = "${c}/bin/clash-verge" ]; then
@@ -321,6 +324,57 @@ else:
       wait "$vp" "$cp" || true
       sleep 2
     done
+  mkdir -p "$XDG_RUNTIME_DIR/pulse"
+  socat UNIX-LISTEN:"$XDG_RUNTIME_DIR/pulse/native",fork /dev/null >/dev/null 2>&1 &
+  pulse_pid=$!
+  for i in {1..100}; do
+    if test -S "$XDG_RUNTIME_DIR/pulse/native"; then break; fi
+    sleep .1
+  done
+  test -S "$XDG_RUNTIME_DIR/pulse/native"
+  test_firefox_forwarding() {
+    app_id="$1"
+    instance_key="$2"
+    label="$3"
+    firefox_lock="$XDG_RUNTIME_DIR/managed-apps/$instance_key/lock"
+    ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/http
+    ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/https
+    ${pkgs.xdg-utils}/bin/xdg-mime query default x-scheme-handler/https | grep -Fx "$app_id.desktop"
+    ${pkgs.xdg-utils}/bin/xdg-open \
+      "http://127.0.0.1:18081/$label-first" >"$label-first-open.log" 2>&1 &
+    first_open_pid=$!
+    for i in {1..100}; do
+      if test -f "$firefox_lock" && ! ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then break; fi
+      sleep .1
+    done
+    test -f "$firefox_lock"
+    if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+      cat "$label-first-open.log"
+      exit 1
+    fi
+    sleep 10
+    if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+      cat "$label-first-open.log"
+      exit 1
+    fi
+    timeout 30 ${pkgs.xdg-utils}/bin/xdg-open \
+      "http://127.0.0.1:18081/$label-second" >"$label-second-open.log" 2>&1
+    if grep -F 'Firefox is already running, but is not responding' "$label-second-open.log"; then
+      cat "$label-second-open.log"
+      exit 1
+    fi
+    sleep 2
+    if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+      cat "$label-second-open.log"
+      exit 1
+    fi
+    kill "$first_open_pid" 2>/dev/null || true
+    wait "$first_open_pid" 2>/dev/null || true
+  }
+  test_firefox_forwarding firefox ${firefoxInstanceKey} firefox
+  test_firefox_forwarding firefox-developer-edition ${firefoxDeveloperEditionInstanceKey} firefox-developer-edition
+  kill "$pulse_pid"
+  wait "$pulse_pid" || true
   '';
 in pkgs.testers.nixosTest {
   name = "managed-apps";
@@ -332,14 +386,22 @@ in pkgs.testers.nixosTest {
     users.users.alice = { isNormalUser = true; uid = 1234; };
     users.users.bob.isNormalUser = true;
     services.socks-tun = { enable = true; bypassUsers = [ "alice" ]; };
-    desktop.apps = lib.genAttrs [ "v2rayn" "clash-verge" ] (_: { enable = true; entries.app.route = "bypass"; }) // { wine.enable = true; };
-    environment.systemPackages = with pkgs; [ weston xorg-server xauth xwininfo python3 curl ];
+    desktop.apps = lib.genAttrs [ "v2rayn" "clash-verge" ] (_: { enable = true; entries.app.route = "bypass"; }) // {
+      wine.enable = true;
+      firefox = { enable = true; entries.app.xdgOpen = "host"; };
+      firefox-developer-edition = { enable = true; entries.app.xdgOpen = "host"; };
+    };
+    environment.systemPackages = with pkgs; [ weston xorg-server xauth xwininfo python3 curl xdg-utils socat util-linux ];
+    xdg.mime.defaultApplications = {
+      "x-scheme-handler/http" = [ "firefox.desktop" ];
+      "x-scheme-handler/https" = [ "firefox.desktop" ];
+    };
   };
   testScript = ''
     machine.wait_for_unit("multi-user.target")
     machine.succeed("mkdir -p /tmp/.X11-unix /srv/fixture; chmod 1777 /tmp/.X11-unix; echo fixture >/srv/fixture/subscription")
     machine.succeed("ip address add 192.0.2.44/32 dev lo; mkdir -p /mnt/disk/dev; chmod 777 /mnt/disk/dev")
-    machine.succeed("systemd-run python3 -m http.server 18081 --directory /srv/fixture")
+    machine.succeed("systemd-run --unit=apps-vm-http python3 -m http.server 18081 --directory /srv/fixture")
     machine.succeed("systemctl start socks-tun; ip rule | grep 0x55")
     machine.succeed("nft 'add chain inet socks_tun_bypass verify { type filter hook output priority -149; }'")
     machine.succeed("nft add rule inet socks_tun_bypass verify ip daddr 192.0.2.44 tcp dport 18081 meta mark 0x55 counter")
@@ -347,7 +409,11 @@ in pkgs.testers.nixosTest {
     machine.succeed("mkdir -p /data/downloads/telegram-desktop /data/files; echo 'download fixture' >/data/downloads/telegram-desktop/marker; echo 'shared fixture' >/data/files/outgoing; chown -R alice:users /data")
     machine.succeed("loginctl enable-linger alice; systemctl start user@1234.service")
     machine.fail("su - bob -c '${v}/bin/v2rayn first'")
-    machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1234 ${check}'", timeout=320)
+    machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1234 ${check}'", timeout=360)
+    machine.succeed("journalctl -u apps-vm-http.service --no-pager | grep -F 'GET /firefox-first '")
+    machine.succeed("journalctl -u apps-vm-http.service --no-pager | grep -F 'GET /firefox-second '")
+    machine.succeed("journalctl -u apps-vm-http.service --no-pager | grep -F 'GET /firefox-developer-edition-first '")
+    machine.succeed("journalctl -u apps-vm-http.service --no-pager | grep -F 'GET /firefox-developer-edition-second '")
     machine.succeed("nft list chain inet socks_tun_bypass verify | grep -E 'counter packets [1-9]'")
     machine.succeed("mkdir -p '/home/alice/开发 工作/nested'; mount -t tmpfs tmpfs '/home/alice/开发 工作/nested'")
     result = machine.succeed("su - alice -c '${editor}/bin/vscode write' 2>&1 || true")

@@ -9,6 +9,7 @@
     required.network = "host";
     required.audio = "pulse";
     required.nested = "user";
+    required.dbus = "firefox";
     optional.graphics = [ "render" ];
     optional.fonts = [ "system" ];
     optional.notifications = [ "notify" ];
@@ -30,6 +31,7 @@
     reasons."fonts" = "读取系统统一字体包以渲染网页";
     reasons."notifications" = "网页通知";
     reasons."xdgOpen" = "从网页调用宿主机默认应用或其他桌面应用";
+    reasons."dbus" = "让 Firefox 在同一沙箱会话内转发后续打开链接请求";
     reasons."inputMethod" = "Fcitx 中文输入上下文";
     reasons."files.download" = "独立下载目录";
     reasons."files.shared" = "读取待上传或发送的共享文件";

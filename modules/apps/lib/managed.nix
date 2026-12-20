@@ -194,6 +194,15 @@ let
             "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.OpenFile@/org/freedesktop/portal/desktop"
           ];
         }
+        // lib.optionalAttrs ((p.dbus or null) == "firefox") {
+          firefoxRemote = [ "--own=org.mozilla.firefox.*" ];
+        }
+        // lib.optionalAttrs ((p.dbus or null) == "firefox-developer-edition") {
+          firefoxDeveloperEditionRemote = [
+            "--own=org.mozilla.firefox_dev.*"
+            "--own=org.mozilla.firefox.*"
+          ];
+        }
         // lib.optionalAttrs (p ? notifications) {
           notifications = [
             "--call=org.freedesktop.Notifications=org.freedesktop.Notifications.Notify@/org/freedesktop/Notifications"

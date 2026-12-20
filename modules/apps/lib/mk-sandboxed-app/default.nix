@@ -195,6 +195,7 @@ let
     fhsBase = fhsBasesLib.fhsBases.desktop-gui-media;
     icons = { firefox = { }; };
     env = {
+      MOZ_DBUS_REMOTE = "1";
       MOZ_LEGACY_PROFILES = "1";
       MOZ_ALLOW_DOWNGRADE = "1";
     };

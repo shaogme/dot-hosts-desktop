@@ -218,7 +218,11 @@ impl BubblewrapBuilder {
         phase: &PhasePlan,
         environment: &Environment,
     ) -> Result<()> {
-        for (name, value) in &phase.environment {
+        let mut variables = phase.environment.clone();
+        if let Some(package_environment) = &phase.package_environment {
+            variables.extend(package_environment.clone());
+        }
+        for (name, value) in &variables {
             if name == "XAUTHORITY" && !environment.has_xauthority() {
                 continue;
             }

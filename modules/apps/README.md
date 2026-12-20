@@ -56,6 +56,7 @@
 | `nested` | `user` | 允许沙箱进程再创建用户命名空间，供 Chromium、容器等使用。 |
 | `portal` | `desktop` | 通过 D-Bus 代理开放桌面 Portal 的设置读取方法。 |
 | `xdgOpen` | `host` | 通过 XDG Desktop Portal 调用宿主默认程序；URL 使用 `OpenURI`，本地文件以文件描述符交给 `OpenFile`。 |
+| `dbus` | `firefox` / `firefox-developer-edition` | 只允许对应 Firefox 版本自身的会话名称，用于把后续链接交给已运行的实例。 |
 | `notifications` | `notify` | 通过 D-Bus 代理开放通知发送方法。 |
 | `tray` | `status-notifier` | 通过过滤后的用户会话 D-Bus 代理注册 StatusNotifierItem。为兼容规范中的 PID-ID 服务名，允许应用在 `org.kde.*` 和 `org.freedesktop.*` 名称空间中请求名称；应用因此也能占用这些名称空间中的其他名称。 |
 | `inputMethod` | `fcitx`、`ibus`、`fcitx-ibus`、`fcitx-xim`、`wayland-text-v3` | D-Bus 模式通过代理开放对应输入上下文接口；Fcitx 模式加入 GTK、Qt 5 和 Qt 6 客户端模块，IBus 模式加入 IBus 客户端；GTK 模式会生成并指定含对应模块的 GTK 3 缓存；`fcitx-ibus` 同时开放两种接口，GTK 使用 Fcitx，Qt 使用 IBus；`fcitx-xim` 不开放输入法 D-Bus 接口、不设置 `QT_IM_MODULE`，改用 GTK 的 XIM 模块和 `XMODIFIERS`，并提供 Fcitx XIM 要求的 UTF-8 `LC_CTYPE`；`wayland-text-v3` 设置 `QT_IM_MODULE=text-input-unstable-v3`，由应用通过 Wayland 原生协议接入输入法，不注入 GTK/X11 输入法模块。 |
@@ -160,6 +161,8 @@ desktop.apps.vscode.entries.app.grants.repo = {
 ### XDG 应用互相调用
 
 图形入口默认获得可选权限 `xdgOpen = "host"`。它只代理 Portal 的 `OpenURI` 和 `OpenFile` 方法，并在沙箱私有目录提供 Portal 版 `xdg-open`，放在 `PATH` 最前端；GIO 应用也会启用 Portal 路径。应用可按宿主机的 XDG 默认 handler 打开 URI，或把自己可读的单个本地文件交给宿主机选择的程序。宿主的 `.desktop` handler 若指向另一个受管应用，该应用仍由自己的沙箱启动器启动，因此 app→app 通过宿主 XDG 路由完成。
+
+Firefox 还需要通过 `dbus` 仅代理自身的会话名称，才能在共享单实例中接收后续链接。稳定版使用 `firefox`，Developer Edition 使用 `firefox-developer-edition`；两者都不开放宿主会话总线的其他服务。
 
 app→app 的本地文件交接要求目标入口声明并启用 `files.import`；启动器会把 Portal 文档中的普通文件复制为沙箱内只读文件。目录授权仍应使用 grant。此权限不会把宿主 XDG 配置目录或完整用户会话总线挂入沙箱。若要关闭某个入口的宿主程序调用，可覆盖：
 

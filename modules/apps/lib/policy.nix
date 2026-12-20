@@ -15,6 +15,7 @@ let
     nested = [ "user" ];
     portal = [ "desktop" ];
     xdgOpen = [ "host" ];
+    dbus = [ "firefox" "firefox-developer-edition" ];
     notifications = [ "notify" ];
     tray = [ "status-notifier" ];
     inputMethod = [ "fcitx" "ibus" "fcitx-ibus" "fcitx-xim" "wayland-text-v3" ];
