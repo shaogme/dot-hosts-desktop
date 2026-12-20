@@ -27,12 +27,18 @@ icon.change_property(
 icon.map()
 dpy.sync()
 
+screen_number = dpy.get_default_screen()
+selection = dpy.intern_atom(f"_NET_SYSTEM_TRAY_S{screen_number}")
+manager_id = dpy.get_selection_owner(selection)
+if not manager_id:
+    raise RuntimeError("X11 tray manager did not claim the screen selection")
+manager = dpy.create_resource_object("window", manager_id)
 request = protocol.event.ClientMessage(
-    window=root,
+    window=manager.id,
     client_type=dpy.intern_atom("_NET_SYSTEM_TRAY_OPCODE"),
     data=(32, [X.CurrentTime, 0, icon.id, 0, 0]),
 )
-root.send_event(request, event_mask=X.StructureNotifyMask)
+manager.send_event(request, event_mask=0)
 dpy.flush()
 time.sleep(2)
 dpy.close()

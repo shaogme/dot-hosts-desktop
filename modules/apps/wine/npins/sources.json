@@ -4,14 +4,14 @@
       "type": "Git",
       "repository": {
         "type": "GitHub",
-        "owner": "waliori",
+        "owner": "shaogme",
         "repo": "wine-sni-bridge"
       },
       "branch": "main",
       "submodules": false,
-      "revision": "676c5dd2b9320c18c5c776e052791399dd43edc6",
-      "url": "https://github.com/waliori/wine-sni-bridge/archive/676c5dd2b9320c18c5c776e052791399dd43edc6.tar.gz",
-      "hash": "sha256-vP05dcrMH3KzqY7UEBjOLg1/vBjxRMs6LB/SKtbFsis="
+      "revision": "1bc14c771c2a2bb9491a441cedea3fe2b644933c",
+      "url": "https://github.com/shaogme/wine-sni-bridge/archive/1bc14c771c2a2bb9491a441cedea3fe2b644933c.tar.gz",
+      "hash": "sha256-L8JP8wkE9b3MiLVYs+57mGi0sf+hm97+Pw67OCCKQ58="
     }
   },
   "version": 8

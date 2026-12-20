@@ -180,10 +180,10 @@ let
     systemctl --user start wine-sni-bridge.service
     systemctl --user is-active wine-sni-bridge.service
     for i in {1..50}; do
-      if journalctl --user -u wine-sni-bridge.service --no-pager | grep -q '\[bridge\] Ready'; then break; fi
+      if journalctl --user -u wine-sni-bridge.service --no-pager | grep -q 'watcher_ready'; then break; fi
       sleep .1
     done
-    journalctl --user -u wine-sni-bridge.service --no-pager | grep '\[bridge\] Ready'
+    journalctl --user -u wine-sni-bridge.service --no-pager | grep 'watcher_ready'
     ${wineTrayProbePython}/bin/python3 ${./status-notifier-xembed-probe.py}
     for i in {1..50}; do
       if test -f watcher.registered && grep -Eq '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered; then break; fi

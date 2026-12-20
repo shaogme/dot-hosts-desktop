@@ -41,13 +41,13 @@ in
 
       systemd.user.services.wine-sni-bridge = {
         description = "Wine XEmbed to StatusNotifier bridge";
-        documentation = [ "https://github.com/waliori/wine-sni-bridge" ];
+        documentation = [ "https://github.com/shaogme/wine-sni-bridge" ];
         partOf = [ "graphical-session.target" ];
         after = [ "graphical-session.target" ];
         wantedBy = [ "graphical-session.target" ];
         unitConfig.ConditionEnvironment = [ "WAYLAND_DISPLAY" "DISPLAY" ];
         serviceConfig = {
-          ExecStart = "${bridge}/bin/wine-sni-bridge";
+          ExecStart = "${bridge}/bin/wine-sni-bridge --byte-order native";
           Restart = "on-failure";
           RestartSec = 5;
           MemoryMax = "256M";
