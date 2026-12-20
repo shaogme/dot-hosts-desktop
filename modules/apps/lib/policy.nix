@@ -103,12 +103,14 @@ let
   entry = types.submodule {
     options = selection // {
       enable = nullable types.bool;
+      singleInstance = nullable types.bool;
       grants = default (types.attrsOf grant) { };
     };
   };
   budget = types.submodule {
     options = {
       optIn = default types.bool false;
+      singleInstance = nullable types.bool;
       schemes = default (types.listOf name) [ ];
       required = default (types.submodule { options = selection; }) { };
       optional = default (types.submodule {
@@ -213,6 +215,12 @@ let
           ) grants;
           requested = cfg.enable or null;
           enabled = if requested == null then !spec.optIn else requested;
+          singleInstanceConfig =
+            if (cfg.singleInstance or null) != null then cfg.singleInstance
+            else spec.singleInstance or null;
+          singleInstance =
+            if singleInstanceConfig == null then key == "app" && (permissions ? display)
+            else singleInstanceConfig;
         in
         assert enabled || (spec.optIn && selected == { } && grants == { });
         assert all (k: elem selected.${k} (optional.${k} or [ ]) && !(hasAttr k required)) (
@@ -220,7 +228,7 @@ let
         );
         assert !enabled || all (k: !(elem k deny)) (attrNames permissions);
         assert !enabled || !(permissions ? gamepad) || (settings.gamepad or null) != null;
-        assert all (k: hasAttr k dimensions || elem k [ "enable" "grants" ]) (attrNames cfg);
+        assert all (k: hasAttr k dimensions || elem k [ "enable" "grants" "singleInstance" ]) (attrNames cfg);
         assert all (k: safeName k && spec.optional.files.${k}.modes != []) (attrNames spec.optional.files);
         assert all (k: hasAttr k reasons) (
           attrNames (required // optional) ++ map (k: "files.${k}") (attrNames spec.optional.files)
@@ -234,6 +242,7 @@ let
           inherit
             enabled
             domain
+            singleInstance
             required
             selected
             permissions

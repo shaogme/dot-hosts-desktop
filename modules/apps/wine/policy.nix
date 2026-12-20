@@ -7,6 +7,8 @@
     ".cache/winetricks"
   ];
   entries.app = {
+    # Wine is a multi-command runtime; keep each invocation's process lifecycle independent.
+    singleInstance = false;
     required.display = "x11";
     optional.graphics = [ "render" ];
     optional.fonts = [ "system" ];

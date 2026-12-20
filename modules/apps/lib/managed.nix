@@ -50,6 +50,7 @@ let
     [ "&amp;" "&lt;" "&gt;" "&quot;" "&apos;" ]
     value;
   ca = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+  instanceHelper = pkgs.writeText "${id}-instance.py" (builtins.readFile ./instance.py);
   inputMethodMachineId = pkgs.writeText "${id}-input-method-machine-id" "${builtins.substring 0 32 (builtins.hashString "sha256" id)}\n";
   fcitxInputMethodServices = [
     "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputMethod1.CreateInputContext@/org/freedesktop/portal/inputmethod"
@@ -101,6 +102,7 @@ let
     let
       inherit (policy) domain permissions reasons;
       p = permissions;
+      singleInstance = policy.singleInstance;
       display = p.display or null;
       xdgOpen = (p.xdgOpen or null) == "host";
       home = if private then "/home/chatgpt" else "/home/app";
@@ -296,6 +298,7 @@ let
           fonts
         ]
         ++ lib.optional xdgOpen xdgOpenHelper
+        ++ lib.optionals singleInstance [ pkgs.python3 instanceHelper ]
         ++ lib.optional inputMethodEnabled inputMethodMachineId
         ++ lib.optional (gtkInputMethodCache != null) gtkInputMethodCache
         ++ builtins.attrValues drivers
@@ -432,6 +435,12 @@ let
             ;
           packageEnvironment = if entry == "app" then env else { };
           command = argv;
+          instance = if singleInstance then {
+            python = "${pkgs.python3}/bin/python3";
+            helper = toString instanceHelper;
+            key = builtins.substring 0 24 (builtins.hashString "sha256" "${id}.${entry}");
+            commands = [ argv ] ++ map (alias: [ (builtins.head argv) alias ]) wineAliases;
+          } else null;
           namespaces = common.namespaces ++ lib.optional (!(p ? network)) "net";
           seccomp = if p ? seccomp then toString filter else null;
           conflictGrants = lib.filter (grant: grant.domain != domain) globalGrants;

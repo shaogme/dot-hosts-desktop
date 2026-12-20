@@ -202,6 +202,8 @@ desktop.apps.steam.entries.app.gamepad = "joystick";
 
 普通应用不直接看到宿主 HOME 或完整宿主 `/nix/store`；运行闭包以只读方式提供。沙箱会创建私有的 `/tmp`、`/run`、`/etc` 和 `/dev/shm`，使用独立进程、挂载等命名空间，并丢弃 Linux capabilities。未开放宿主网络时会隔离网络命名空间；未开放 `nested` 时会禁用沙箱中的用户命名空间。显示、音频、D-Bus 服务、设备和文件仅按入口策略挂载或代理。
 
+带图形权限的 `app` 入口默认启用单实例请求转发：首次调用启动长期运行的沙箱，后续桌面、XDG 或命令行调用把参数发给这个实例，并在同一个沙箱中运行应用命令。后续调用因此共享该实例的进程、IPC、挂载和临时目录命名空间。允许 `files.import` 的入口也可转发本地文件；启动器通过 FD 传输文件，并只读挂载到实例专用的临时导入目录。Wine 这类多命令运行时由应用策略关闭单实例；其他入口也可设置 `desktop.apps.<模块 ID>.entries.app.singleInstance = false`，恢复每次调用都启动独立沙箱的行为。
+
 宿主网络权限允许应用连接本机网络服务。Wayland、X11 和音频仍是宿主服务接口；策略只限制沙箱内提供哪些 socket 和 D-Bus 方法，不能把它们视为恶意同 UID 宿主进程的安全边界。启用 `route = "bypass"` 的入口必须属于 `proxy-bypass` 组；对应服务未启用或授权文件路径有冲突时，评估或启动会失败。
 
 系统会拒绝不同活动状态域之间重叠的文件授权。ChatGPT 的 `app` 和 `shell` 处于同一状态域，因此二者的授权必须完全一致；这可避免共享可写 HOME 的入口拥有不同文件访问范围。
@@ -342,6 +344,7 @@ ChatGPT 还有专用的静态检查、包构建和私有 Store VM 测试，命�
 - [lib/policy.nix](./lib/policy.nix)：权限维度、授权校验和运行计划编译。
 - [lib/system-policy.nix](./lib/system-policy.nix)：全局拒绝列表、数据根、游戏手柄和跨状态域授权检查。
 - [lib/managed.nix](./lib/managed.nix)：每个入口的挂载清单、环境、服务代理和启动计划。
-- [lib/launch.py](./lib/launch.py)：运行时路径校验、交互导入/导出、D-Bus 代理和 Bubblewrap 执行。
+- [lib/launch.py](./lib/launch.py)：运行时路径校验、交互导入/导出、D-Bus 代理、单实例请求桥接和 Bubblewrap 执行。
+- [lib/instance.py](./lib/instance.py)：沙箱内的长期应用进程和参数转发代理。
 - [lib/fetch-with-retry.nix](./lib/fetch-with-retry.nix)：带哈希验证的重试下载器，支持断点续传。
 - [lib/mk-sandboxed-app/](./lib/mk-sandboxed-app/)：源码解包、FHS 构建、启动器、Wine 和桌面项构造器。

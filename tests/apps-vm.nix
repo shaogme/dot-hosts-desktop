@@ -29,7 +29,7 @@ let
           case "''${1-}" in
             portal-uri) exec xdg-open "mailto:portal-probe@example.invalid" ;;
             portal-file) exec xdg-open "$HOME/portal-source" ;;
-            /tmp/import/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
+            /tmp/import/*|/tmp/app-import-inbox/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
           esac
         ''}
         ${lib.optionalString (id == "telegram-desktop") ''
@@ -225,6 +225,16 @@ else:
     raise SystemExit("local proxy did not listen")
 '
       curl --noproxy "" -x http://127.0.0.1:18080 --max-time 5 http://192.0.2.44:18081/subscription | grep fixture || { cat core.log; exit 1; }
+      "$bin" instance-check
+      if [ "$bin" = "${c}/bin/clash-verge" ]; then
+        echo 'forwarded import' >instance-import-source
+        "$bin" "$PWD/instance-import-source"
+        for i in {1..50}; do
+          if test -e .sandboxes/clash-verge/portal-received; then break; fi
+          sleep .1
+        done
+        test "$(cat .sandboxes/clash-verge/portal-received)" = 'forwarded import'
+      fi
       kill "$pid"
       wait "$pid" || true
     done

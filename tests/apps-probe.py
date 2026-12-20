@@ -108,9 +108,19 @@ else:
     else:
         assert (home / "private").read_text() == app
     if action == "forward":
+        (home / "instance-namespaces").write_text(json.dumps({
+            ns: os.readlink(f"/proc/self/ns/{ns}")
+            for ns in ("user", "mnt", "pid", "ipc", "uts", "net")
+        }))
         if app == "v2rayn":
             config = {"inbounds": [{"listen": "127.0.0.1", "port": 18080, "protocol": "http"}],
                       "outbounds": [{"protocol": "freedom"}]}
         else:
             config = {"mixed-port": 18080, "mode": "direct", "allow-lan": False}
         (home / "core.json").write_text(json.dumps(config))
+    elif action == "instance-check":
+        expected = json.loads((home / "instance-namespaces").read_text())
+        assert expected == {
+            ns: os.readlink(f"/proc/self/ns/{ns}")
+            for ns in ("user", "mnt", "pid", "ipc", "uts", "net")
+        }
