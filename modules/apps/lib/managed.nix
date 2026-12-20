@@ -289,6 +289,9 @@ let
           { LIBGL_ALWAYS_SOFTWARE = "1"; }
       );
       argv = if private then command entry else runtimeArgv "${id}-runtime" (command entry);
+      # Private Store bootstrap must copy runtime helpers as well as the primary app.
+      bootstrapRoots = [ (builtins.head argv) (toString fonts) ]
+        ++ lib.optionals singleInstance [ pkgs.python3 instanceHelper ];
       closure = pkgs.closureInfo {
         rootPaths = [
           fhs
@@ -410,13 +413,11 @@ let
           "-ec"
           ''
             "$1-store" --load-db < "$2"
-            "$1" copy --offline --quiet --to "local?root=/target" --no-check-sigs "$3" "$4"
+            "$1" copy --offline --quiet --to "local?root=/target" --no-check-sigs ${lib.escapeShellArgs bootstrapRoots}
           ''
           "bootstrap"
           "${pkgs.nix}/bin/nix"
           "${closure}/registration"
-          (builtins.head argv)
-          (toString fonts)
         ];
       };
     in
