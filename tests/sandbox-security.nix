@@ -52,7 +52,7 @@ let
       r = entries.${entry}.run;
       closureMounts = lib.filter (mount: mount.kind == "closure") r.mounts;
     in
-    r.id == id && r.version == 2 && r.entry == entry && r.grants == {}
+    r.id == id && r.version == 3 && r.entry == entry && r.grants == {}
     && builtins.length closureMounts == (if id == "chatgpt" then 0 else 1)
     && (id == "chatgpt" || (
       lib.hasPrefix "/nix/store/" (builtins.head closureMounts).source
@@ -84,6 +84,28 @@ let
   };
   vscodeGuiPackage = (evaluate { desktop.apps.vscode.enable = true; }).desktop.apps.vscode.package;
   crossPlan = crossDomain.desktop.apps.vscode.package.plans.app.run;
+  conflictSource = {
+    base = "/data";
+    path = "coding";
+    kind = "directory";
+    device = null;
+    mode = "rw";
+    share = "coding";
+    purpose = "project";
+    reason = "test";
+    target.home = null;
+  };
+  aggregatedConflictPlan = (evaluate {
+    desktop.apps.vscode.enable = true;
+    desktop.appPolicy.active.syntheticOne.app = {
+      domain = "one";
+      grants.repo = conflictSource;
+    };
+    desktop.appPolicy.active.syntheticTwo.app = {
+      domain = "two";
+      grants.repo = conflictSource // { reason = "other"; };
+    };
+  }).desktop.apps.vscode.package.plans.app.run;
   homeTarget = (evaluate {
     desktop.apps.firefox.enable = true;
     desktop.apps.firefox.entries.app.grants.downloads = {
@@ -162,9 +184,19 @@ assert steamRunOnly.desktop.apps.steam.package.plans ? steam-run;
 assert !(builtins.elem steamRunOnly.desktop.apps.steam.package steamRunOnly.environment.systemPackages);
 assert lib.any (package: package.name == "steam-run-entry") steamRunOnly.environment.systemPackages;
 assert !(steamRunOnly.hardware.graphics.enable or false);
-assert lib.any (grant: grant.id == "vscode-insiders.app.repo") crossPlan.conflictGrants;
+assert lib.any (grant: lib.elem "vscode-insiders.app.repo" grant.ids) crossPlan.conflictGrants;
+assert lib.any (grant:
+  lib.elem "syntheticOne.app.repo" grant.ids && lib.elem "syntheticTwo.app.repo" grant.ids
+) aggregatedConflictPlan.conflictGrants;
 assert vscodeGuiPackage.passthru.desktopLauncher != null;
 assert plans.chatgpt.shell.run.domain == plans.chatgpt.app.run.domain;
+assert plans.chatgpt.shell.bootstrap.generation == plans.chatgpt.app.bootstrap.generation;
+assert plans.chatgpt.shell.bootstrap.roots == plans.chatgpt.app.bootstrap.roots;
+assert plans.chatgpt.app.bootstrap.generation == builtins.hashString "sha256" (builtins.toJSON {
+  formatVersion = 1;
+  roots = plans.chatgpt.app.bootstrap.roots;
+});
+assert plans.chatgpt.app.bootstrap.roots == lib.sort builtins.lessThan (lib.unique plans.chatgpt.app.bootstrap.roots);
 assert !(plans.chatgpt ? vm || plans.chatgpt ? container);
 assert plans.chatgpt.shell.run.services == {} && plans.chatgpt.shell.run.capabilities == [];
 assert withFile.permissions == plans.v2rayn.app.run.permissions;

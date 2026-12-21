@@ -45,6 +45,7 @@ dependencies = [
  "app-transfer",
  "base64",
  "rustix",
+ "serde_json",
 ]
 
 [[package]]

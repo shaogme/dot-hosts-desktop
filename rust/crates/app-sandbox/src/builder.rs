@@ -5,8 +5,8 @@ use crate::types::{
 };
 use app_plan::{AccessMode, Mount, MountKind, MountSource, Nullable, PhaseKind, PhasePlan};
 use app_safe_fs::{
-    FileIdentity, FsRoot, GrantResolver, GrantTree, GraphicsDevicePath, GraphicsPciLink,
-    ObjectKind, PathExpectation, VerifiedPath, VolumeHandle, VolumeRequest, WalkOptions,
+    FileIdentity, FsRoot, GraphicsDevicePath, GraphicsPciLink, ObjectKind, PathExpectation,
+    ResolvedGrantSet, VerifiedPath, VolumeHandle, VolumeRequest, WalkOptions,
 };
 use environment::Environment;
 use rustix::{
@@ -79,6 +79,7 @@ impl BubblewrapBuilder {
             proxy_socket,
             imports,
             instance,
+            grants: resolved_grants,
         } = request;
         let environment = Environment::new(
             &phase,
@@ -88,10 +89,7 @@ impl BubblewrapBuilder {
             runtime_directory,
         )?;
         let home = FsRoot::open_absolute(&home_path, Some(user_id))?;
-        let grant_resolver = GrantResolver::new(&home_path, user_id)?;
-        let conflicts = phase.conflict_grants.as_deref().unwrap_or_default();
-        let grant_trees = grant_resolver.resolve_mounts(&phase.mounts, conflicts)?;
-        let grants = Self::grant_map(&phase.mounts, grant_trees)?;
+        let grants = Self::grant_map(&phase.mounts, resolved_grants)?;
         let mut state = BuilderState {
             arguments: Vec::new(),
             passed_descriptors: Vec::new(),
@@ -153,27 +151,33 @@ impl BubblewrapBuilder {
 
     fn grant_map(
         mounts: &[Mount],
-        trees: Vec<GrantTree>,
+        trees: ResolvedGrantSet,
     ) -> Result<BTreeMap<String, OpenMountSource>> {
-        let mut ids = mounts
+        let grant_mount_count = mounts
             .iter()
             .filter(|mount| mount.kind == MountKind::Grant)
-            .map(|mount| mount.id.clone());
+            .count();
+        if trees.len() != grant_mount_count {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "grant resolver returned an unexpected mount set",
+            ));
+        }
         let mut grants = BTreeMap::new();
-        for tree in trees {
-            let id = ids.next().ok_or_else(|| {
+        for mount in mounts.iter().filter(|mount| mount.kind == MountKind::Grant) {
+            let tree = trees.mount(&mount.id).ok_or_else(|| {
                 Error::new(
                     ErrorKind::InvalidData,
-                    "grant resolver returned an extra mount",
+                    "grant resolver returned too few mounts",
                 )
             })?;
             grants.insert(
-                id,
+                mount.id.clone(),
                 OpenMountSource {
                     descriptor: dup(tree.root().descriptor())?,
                     identity: tree.root().identity().clone(),
                     mount: tree.root().mount().clone(),
-                    access: match tree.source().mode {
+                    access: match tree.access() {
                         AccessMode::ReadOnly => AccessMode::ReadOnly,
                         AccessMode::ReadWrite => AccessMode::ReadWrite,
                     },
@@ -181,10 +185,10 @@ impl BubblewrapBuilder {
                 },
             );
         }
-        if ids.next().is_some() {
+        if grants.len() != grant_mount_count {
             return Err(Error::new(
                 ErrorKind::InvalidData,
-                "grant resolver returned too few mounts",
+                "grant resolver returned an unexpected mount set",
             ));
         }
         Ok(grants)
@@ -841,7 +845,7 @@ mod tests {
     use super::{BubblewrapBuilder, BuilderState};
     use crate::{BubblewrapRequest, ImportedDescriptor};
     use app_plan::{Nullable, PhasePlan};
-    use app_safe_fs::{FsRoot, GraphicsPciLink};
+    use app_safe_fs::{FsRoot, GrantResolver, GraphicsPciLink};
     use rustix::{
         fd::{AsRawFd, OwnedFd},
         io::read,
@@ -973,7 +977,7 @@ mod tests {
 
     fn fixture_phase() -> PhasePlan {
         from_value(json!({
-            "version": 2,
+            "version": 3,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",
@@ -1062,8 +1066,13 @@ mod tests {
     fn captures_bubblewrap_arguments_and_their_live_descriptors() -> Result<()> {
         let fixture = FixtureDirectory::new()?;
         let imported_file = File::open(fixture.0.join("readme.txt"))?;
+        let phase = fixture_phase();
+        let grants = GrantResolver::new(fixture.path(), getuid().as_raw())?.resolve_mounts(
+            &phase.mounts,
+            phase.conflict_grants.as_deref().unwrap_or_default(),
+        )?;
         let request = BubblewrapRequest {
-            phase: fixture_phase(),
+            phase,
             command: vec!["/bin/true".into()],
             arguments: vec!["value with spaces".into()],
             home_path: fixture.path().to_owned(),
@@ -1077,6 +1086,7 @@ mod tests {
                 target_path: "/tmp/import/0-readme.txt".to_owned(),
             }],
             instance: None,
+            grants,
         };
         let built = BubblewrapBuilder::build(request).expect("build bwrap arguments");
         let batch_fd = built
@@ -1169,6 +1179,10 @@ mod tests {
         fs::write(&filter_path, b"validated seccomp filter")?;
         let mut phase = fixture_phase();
         phase.seccomp = Nullable::Value(filter_path.to_string_lossy().into_owned());
+        let grants = GrantResolver::new(fixture.path(), getuid().as_raw())?.resolve_mounts(
+            &phase.mounts,
+            phase.conflict_grants.as_deref().unwrap_or_default(),
+        )?;
         let request = BubblewrapRequest {
             phase,
             command: vec!["/bin/true".into()],
@@ -1181,6 +1195,7 @@ mod tests {
             proxy_socket: None,
             imports: Vec::new(),
             instance: None,
+            grants,
         };
         let built = BubblewrapBuilder::build(request)?;
         let batch_fd = built

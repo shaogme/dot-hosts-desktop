@@ -24,14 +24,14 @@ flowchart TD
     S --> B[bubblewrap]
 ```
 
-启动器的主要路径是：读取并校验计划，处理命令参数和文件导入，按需取得单实例锁并启动私有 Store bootstrap 与 D-Bus 代理，构造 bubblewrap 参数，最后启动应用。Portal opener 是独立入口，由应用计划把它放进沙箱并通常安装为 `xdg-open`。
+启动器的主要路径是：读取并校验计划，从计划构造轻量授权路径映射并准备文件导入，尝试单实例转发；只有成为主实例或运行非单实例入口时，才完整解析授权目录和冲突目录一次。解析得到的目录 FD 直接交给 bubblewrap builder。ChatGPT 随后按状态域 bootstrap generation 检查私有 Store；generation 和 roots 已就绪时跳过 bootstrap bubblewrap。Portal opener 是独立入口，由应用计划把它放进沙箱并通常安装为 `xdg-open`。
 
 ## Crate 索引
 
 | Crate | 类型 | 职责 |
 | --- | --- | --- |
 | [`app-plan`](crates/app-plan) | 库 | 定义计划、挂载、授权和单实例数据类型；解析 JSON 并检查版本、字段、路径、命令及挂载来源。 |
-| [`app-safe-fs`](crates/app-safe-fs) | 库 | 以目录文件描述符逐段打开路径，拒绝符号链接和非规范路径；检查文件身份、owner、mode 和 mount ID；解析授权目录、图形设备 sysfs 路径和 Xauthority。 |
+| [`app-safe-fs`](crates/app-safe-fs) | 库 | 以目录文件描述符逐段打开路径，拒绝符号链接和非规范路径；检查文件身份、owner、mode 和 mount ID；在一次授权解析中缓存等价目录树快照；解析授权目录、图形设备 sysfs 路径和 Xauthority。 |
 | [`app-transfer`](crates/app-transfer) | 库 | 将 argv 中的路径和 URI 映射到授权路径；通过文件选择器导入文件，或把私有 HOME 中的单文件显式导出到宿主 HOME。 |
 | [`app-instance-protocol`](crates/app-instance-protocol) | 库 | 定义单实例请求与 runner bridge 协议、长度前缀帧、Unix socket 和文件描述符传递。 |
 | [`app-instance-host`](crates/app-instance-host) | 库 | 管理每用户单实例目录、锁、请求/bridge socket、请求校验和导入 inbox；将获准的请求转发给 runner。 |
@@ -86,7 +86,7 @@ xdg-open URI|FILE [URI|FILE ...]
 
 ## 计划 JSON
 
-计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `2`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。版本 1 计划不会被当前 validator 接受。
+计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `3`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。旧版计划会被当前 validator 拒绝。
 
 `run` 还必须提供以下策略字段（即使内容为空，也不能省略）：
 
@@ -96,7 +96,11 @@ deny, gamepad, schemes, transfers, bypassGid, homeDirs, services,
 aliasCommands, packageEnvironment, instance, seccomp, conflictGrants
 ```
 
-`enabled` 必须为 `true`。`singleInstance` 必须与 `instance` 是否为非空对象一致。单实例配置包含绝对路径 `runner`、24 位小写十六进制 `key` 和非空的 `commands` allowlist；主命令与别名命令都必须在 allowlist 中。bootstrap 必须提供 `permissions`、`grants`、`services`，并且不接受 run 专属字段。
+`enabled` 必须为 `true`。`singleInstance` 必须与 `instance` 是否为非空对象一致。单实例配置包含绝对路径 `runner`、24 位小写十六进制 `key` 和非空的 `commands` allowlist；主命令与别名命令都必须在 allowlist 中。bootstrap 必须提供 `permissions`、`grants`、`services`、`generation` 与 `roots`，并且不接受 run 专属字段。`generation` 是 64 位小写 SHA-256；`roots` 是按字典序排列且不重复的完整 `/nix/store/<对象>` 路径集合。
+
+`enabledEntryCount` 是可选的诊断元数据，记录 Nix 评估时启用的入口总数，不参与授权判断。设置 `APP_LAUNCHER_TIMING=1` 会让 launcher 在 stderr 输出单行 `managed-app-timing` 记录，包含单调时钟测得的 transfer/forward、授权解析、bootstrap 和 bubblewrap 构造/启动耗时，以及启用入口数、目录快照数和快照条目数。成功转发的请求也会输出记录，其授权和 bubblewrap 阶段耗时为零。
+
+`conflictGrants` 按 `base`、`path`、`kind`、`mode`、`share` 和 `device` 聚合等价授权，每项以 `ids` 保存对应应用入口和 grant ID。授权解析只将明确的 `NotFound` 作为缺失冲突源；符号链接、mount boundary、设备不匹配和其它 I/O 错误都会失败并列出聚合 ID。
 
 常见字段约束：
 
@@ -141,6 +145,12 @@ aliasCommands, packageEnvironment, instance, seccomp, conflictGrants
 - 应用环境通过 `--clearenv` 重建。X11 模式会查找当前 display 对应的本地 `MIT-MAGIC-COOKIE-1` 记录，并生成只含所需 cookie 的沙箱 Xauthority 数据。
 - 图形设备挂载会核对字符设备 major/minor 与 `/sys/devices` 下的 sysfs 目标，只构造对应设备及必要 PCI/driver 路径。
 - D-Bus 服务规则非空时，launcher 启动 `xdg-dbus-proxy`，在独立的 0700 runtime 子目录提供代理 socket；沙箱挂载该 socket。
+- transfer 的路径改写只使用计划生成的轻量映射表，不遍历授权目录。单实例调用先准备改写参数和导入文件并尝试转发；成功转发不进行完整授权解析。主实例取得锁后完整解析一次，普通入口在启动前解析一次；builder 只消费这轮返回的授权 FD 和身份。
+- 等价冲突源在一次解析中只递归扫描一次目录树，快照缓存不会跨启动保留。主实例授权失败时会释放锁、移除 socket，并清空本次导入 inbox。
+
+### 启动计时
+
+设置 `APP_LAUNCHER_TIMING=1` 可在 stderr 启用单行计时记录。`transfer_forward_us` 覆盖参数映射、导入准备和单实例 claim；`authorization_us` 覆盖 grant 端点与目录树检查；`bootstrap_us` 覆盖锁检查、必要的离线复制和 marker 提交；`bubblewrap_prepare_spawn_us` 覆盖最终 bubblewrap 参数构造与进程启动。记录还带有 `enabled_entries`、`tree_scans` 和 `tree_entries`，可用于按入口数量和扫描规模整理多次启动数据。`bootstrap_mode` 是 `none`、`warm` 或 `executed`，`outcome` 是 `forwarded` 或 `primary`。
 
 ### 文件参数与传递
 
@@ -154,6 +164,12 @@ aliasCommands, packageEnvironment, instance, seccomp, conflictGrants
 实例状态位于 `$XDG_RUNTIME_DIR/managed-apps/<key>`，目录要求当前用户拥有且权限为 0700。host 使用锁区分主实例和转发端，通过 UID peer credentials 验证 socket 对端，并按计划 allowlist 验证命令。请求帧使用 4 字节大端长度前缀和 JSON payload，最大 1 MiB；argv 以 Base64 保留非 UTF-8 Unix 字节，但拒绝控制字节；最多传递 32 个导入文件描述符。bridge 转发时剥离导入描述符，只发送命令与参数。导入内容被复制到单实例 inbox，并以只读文件形式挂载。
 
 协议版本、限制和错误定义见 [`app-instance-protocol`](crates/app-instance-protocol)。host 与 runner 通过一字节确认值（`0` 拒绝、`1` 接受）协调请求。
+
+### 私有 Store bootstrap
+
+bootstrap manifest 为每个状态域提供统一的 generation 和 store root 集合。ChatGPT `app` 与 `shell` 使用同一集合，入口专有的 runner、字体配置和程序闭包一并纳入；独立容器、VM 状态域各自生成。launcher 在 `.sandboxes/<domain>-nix` 的锁保护下读取不挂载给应用的 marker，并检查所有根对象。marker、generation 与 roots 命中时跳过 bootstrap；冷启动、generation 变更或根对象缺失时执行离线复制。
+
+bootstrap 成功后，launcher 在私有 Store 的 `nix/var/nix/gcroots` 中为 generation roots 建立受管 symlink，随后以临时文件、`fsync` 和原子 rename 更新 marker。旧 generation roots 保留，避免仍在运行的旧入口失去闭包；启动路径不会自动回收旧 roots。
 
 ## 当前实现注意点
 

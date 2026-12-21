@@ -133,3 +133,9 @@ impl ImportInbox {
         }
     }
 }
+
+impl Drop for ImportInbox {
+    fn drop(&mut self) {
+        let _ = self.clear();
+    }
+}

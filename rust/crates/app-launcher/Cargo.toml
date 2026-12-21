@@ -12,6 +12,9 @@ app-sandbox = { path = "../app-sandbox" }
 app-transfer = { path = "../app-transfer" }
 rustix = { workspace = true, features = ["fs", "process"] }
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [[bin]]
 name = "app-launcher"
 path = "src/main.rs"

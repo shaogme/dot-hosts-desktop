@@ -7,7 +7,10 @@ use app_plan::{
     AccessMode, ConflictGrant, GrantKind, GrantSource, Mount, MountKind, MountSource, Nullable,
 };
 use rustix::fs::{fstat, major, minor};
-use std::io::{Error, ErrorKind, Result};
+use std::{
+    collections::BTreeMap,
+    io::{Error, ErrorKind, Result},
+};
 
 #[derive(Debug)]
 pub struct GrantTree {
@@ -36,6 +39,70 @@ impl GrantTree {
     pub fn mount_kind(&self) -> &MountKind {
         &self.mount_kind
     }
+
+    pub fn access(&self) -> &AccessMode {
+        &self.access
+    }
+}
+
+#[derive(Debug, Default)]
+struct GrantScanCache {
+    trees: BTreeMap<(u64, u64, u64), Vec<FileIdentity>>,
+    scans: usize,
+    tree_entry_count: usize,
+}
+
+impl GrantScanCache {
+    fn descendants(&mut self, root: &VerifiedPath) -> Result<Vec<FileIdentity>> {
+        let key = (
+            root.identity().device,
+            root.identity().inode,
+            root.mount().id,
+        );
+        if let Some(entries) = self.trees.get(&key) {
+            return Ok(entries.clone());
+        }
+        let scan_root = FsRoot::from_verified(root)?;
+        let entries: Vec<FileIdentity> = scan_root
+            .tree_entries()?
+            .entries
+            .into_iter()
+            .map(|entry| entry.identity)
+            .collect();
+        self.scans += 1;
+        self.tree_entry_count += entries.len();
+        self.trees.insert(key, entries.clone());
+        Ok(entries)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ResolvedGrantSet {
+    mounts: BTreeMap<String, GrantTree>,
+    tree_scan_count: usize,
+    tree_entry_count: usize,
+}
+
+impl ResolvedGrantSet {
+    pub fn mount(&self, id: &str) -> Option<&GrantTree> {
+        self.mounts.get(id)
+    }
+
+    pub fn tree_scan_count(&self) -> usize {
+        self.tree_scan_count
+    }
+
+    pub fn tree_entry_count(&self) -> usize {
+        self.tree_entry_count
+    }
+
+    pub fn len(&self) -> usize {
+        self.mounts.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.mounts.is_empty()
+    }
 }
 
 #[derive(Debug)]
@@ -54,6 +121,21 @@ impl GrantResolver {
     }
 
     pub fn resolve(&self, source: &GrantSource, inspect_tree: bool) -> Result<GrantTree> {
+        let mut cache = GrantScanCache::default();
+        self.resolve_with_cache(source, inspect_tree, &mut cache)
+    }
+
+    fn resolve_with_cache(
+        &self,
+        source: &GrantSource,
+        inspect_tree: bool,
+        cache: &mut GrantScanCache,
+    ) -> Result<GrantTree> {
+        let tree = self.resolve_endpoint(source)?;
+        Self::inspect_tree(tree, inspect_tree, cache)
+    }
+
+    fn resolve_endpoint(&self, source: &GrantSource) -> Result<GrantTree> {
         let directory = source.kind == GrantKind::Directory;
         let (root, source_path) = if source.base == "HOME" {
             (&self.home, source.path.as_str())
@@ -89,20 +171,31 @@ impl GrantResolver {
                 }
                 Nullable::Null(()) => {}
             }
-            let result =
-                Self::resolve_from_root(source, &external, &source.path, directory, inspect_tree)?;
+            let result = Self::resolve_from_root(source, &external, &source.path, directory)?;
             return Ok(result);
         };
-        Self::resolve_from_root(source, root, source_path, directory, inspect_tree)
+        Self::resolve_from_root(source, root, source_path, directory)
+    }
+
+    fn inspect_tree(
+        mut tree: GrantTree,
+        inspect_tree: bool,
+        cache: &mut GrantScanCache,
+    ) -> Result<GrantTree> {
+        if inspect_tree && tree.directory {
+            tree.descendants = cache.descendants(&tree.root)?;
+        }
+        Ok(tree)
     }
 
     pub fn resolve_mounts(
         &self,
         mounts: &[Mount],
         conflicts: &[ConflictGrant],
-    ) -> Result<Vec<GrantTree>> {
+    ) -> Result<ResolvedGrantSet> {
         let mut pinned = Vec::new();
         let mut other_own = Vec::new();
+        let mut cache = GrantScanCache::default();
         for mount in mounts {
             if mount.kind != MountKind::Grant {
                 continue;
@@ -113,7 +206,7 @@ impl GrantResolver {
                     "grant mount has no grant source",
                 ));
             };
-            let mut tree = self.resolve(source, true)?;
+            let mut tree = self.resolve_with_cache(source, true, &mut cache)?;
             tree.access = mount.access.clone();
             for (previous_id, previous) in &pinned {
                 Self::require_no_overlap(previous, &tree, false).map_err(|_| {
@@ -129,11 +222,24 @@ impl GrantResolver {
             pinned.push((mount.id.clone(), tree));
         }
         for conflict in conflicts {
-            let candidate = match self.resolve(&conflict.source, true) {
+            let label = conflict.ids.join(", ");
+            let candidate = match self.resolve_endpoint(&conflict.source) {
                 Ok(candidate) => candidate,
-                Err(_) => continue,
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(Error::new(
+                        error.kind(),
+                        format!("conflicting grants {label} could not be verified: {error}"),
+                    ));
+                }
             };
-            other_own.push((conflict.id.as_str(), candidate));
+            let candidate = Self::inspect_tree(candidate, true, &mut cache).map_err(|error| {
+                Error::new(
+                    error.kind(),
+                    format!("conflicting grants {label} could not be scanned: {error}"),
+                )
+            })?;
+            other_own.push((label, candidate));
         }
         for (own_id, own) in &pinned {
             for (other_id, other) in &other_own {
@@ -145,7 +251,11 @@ impl GrantResolver {
                 })?;
             }
         }
-        Ok(pinned.into_iter().map(|(_, tree)| tree).collect())
+        Ok(ResolvedGrantSet {
+            mounts: pinned.into_iter().collect(),
+            tree_scan_count: cache.scans,
+            tree_entry_count: cache.tree_entry_count,
+        })
     }
 
     fn resolve_from_root(
@@ -153,29 +263,17 @@ impl GrantResolver {
         root: &FsRoot,
         source_path: &str,
         directory: bool,
-        inspect_tree: bool,
     ) -> Result<GrantTree> {
         let (verified, chain) = root.identity_chain(source_path, directory)?;
         if !directory && verified.kind() != &ObjectKind::RegularFile {
             return Err(Error::new(ErrorKind::InvalidInput, "expected regular file"));
         }
-        let descendants = if inspect_tree && directory {
-            let scan_root = FsRoot::from_verified(&verified)?;
-            scan_root
-                .tree_entries()?
-                .entries
-                .into_iter()
-                .map(|entry| entry.identity)
-                .collect()
-        } else {
-            Vec::new()
-        };
         Ok(GrantTree {
             source: source.clone(),
             root: verified,
             directory,
             chain,
-            descendants,
+            descendants: Vec::new(),
             access: source.mode.clone(),
             mount_kind: MountKind::Grant,
         })
@@ -238,7 +336,7 @@ mod tests {
         env::temp_dir,
         fs::{create_dir, hard_link, metadata, remove_dir_all, write},
         io::Result,
-        os::unix::fs::MetadataExt,
+        os::unix::fs::{symlink, MetadataExt},
         path::PathBuf,
         process::id,
         sync::atomic::{AtomicU64, Ordering},
@@ -353,8 +451,7 @@ mod tests {
             grant("shared", GrantKind::Directory, share.clone()),
         )];
         let conflict = ConflictGrant {
-            id: "other".to_owned(),
-            domain: "other-domain".to_owned(),
+            ids: vec!["other".to_owned()],
             source: grant("shared", GrantKind::Directory, share),
         };
         assert!(resolver.resolve_mounts(&own, &[conflict]).is_ok());
@@ -371,11 +468,61 @@ mod tests {
         let mut own_mount = mount("own", grant("shared", GrantKind::Directory, share.clone()));
         own_mount.access = AccessMode::ReadWrite;
         let conflict = ConflictGrant {
-            id: "other".to_owned(),
-            domain: "other-domain".to_owned(),
+            ids: vec!["other".to_owned()],
             source: grant("shared", GrantKind::Directory, share),
         };
         assert!(resolver.resolve_mounts(&[own_mount], &[conflict]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn equivalent_conflict_grants_reuse_the_directory_snapshot() -> Result<()> {
+        let directory = TemporaryDirectory::new()?;
+        create_dir(directory.0.join("shared"))?;
+        write(directory.0.join("shared/file"), b"same directory")?;
+        let owner = metadata(&directory.0)?.uid();
+        let resolver = GrantResolver::new(directory.path(), owner)?;
+        let share = Nullable::Value("shared-profile".to_owned());
+        let own = vec![mount(
+            "own",
+            grant("shared", GrantKind::Directory, share.clone()),
+        )];
+        let conflict = ConflictGrant {
+            ids: vec!["one".to_owned(), "two".to_owned()],
+            source: grant("shared", GrantKind::Directory, share),
+        };
+        let resolved = resolver.resolve_mounts(&own, &[conflict])?;
+        assert_eq!(resolved.tree_scan_count(), 1);
+        assert_eq!(resolved.tree_entry_count(), 1);
+        assert!(resolved.mount("own").is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn only_missing_conflicts_are_ignored() -> Result<()> {
+        let directory = TemporaryDirectory::new()?;
+        create_dir(directory.0.join("own"))?;
+        let owner = metadata(&directory.0)?.uid();
+        let resolver = GrantResolver::new(directory.path(), owner)?;
+        let own = vec![mount(
+            "own",
+            grant("own", GrantKind::Directory, Nullable::Null(())),
+        )];
+        let missing = ConflictGrant {
+            ids: vec!["missing".to_owned()],
+            source: grant("missing", GrantKind::Directory, Nullable::Null(())),
+        };
+        assert!(resolver.resolve_mounts(&own, &[missing]).is_ok());
+
+        symlink("own", directory.0.join("linked"))?;
+        let linked = ConflictGrant {
+            ids: vec!["unsafe.one".to_owned(), "unsafe.two".to_owned()],
+            source: grant("linked", GrantKind::Directory, Nullable::Null(())),
+        };
+        let error = resolver
+            .resolve_mounts(&own, &[linked])
+            .expect_err("a symlink conflict must fail closed");
+        assert!(error.to_string().contains("unsafe.one, unsafe.two"));
         Ok(())
     }
 }

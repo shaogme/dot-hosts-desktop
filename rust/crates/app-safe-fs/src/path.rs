@@ -602,21 +602,39 @@ impl FsRoot {
             if name == b"." || name == b".." {
                 continue;
             }
-            let stat = statat(
+            let stat = match statat(
                 &directory_descriptor,
                 entry.file_name(),
                 AtFlags::SYMLINK_NOFOLLOW,
-            )?;
+            ) {
+                Ok(stat) => stat,
+                Err(Errno::NOENT) => {
+                    return Err(Error::new(
+                        ErrorKind::PermissionDenied,
+                        "grant tree changed during inspection",
+                    ));
+                }
+                Err(error) => return Err(error.into()),
+            };
             let file_type = FileType::from_raw_mode(stat.st_mode);
             if file_type.is_symlink() {
                 continue;
             }
-            let child = openat(
+            let child = match openat(
                 &directory_descriptor,
                 entry.file_name(),
                 OFlags::PATH | OFlags::CLOEXEC | OFlags::NOFOLLOW,
                 Mode::empty(),
-            )?;
+            ) {
+                Ok(child) => child,
+                Err(Errno::NOENT) => {
+                    return Err(Error::new(
+                        ErrorKind::PermissionDenied,
+                        "grant tree changed during inspection",
+                    ));
+                }
+                Err(error) => return Err(error.into()),
+            };
             let child_stat = fstat(&child)?;
             let child_type = FileType::from_raw_mode(child_stat.st_mode);
             if child_type.is_symlink()
@@ -643,12 +661,21 @@ impl FsRoot {
                 continue;
             }
             if file_type.is_dir() {
-                let child_directory = openat(
+                let child_directory = match openat(
                     &directory_descriptor,
                     entry.file_name(),
                     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
                     Mode::empty(),
-                )?;
+                ) {
+                    Ok(child_directory) => child_directory,
+                    Err(Errno::NOENT) => {
+                        return Err(Error::new(
+                            ErrorKind::PermissionDenied,
+                            "grant tree changed during inspection",
+                        ));
+                    }
+                    Err(error) => return Err(error.into()),
+                };
                 let directory_stat = fstat(&child_directory)?;
                 if directory_stat.st_dev != child_stat.st_dev
                     || directory_stat.st_ino != child_stat.st_ino

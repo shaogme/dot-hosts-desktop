@@ -74,8 +74,7 @@ pub struct GrantSource {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConflictGrant {
-    pub id: String,
-    pub domain: String,
+    pub ids: Vec<String>,
     pub source: GrantSource,
 }
 
@@ -137,6 +136,8 @@ pub struct PhasePlan {
     pub environment: BTreeMap<String, String>,
     pub cwd: String,
     pub command: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled_entry_count: Option<u32>,
     #[serde(default)]
     pub enabled: Option<bool>,
     #[serde(default)]
@@ -175,6 +176,10 @@ pub struct PhasePlan {
     pub seccomp: Nullable<String>,
     #[serde(default)]
     pub conflict_grants: Option<Vec<ConflictGrant>>,
+    #[serde(default)]
+    pub generation: Option<String>,
+    #[serde(default)]
+    pub roots: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

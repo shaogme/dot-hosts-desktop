@@ -56,6 +56,8 @@ const BOOTSTRAP_FIELDS: &[&str] = &[
     "permissions",
     "grants",
     "services",
+    "generation",
+    "roots",
 ];
 
 #[derive(Debug, Error, Eq, PartialEq)]
@@ -95,9 +97,14 @@ impl ManifestValidator {
         let run_value = root
             .get("run")
             .ok_or_else(|| ManifestError::Invalid("missing run phase".to_owned()))?;
-        Self::require_fields(run_value, RUN_FIELDS, "run")?;
+        Self::require_fields(run_value, RUN_FIELDS, &["enabledEntryCount"], "run")?;
         if let Some(bootstrap) = root.get("bootstrap") {
-            Self::require_fields(bootstrap, BOOTSTRAP_FIELDS, "bootstrap")?;
+            Self::require_fields(
+                bootstrap,
+                BOOTSTRAP_FIELDS,
+                &["enabledEntryCount"],
+                "bootstrap",
+            )?;
         }
 
         let manifest: RawManifest =
@@ -135,11 +142,19 @@ impl ManifestValidator {
         Ok(())
     }
 
-    fn require_fields(value: &Value, required: &[&str], phase: &str) -> Result<(), ManifestError> {
+    fn require_fields(
+        value: &Value,
+        required: &[&str],
+        optional: &[&str],
+        phase: &str,
+    ) -> Result<(), ManifestError> {
         let object = value
             .as_object()
             .ok_or_else(|| ManifestError::Invalid(format!("{phase} phase must be an object")))?;
-        if object.keys().any(|key| !required.contains(&key.as_str())) {
+        if object
+            .keys()
+            .any(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
+        {
             return Err(ManifestError::Invalid(format!(
                 "{phase} phase has an unknown field"
             )));
@@ -153,7 +168,7 @@ impl ManifestValidator {
     }
 
     fn validate_phase(phase: &PhasePlan, expected_kind: PhaseKind) -> Result<(), ManifestError> {
-        if phase.version != 2 {
+        if phase.version != 3 {
             return Err(ManifestError::Invalid(
                 "unsupported plan version".to_owned(),
             ));
@@ -222,10 +237,45 @@ impl ManifestValidator {
     }
 
     fn validate_bootstrap_fields(phase: &PhasePlan) -> Result<(), ManifestError> {
-        if phase.permissions.is_none() || phase.grants.is_none() || phase.services.is_none() {
+        if phase.permissions.is_none()
+            || phase.grants.is_none()
+            || phase.services.is_none()
+            || phase.generation.is_none()
+            || phase.roots.is_none()
+        {
             return Err(ManifestError::Invalid(
                 "bootstrap phase is missing a policy field".to_owned(),
             ));
+        }
+        let generation = phase.generation.as_deref().unwrap_or_default();
+        if generation.len() != 64
+            || !generation
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(ManifestError::Invalid(
+                "bootstrap generation must be a lowercase SHA-256 digest".to_owned(),
+            ));
+        }
+        let roots = phase.roots.as_deref().unwrap_or_default();
+        Self::validate_unique_strings(roots, "bootstrap roots")?;
+        if roots.is_empty() || roots.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(ManifestError::Invalid(
+                "bootstrap roots must be non-empty and sorted".to_owned(),
+            ));
+        }
+        for root in roots {
+            Self::require_absolute_path(root, "bootstrap root")?;
+            let Some(name) = root.strip_prefix("/nix/store/") else {
+                return Err(ManifestError::Invalid(
+                    "bootstrap roots must be Nix store paths".to_owned(),
+                ));
+            };
+            if name.contains('/') {
+                return Err(ManifestError::Invalid(
+                    "bootstrap roots must name complete store objects".to_owned(),
+                ));
+            }
         }
         Ok(())
     }
@@ -509,8 +559,15 @@ impl ManifestValidator {
     }
 
     fn validate_conflict(conflict: &ConflictGrant) -> Result<(), ManifestError> {
-        Self::require_identifier(&conflict.id, "conflicting grant id")?;
-        Self::require_identifier(&conflict.domain, "conflicting grant domain")?;
+        Self::validate_unique_strings(&conflict.ids, "conflicting grant ids")?;
+        if conflict.ids.is_empty() {
+            return Err(ManifestError::Invalid(
+                "conflicting grant ids must not be empty".to_owned(),
+            ));
+        }
+        for id in &conflict.ids {
+            Self::require_identifier(id, "conflicting grant id")?;
+        }
         Self::validate_grant(&conflict.source)
     }
 
@@ -602,7 +659,7 @@ mod tests {
     fn run_manifest() -> Value {
         json!({
             "run": {
-                "version": 2,
+                "version": 3,
                 "id": "fixture-app",
                 "entry": "app",
                 "domain": "fixture-app",
@@ -670,6 +727,15 @@ mod tests {
     }
 
     #[test]
+    fn parses_optional_enabled_entry_count_for_startup_timings() {
+        let mut input = run_manifest();
+        input["run"]["enabledEntryCount"] = json!(7);
+        let manifest =
+            ManifestValidator::parse_json(&input.to_string()).expect("valid enabled entry count");
+        assert_eq!(manifest.run().enabled_entry_count, Some(7));
+    }
+
+    #[test]
     fn rejects_missing_or_unknown_manifest_fields() {
         let mut missing = run_manifest();
         missing["run"]
@@ -690,10 +756,12 @@ mod tests {
     }
 
     #[test]
-    fn rejects_version_one_and_legacy_closure_file_sources() {
-        let mut old_version = run_manifest();
-        old_version["run"]["version"] = json!(1);
-        assert!(ManifestValidator::parse_json(&old_version.to_string()).is_err());
+    fn rejects_pre_v3_plans_and_legacy_closure_file_sources() {
+        for version in [1, 2] {
+            let mut old_version = run_manifest();
+            old_version["run"]["version"] = json!(version);
+            assert!(ManifestValidator::parse_json(&old_version.to_string()).is_err());
+        }
 
         for source in [
             "/nix/store/fixture-closure/store-paths",
@@ -801,6 +869,8 @@ mod tests {
         let mut bootstrap = run["run"].clone();
         bootstrap["phase"] = json!("bootstrap");
         bootstrap["command"] = json!(["/nix/store/runtime-shell/bin/bash", "-ec", "true"]);
+        bootstrap["generation"] = json!("a".repeat(64));
+        bootstrap["roots"] = json!(["/nix/store/fixture-root"]);
         for field in [
             "enabled",
             "singleInstance",
@@ -828,5 +898,44 @@ mod tests {
             manifest.bootstrap().expect("bootstrap phase").phase,
             PhaseKind::Bootstrap
         );
+
+        for roots in [
+            json!([]),
+            json!(["/nix/store/z", "/nix/store/a"]),
+            json!(["/nix/store/a/child"]),
+            json!(["/tmp/outside"]),
+        ] {
+            let mut invalid_roots = run_manifest();
+            let mut invalid_bootstrap = invalid_roots["run"].clone();
+            invalid_bootstrap["phase"] = json!("bootstrap");
+            invalid_bootstrap["command"] = json!(["/nix/store/runtime-shell/bin/bash"]);
+            invalid_bootstrap["generation"] = json!("a".repeat(64));
+            invalid_bootstrap["roots"] = roots.clone();
+            for field in [
+                "enabled",
+                "singleInstance",
+                "required",
+                "selected",
+                "reasons",
+                "deny",
+                "gamepad",
+                "schemes",
+                "transfers",
+                "bypassGid",
+                "homeDirs",
+                "aliasCommands",
+                "packageEnvironment",
+                "instance",
+                "seccomp",
+                "conflictGrants",
+            ] {
+                invalid_bootstrap
+                    .as_object_mut()
+                    .expect("object")
+                    .remove(field);
+            }
+            invalid_roots["bootstrap"] = invalid_bootstrap;
+            assert!(ManifestValidator::parse_json(&invalid_roots.to_string()).is_err());
+        }
     }
 }

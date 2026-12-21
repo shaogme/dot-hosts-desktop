@@ -1,4 +1,5 @@
 use crate::{
+    bootstrap::BootstrapStore,
     cli::Cli,
     route::RouteController,
     transfer::TransferController,
@@ -6,7 +7,7 @@ use crate::{
 };
 use app_instance_host::{ClaimOutcome, ClaimRequest, HostLimits, InstanceManager};
 use app_plan::{ManifestValidator, Nullable, PhasePlan};
-use app_safe_fs::{FsRoot, VolumeHandle, VolumeRequest};
+use app_safe_fs::{FsRoot, GrantResolver, ResolvedGrantSet};
 use app_sandbox::{
     BubblewrapArgs, BubblewrapBuilder, BubblewrapRequest, BusProxy, ImportedDescriptor,
     InstanceDescriptors, ProxySettings,
@@ -28,7 +29,7 @@ use std::{
     process::{Child, Command, ExitStatus},
     result::Result as StdResult,
     str::from_utf8,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub struct Launcher;
@@ -53,6 +54,7 @@ struct RunContext<'a> {
     prepared: PreparedArguments,
     manager: Option<&'a InstanceManager>,
     proxy: Option<&'a BusProxy>,
+    grants: ResolvedGrantSet,
 }
 
 struct InvocationParts {
@@ -66,6 +68,57 @@ struct LauncherFailure {
     application_id: String,
     entry_name: String,
     failure: StartupFailure,
+}
+
+struct StartupTimings {
+    enabled_entry_count: Option<u32>,
+    transfer_forward_micros: u128,
+    authorization_micros: u128,
+    tree_scan_count: usize,
+    tree_entry_count: usize,
+    bootstrap_micros: u128,
+    bootstrap_mode: &'static str,
+    bubblewrap_prepare_spawn_micros: u128,
+}
+
+impl StartupTimings {
+    fn new(phase: &PhasePlan) -> Self {
+        Self {
+            enabled_entry_count: phase.enabled_entry_count,
+            transfer_forward_micros: 0,
+            authorization_micros: 0,
+            tree_scan_count: 0,
+            tree_entry_count: 0,
+            bootstrap_micros: 0,
+            bootstrap_mode: "none",
+            bubblewrap_prepare_spawn_micros: 0,
+        }
+    }
+
+    fn emit(&self, phase: &PhasePlan, outcome: &str) {
+        if env::var_os("APP_LAUNCHER_TIMING").is_none() {
+            return;
+        }
+        let enabled_entries = self
+            .enabled_entry_count
+            .map_or_else(|| "unknown".to_owned(), |count| count.to_string());
+        eprintln!(
+            "managed-app-timing app={:?} entry={:?} outcome={} enabled_entries={} \
+             tree_scans={} tree_entries={} transfer_forward_us={} authorization_us={} \
+             bootstrap_mode={} bootstrap_us={} bubblewrap_prepare_spawn_us={}",
+            phase.id,
+            phase.entry,
+            outcome,
+            enabled_entries,
+            self.tree_scan_count,
+            self.tree_entry_count,
+            self.transfer_forward_micros,
+            self.authorization_micros,
+            self.bootstrap_mode,
+            self.bootstrap_micros,
+            self.bubblewrap_prepare_spawn_micros,
+        );
+    }
 }
 
 impl LauncherFailure {
@@ -112,6 +165,7 @@ impl Launcher {
             LauncherFailure::new("unknown", "unknown", ActiveRule::new("manifest"), error)
         })?;
         let run = manifest.run();
+        let mut timings = StartupTimings::new(run);
         let routed_arguments =
             RouteController::prepare(run, &parsed.paths, parsed.arguments.application_arguments)
                 .map_err(|error| Self::failure(run, "route.bypass", error))?;
@@ -135,24 +189,49 @@ impl Launcher {
             Self::validate_runtime_directory(&account, &inherited_environment)
                 .map_err(|error| Self::failure(run, "runtime", error))?;
         }
-        let mut active_rule = ActiveRule::new("instance");
         let single_instance = matches!(run.instance, Nullable::Value(_));
+        let mut active_rule = ActiveRule::new("transfer");
+        let transfer_forward_started = Instant::now();
         let prepared = transfer
             .prepare(run, arguments, initial_imports, single_instance)
             .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
+        active_rule = ActiveRule::new("instance");
         let manager = match Self::claim_instance(run, &account, &prepared)
             .map_err(|error| Self::failure(run, &active_rule.label(), error))?
         {
-            InstanceClaim::Forwarded => return Ok(0),
+            InstanceClaim::Forwarded => {
+                timings.transfer_forward_micros = transfer_forward_started.elapsed().as_micros();
+                timings.emit(run, "forwarded");
+                return Ok(0);
+            }
             InstanceClaim::Primary(manager) => manager,
         };
-        let bootstrap_status = if let Some(bootstrap) = manifest.bootstrap() {
+        timings.transfer_forward_micros = transfer_forward_started.elapsed().as_micros();
+        active_rule = ActiveRule::new("grants");
+        let authorization_started = Instant::now();
+        let grants = GrantResolver::new(&account.home_path, account.user_id)
+            .and_then(|resolver| {
+                resolver.resolve_mounts(
+                    &run.mounts,
+                    run.conflict_grants.as_deref().unwrap_or_default(),
+                )
+            })
+            .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
+        timings.authorization_micros = authorization_started.elapsed().as_micros();
+        timings.tree_scan_count = grants.tree_scan_count();
+        timings.tree_entry_count = grants.tree_entry_count();
+        let bootstrap_result = if let Some(bootstrap) = manifest.bootstrap() {
             active_rule = ActiveRule::new("bootstrap");
-            Self::execute_bootstrap(&parsed.paths, &account, bootstrap)
-                .map_err(|error| Self::failure(run, &active_rule.label(), error))?
+            let bootstrap_started = Instant::now();
+            let result = Self::execute_bootstrap(&parsed.paths, &account, bootstrap)
+                .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
+            timings.bootstrap_micros = bootstrap_started.elapsed().as_micros();
+            timings.bootstrap_mode = if result.1 { "warm" } else { "executed" };
+            result
         } else {
-            0
+            (0, false)
         };
+        let bootstrap_status = bootstrap_result.0;
         if bootstrap_status != 0 {
             return Err(Self::failure(
                 run,
@@ -171,10 +250,14 @@ impl Launcher {
             prepared,
             manager: manager.as_deref(),
             proxy: proxy.as_ref(),
+            grants,
         })
         .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
+        let bubblewrap_started = Instant::now();
         let mut child = Self::spawn_bubblewrap(&parsed.paths, request)
             .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
+        timings.bubblewrap_prepare_spawn_micros = bubblewrap_started.elapsed().as_micros();
+        timings.emit(run, "primary");
         let status = match manager {
             Some(manager) => manager
                 .run(child)
@@ -333,19 +416,14 @@ impl Launcher {
         paths: &WrapperPaths,
         account: &AccountContext,
         phase: &PhasePlan,
-    ) -> Result<i32> {
+    ) -> Result<(i32, bool)> {
         let home = FsRoot::open_absolute(&account.home_path, Some(account.user_id))?;
-        let store = VolumeHandle::open(
-            &home,
-            &VolumeRequest {
-                domain: phase.domain.clone(),
-                path: format!(".sandboxes/{}-nix", phase.domain),
-                owner: account.user_id,
-                create: true,
-                mode: 0o700,
-            },
-        )?;
+        let store = BootstrapStore::open(&home, phase, account.user_id)?;
         flock(store.descriptor(), FlockOperation::LockExclusive)?;
+        if store.is_ready(phase)? {
+            flock(store.descriptor(), FlockOperation::Unlock)?;
+            return Ok((0, true));
+        }
         let request = BubblewrapRequest {
             phase: phase.clone(),
             command: phase.command.iter().map(OsString::from).collect(),
@@ -358,10 +436,15 @@ impl Launcher {
             proxy_socket: None,
             imports: Vec::new(),
             instance: None,
+            grants: ResolvedGrantSet::default(),
         };
         let status = Self::spawn_bubblewrap(paths, request)?.wait()?;
+        let status = Self::exit_code(status);
+        if status == 0 {
+            store.commit(phase)?;
+        }
         flock(store.descriptor(), FlockOperation::Unlock)?;
-        Ok(Self::exit_code(status))
+        Ok((status, false))
     }
 
     fn start_proxy(
@@ -397,6 +480,7 @@ impl Launcher {
             prepared,
             manager,
             proxy,
+            grants,
         } = context;
         let invocation = if let Some(manager) = manager {
             let instance = match &phase.instance {
@@ -453,6 +537,7 @@ impl Launcher {
             proxy_socket: proxy.map(|running| running.socket_path().to_owned()),
             imports: invocation.imports,
             instance: invocation.instance,
+            grants,
         })
     }
 

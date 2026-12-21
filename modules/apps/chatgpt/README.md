@@ -57,7 +57,11 @@ desktop.apps.chatgpt = {
 | `~/.sandboxes/chatgpt-nix/workspace` | `/workspace` | 私有工作区 |
 | 明确授权的 HOME 或注册根子路径 | `/grants/<授权名>` 或指定的 HOME 目标 | 当前入口访问指定项目或共享文件 |
 
-每次启动分成两个阶段。bootstrap 获得私有 Store 卷的写权限，并在无网络的 Bubblewrap 进程中只读访问宿主 `/nix/store`。它根据构建时生成的闭包注册清单离线复制运行所需闭包，不连接宿主 Nix daemon。应用阶段只挂载私有 Store，不暴露宿主 `/nix`。Store 锁用于避免多个入口同时初始化同一状态域；旧入口仍在运行时不要手动清理其私有 Store 中的旧闭包。
+冷启动或运行闭包变化时分成两个阶段。bootstrap 获得私有 Store 卷的写权限，并在无网络的 Bubblewrap 进程中只读访问宿主 `/nix/store`。它根据构建时生成的闭包注册清单离线复制运行所需闭包，不连接宿主 Nix daemon。应用阶段只挂载私有 Store，不暴露宿主 `/nix`。
+
+manifest 为每个私有 Store 状态域生成有序的完整 store roots 集合和 SHA-256 generation。`app` 与 `shell` 的 roots 是同一个并集，包含各自运行时需要的闭包、字体配置、linker layout 和单实例 runner；构建期 registration 同样包含这组并集，任一入口首次启动时都能离线复制全部 roots。容器与 VM 有独立 generation。启动器取得 Store 锁后，检查位于 `~/.sandboxes/<domain>-nix`、不挂载给应用的 `bootstrap-generation` marker，并验证 roots 对象仍存在。marker 匹配且对象有效时跳过 bootstrap；marker 缺失或过期、对象被回收时重新初始化。
+
+bootstrap 成功后，启动器在私有 Store 的 `/nix/var/nix/gcroots` 中登记 generation 对应的 roots，所有 root 登记完成并 `fsync` 后才原子更新 marker。这样 `nix store gc` 不会回收 marker 所覆盖的运行闭包。generation 更新时旧 roots 会保留，避免仍在运行的旧入口失去动态加载所需的闭包；清理旧 roots 前应确认没有旧实例运行。
 
 应用与 Shell 在 `~/.sandboxes/chatgpt` 和私有 Nix Store 中共享可写状态，按同一信任域管理。工具链包括 Nix、npins、Rustup、Python、Node.js、Git、容器工具和常用构建调试工具。容器使用 rootless 单 UID 映射与 VFS；没有宿主 subuid/subgid 映射，镜像内多用户属主会折叠到当前用户。使用容器或虚拟机入口会授予该入口策略中列出的额外内核接口。
 

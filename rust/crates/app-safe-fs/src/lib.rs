@@ -4,7 +4,7 @@ mod path;
 mod types;
 mod xauthority;
 
-pub use grant::{GrantResolver, GrantTree};
+pub use grant::{GrantResolver, GrantTree, ResolvedGrantSet};
 pub use graphics::{GraphicsDevicePath, GraphicsPciLink};
 pub use path::{FsRoot, VerifiedPath};
 pub use types::{

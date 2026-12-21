@@ -543,6 +543,7 @@ mod tests {
         fs::{self, File},
         io::{self, Write},
         os::unix::{fs::PermissionsExt, net::UnixStream},
+        path::Path,
         process::{self, Command},
         thread,
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -550,7 +551,7 @@ mod tests {
 
     fn phase() -> PhasePlan {
         from_value(json!({
-            "version": 1,
+            "version": 3,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",
@@ -752,6 +753,44 @@ mod tests {
         let child = Command::new("false").spawn().expect("spawn failing child");
         let status = manager.run(child).expect("host observes runner exit");
         assert_eq!(status.code(), Some(1));
+        fs::remove_dir_all(runtime).expect("remove runtime fixture");
+    }
+
+    #[test]
+    fn dropping_a_primary_claim_removes_sockets_and_allows_recovery() {
+        let runtime = runtime_directory();
+        let manager = match InstanceManager::claim(claim_request(
+            runtime.clone(),
+            phase(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ))
+        .expect("claim primary instance")
+        {
+            ClaimOutcome::Primary { manager } => manager,
+            ClaimOutcome::Forwarded => panic!("first caller became a forwarder"),
+        };
+        let paths = manager.paths().clone();
+        drop(manager);
+
+        assert!(!Path::new(&paths.request_socket_path).exists());
+        assert!(!Path::new(&paths.bridge_socket_path).exists());
+        assert!(fs::read_dir(paths.inbox_path.expect("import inbox"))
+            .expect("read cleaned inbox")
+            .next()
+            .is_none());
+        assert!(matches!(
+            InstanceManager::claim(claim_request(
+                runtime.clone(),
+                phase(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ))
+            .expect("claim after failed startup"),
+            ClaimOutcome::Primary { .. }
+        ));
         fs::remove_dir_all(runtime).expect("remove runtime fixture");
     }
 

@@ -1,6 +1,6 @@
 use crate::types::PreparedArguments;
-use app_plan::{MountKind, MountSource, PhasePlan};
-use app_safe_fs::{FsRoot, GrantResolver, GrantTree, VolumeHandle, VolumeRequest};
+use app_plan::{GrantKind, MountKind, MountSource, PhasePlan};
+use app_safe_fs::{FsRoot, VolumeHandle, VolumeRequest};
 use app_transfer::{
     ImportedFile, PortalDocumentRequest, PreparedImport, RewriteEngine, RewriteGrant,
     RewriteOutcome, RewriteRequest, TransferPurpose, TransferService, UriClass,
@@ -67,10 +67,7 @@ impl TransferController {
                 instance_import_names,
             });
         }
-        let grant_resolver = GrantResolver::new(&self.home_path, getuid().as_raw())?;
-        let conflicts = phase.conflict_grants.as_deref().unwrap_or_default();
-        let resolved = grant_resolver.resolve_mounts(&phase.mounts, conflicts)?;
-        let grants = Self::rewrite_grants(phase, resolved)?;
+        let grants = Self::rewrite_grants(phase, &self.home_path)?;
         let mut rewritten = Vec::with_capacity(arguments.len() + imports.len());
         let mut working_directory = None;
         for argument in arguments {
@@ -184,32 +181,27 @@ impl TransferController {
             .export_interactive(phase, &private_home, &host_home, &phase.id)
     }
 
-    fn rewrite_grants(phase: &PhasePlan, resolved: Vec<GrantTree>) -> Result<Vec<RewriteGrant>> {
-        let mounts = phase
+    fn rewrite_grants(phase: &PhasePlan, home_path: &str) -> Result<Vec<RewriteGrant>> {
+        phase
             .mounts
             .iter()
             .filter(|mount| mount.kind == MountKind::Grant)
-            .collect::<Vec<_>>();
-        if mounts.len() != resolved.len() {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "grant resolver count mismatch",
-            ));
-        }
-        mounts
-            .into_iter()
-            .zip(resolved)
-            .map(|(mount, tree)| {
-                if !matches!(&mount.source, MountSource::Grant(_)) {
+            .map(|mount| {
+                let MountSource::Grant(source) = &mount.source else {
                     return Err(Error::new(
                         ErrorKind::InvalidData,
-                        "grant mount has no source",
+                        "grant mount has no grant source",
                     ));
-                }
+                };
+                let host_path = if source.base == "HOME" {
+                    format!("{}/{}", home_path.trim_end_matches('/'), source.path)
+                } else {
+                    format!("{}/{}", source.base.trim_end_matches('/'), source.path)
+                };
                 Ok(RewriteGrant {
-                    host_path: tree.root().display_path().to_owned(),
+                    host_path,
                     sandbox_target: mount.target.clone(),
-                    is_directory: tree.is_directory(),
+                    is_directory: source.kind == GrantKind::Directory,
                 })
             })
             .collect()
@@ -434,7 +426,10 @@ impl TransferController {
 #[cfg(test)]
 mod tests {
     use super::TransferController;
-    use app_plan::{Nullable, PhaseKind, PhasePlan};
+    use app_plan::{
+        AccessMode, GrantKind, GrantSource, GrantTarget, Mount, MountKind, MountPresence,
+        MountSource, Nullable, PhaseKind, PhasePlan,
+    };
     use rustix::io::dup;
     use std::{
         collections::BTreeMap,
@@ -473,7 +468,7 @@ mod tests {
 
     fn phase() -> PhasePlan {
         PhasePlan {
-            version: 1,
+            version: 3,
             id: "test-app".to_owned(),
             entry: "app".to_owned(),
             domain: "test-domain".to_owned(),
@@ -485,6 +480,7 @@ mod tests {
             environment: BTreeMap::new(),
             cwd: "/".to_owned(),
             command: vec!["/bin/true".to_owned()],
+            enabled_entry_count: None,
             enabled: None,
             single_instance: None,
             required: None,
@@ -504,6 +500,8 @@ mod tests {
             instance: Nullable::Null(()),
             seccomp: Nullable::Null(()),
             conflict_grants: None,
+            generation: None,
+            roots: None,
         }
     }
 
@@ -545,6 +543,46 @@ mod tests {
         let mut contents = Vec::new();
         imported.read_to_end(&mut contents)?;
         assert_eq!(contents, b"selected by chooser");
+        Ok(())
+    }
+
+    #[test]
+    fn transfer_rewrite_table_does_not_open_grant_paths() -> Result<()> {
+        let directory = TemporaryDirectory::new()?;
+        let mut phase = phase();
+        phase.mounts.push(Mount {
+            id: "missing-project".to_owned(),
+            owner: "files.project".to_owned(),
+            kind: MountKind::Grant,
+            source: MountSource::Grant(GrantSource {
+                base: "HOME".to_owned(),
+                path: "missing-project".to_owned(),
+                kind: GrantKind::Directory,
+                mode: AccessMode::ReadWrite,
+                purpose: "project".to_owned(),
+                reason: "test mapping".to_owned(),
+                share: Nullable::Null(()),
+                target: GrantTarget {
+                    home: Nullable::Null(()),
+                },
+                device: Nullable::Null(()),
+            }),
+            target: "/grants/project".to_owned(),
+            access: AccessMode::ReadWrite,
+            reason: "test mapping".to_owned(),
+            presence: MountPresence::Required,
+        });
+        let controller = TransferController::new(
+            "/bin/false".to_owned(),
+            directory.0.to_string_lossy().into_owned(),
+            directory.0.to_string_lossy().into_owned(),
+            Vec::new(),
+        );
+
+        let prepared = controller.prepare(&phase, Vec::new(), Vec::new(), false)?;
+
+        assert!(prepared.arguments.is_empty());
+        assert!(prepared.imports.is_empty());
         Ok(())
     }
 

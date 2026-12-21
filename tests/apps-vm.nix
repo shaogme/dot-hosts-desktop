@@ -357,8 +357,11 @@ else:
       cat "$label-first-open.log"
       exit 1
     fi
-    timeout 30 ${pkgs.xdg-utils}/bin/xdg-open \
+    APP_LAUNCHER_TIMING=1 timeout 30 ${pkgs.xdg-utils}/bin/xdg-open \
       "http://127.0.0.1:18081/$label-second" >"$label-second-open.log" 2>&1
+    grep -F 'managed-app-timing' "$label-second-open.log" | sed 's/^/forward timing: /' >&2
+    grep -F 'outcome=forwarded' "$label-second-open.log" >/dev/null
+    grep -F 'tree_scans=0 tree_entries=0' "$label-second-open.log" >/dev/null
     if grep -F 'Firefox is already running, but is not responding' "$label-second-open.log"; then
       cat "$label-second-open.log"
       exit 1

@@ -54,13 +54,57 @@ in
       import shlex
 
       machine.wait_for_unit("multi-user.target")
-      machine.succeed("su - alice -c 'mkdir Projects; touch secret'")
-      def sandbox(command: str) -> None:
-          machine.succeed("su - alice -c " + shlex.quote("chatgpt-shell -ec " + shlex.quote(command)))
+      machine.succeed("su - alice -c 'mkdir -p Projects/timing-small; touch secret Projects/timing-small/file'")
+      def sandbox(command: str, timing_log=None) -> None:
+          invocation = "chatgpt-shell -ec " + shlex.quote(command)
+          if timing_log:
+              invocation = "APP_LAUNCHER_TIMING=1 " + invocation + " 2>" + shlex.quote(timing_log)
+          machine.succeed("su - alice -c " + shlex.quote(invocation))
 
-      sandbox("test ! -e /home/alice/secret; test ! -S /nix/var/nix/daemon-socket/socket; test ! -e /run/current-system; touch /grants/repo/shared; touch ~/.private")
+      cold_timing_log = "/home/alice/startup-timing-cold.log"
+      sandbox("test ! -e /home/alice/secret; test ! -S /nix/var/nix/daemon-socket/socket; test ! -e /run/current-system; touch /grants/repo/shared; touch ~/.private", cold_timing_log)
+      cold_timing = machine.succeed("cat " + cold_timing_log).strip()
+      assert "managed-app-timing" in cold_timing
+      assert "bootstrap_mode=executed" in cold_timing
+      def timing_number(report: str, field: str) -> int:
+          return int(next(value.split("=", 1)[1] for value in report.split() if value.startswith(field + "=")))
+      stage_fields = [
+          "tree_scans",
+          "transfer_forward_us",
+          "authorization_us",
+          "bootstrap_us",
+          "bubblewrap_prepare_spawn_us",
+      ]
+      cold_tree_entries = timing_number(cold_timing, "tree_entries")
+      assert cold_tree_entries >= 2
+      for field in ["enabled_entries"] + stage_fields:
+          assert timing_number(cold_timing, field) >= 0
+      print("cold startup metrics: " + cold_timing)
+      marker = "/home/alice/.sandboxes/chatgpt-nix/bootstrap-generation"
+      expected_generation = "${cfg.package.plans.shell.bootstrap.generation}"
+      machine.succeed("test \"$(cat " + marker + ")\" = " + expected_generation)
+      first_marker_mtime = machine.succeed("stat -c %Y " + marker).strip()
+      machine.succeed("su - alice -c 'for index in $(seq 1 64); do touch Projects/timing-large-$index; done'")
+      machine.sleep(1)
+      warm_timing_log = "/home/alice/startup-timing-warm.log"
+      sandbox("true", warm_timing_log)
+      warm_timing = machine.succeed("cat " + warm_timing_log).strip()
+      assert "managed-app-timing" in warm_timing
+      assert "bootstrap_mode=warm" in warm_timing
+      assert timing_number(warm_timing, "enabled_entries") >= 1
+      assert timing_number(warm_timing, "tree_entries") > cold_tree_entries
+      for field in stage_fields:
+          assert timing_number(warm_timing, field) >= 0
+      print("warm startup metrics: " + warm_timing)
+      second_marker_mtime = machine.succeed("stat -c %Y " + marker).strip()
+      assert first_marker_mtime == second_marker_mtime
       machine.succeed("test -f /home/alice/Projects/shared && test ! -e /home/alice/.private")
-      sandbox("test -f ~/.private; for t in nix python3 node rg rustup curl wget; do command -v $t; done; nix store info; nix store gc")
+      roots = ${builtins.toJSON cfg.package.plans.shell.bootstrap.roots}
+      root_checks = "; ".join("test -e " + shlex.quote(root) for root in roots)
+      sandbox("test -f ~/.private; for t in nix python3 node rg rustup curl wget; do command -v $t; done; nix store info; nix store gc; " + root_checks)
+      machine.succeed("printf '%064d\\n' 0 > " + marker + "; chmod 600 " + marker)
+      machine.succeed("su - alice -c 'chatgpt-shell -ec true' & first=$!; su - alice -c 'chatgpt-shell -ec true' & second=$!; wait \"$first\"; wait \"$second\"")
+      machine.succeed("test \"$(cat " + marker + ")\" = " + expected_generation)
       sandbox("test -r \"$FONTCONFIG_FILE\"; test -r \"$(fc-match -f %{file} sans-serif)\"")
       sandbox("node --version; python3 --version; nix --version")
       machine.succeed("cp ${./chatgpt-runtime.sh} /home/alice/Projects/check.sh")

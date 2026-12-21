@@ -28,6 +28,27 @@ let
       }) (entryPolicy.grants or { })
     ) (builtins.attrNames entries)
   ) (builtins.attrNames (settings.globalActive or { }));
+  enabledEntryCount = lib.foldl' (count: appId:
+    count + builtins.length (builtins.attrNames settings.globalActive.${appId})
+  ) 0 (builtins.attrNames (settings.globalActive or { }));
+  conflictKey = grant: builtins.toJSON [
+    grant.source.base
+    grant.source.path
+    grant.source.kind
+    grant.source.mode
+    grant.source.share
+    grant.source.device
+  ];
+  aggregateConflicts = grants:
+    let
+      grouped = lib.foldl' (groups: grant:
+        let key = conflictKey grant;
+        in groups // { ${key} = (groups.${key} or [ ]) ++ [ grant ]; }
+      ) { } grants;
+    in map (group: {
+      ids = map (grant: grant.id) group;
+      source = (builtins.head group).source;
+    }) (builtins.attrValues grouped);
   private = id == "chatgpt";
   linkerLayout = import ./mk-sandboxed-app/mk-linker-layout.nix {
     inherit pkgs lib fhs;
@@ -49,6 +70,70 @@ let
     [ "&" "<" ">" "\"" "'" ]
     [ "&amp;" "&lt;" "&gt;" "&quot;" "&apos;" ]
     value;
+  fontsFor = p:
+    let
+      fontPackages = fallbackFontPackages
+        ++ lib.optionals ((p.fonts or null) == "system") systemFontPackages;
+      baseFontsConf = pkgs.makeFontsConf { fontDirectories = fontPackages; };
+      fontFamilies = {
+        serif = fontDefaultFamilies.serif or [ ];
+        sans-serif = fontDefaultFamilies.sansSerif or [ ];
+        monospace = fontDefaultFamilies.monospace or [ ];
+        emoji = fontDefaultFamilies.emoji or [ ];
+      };
+      fontAliases = lib.concatMapStrings (family:
+        let preferred = fontFamilies.${family}; in
+        lib.optionalString (preferred != [ ]) ''
+          <alias>
+            <family>${escapeXml family}</family>
+            <prefer>
+              ${lib.concatMapStringsSep "\n" (name: "<family>${escapeXml name}</family>") preferred}
+            </prefer>
+          </alias>
+        ''
+      ) [ "serif" "sans-serif" "monospace" "emoji" ];
+      fontLocalConfFile =
+        if (p.fonts or null) == "system" && fontConfigConfDirs == [ ] && fontLocalConf != "" then
+          pkgs.writeText "${id}-fontconfig-local.conf" fontLocalConf
+        else
+          null;
+      fontConfigIncludes = lib.concatMapStrings (directory: "<include>${directory}</include>\n") fontConfigConfDirs;
+      fontConfigFallbacks = lib.optionalString (fontConfigConfDirs == [ ]) (
+        lib.optionalString (fontLocalConfFile != null) "<include>${fontLocalConfFile}</include>\n"
+        + fontAliases
+      );
+    in
+    if (p.fonts or null) == "system" then
+      pkgs.writeText "${id}-fonts.conf" ''
+        <?xml version="1.0"?>
+        <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+        <fontconfig>
+          <include>${baseFontsConf}</include>
+          ${fontConfigIncludes}
+          ${fontConfigFallbacks}
+        </fontconfig>
+      ''
+    else
+      baseFontsConf;
+  storeRootPath = path:
+    let
+      normalized = toString path;
+      suffix = lib.removePrefix "/nix/store/" normalized;
+      name = builtins.head (lib.splitString "/" suffix);
+    in
+    assert lib.hasPrefix "/nix/store/" normalized;
+    "/nix/store/${name}";
+  bootstrapRootsFor = entry: policy:
+    let
+      candidateArgv = command entry;
+      roots = [ (builtins.head candidateArgv) (toString (fontsFor policy.permissions)) linkerLayout ]
+        ++ lib.optional policy.singleInstance "${rustRuntime}/bin/app-instance-runner";
+    in map storeRootPath roots;
+  domainBootstrapRoots = domain:
+    let
+      entries = lib.filterAttrs (_: policy: policy.domain == domain) policies;
+      roots = lib.concatLists (lib.mapAttrsToList bootstrapRootsFor entries);
+    in lib.unique (lib.sort builtins.lessThan roots);
   ca = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
   inputMethodMachineId = pkgs.writeText "${id}-input-method-machine-id" "${builtins.substring 0 32 (builtins.hashString "sha256" id)}\n";
   fcitxInputMethodServices = [
@@ -120,49 +205,7 @@ let
       fcitxEnabled = builtins.elem (p.inputMethod or null) [ "fcitx" "fcitx-ibus" ];
       inputMethodEnabled = builtins.elem (p.inputMethod or null) [ "fcitx" "ibus" "fcitx-ibus" ];
       waylandTextInput = (p.inputMethod or null) == "wayland-text-v3";
-      fontPackages = fallbackFontPackages
-        ++ lib.optionals ((p.fonts or null) == "system") systemFontPackages;
-      baseFontsConf = pkgs.makeFontsConf { fontDirectories = fontPackages; };
-      fontFamilies = {
-        serif = fontDefaultFamilies.serif or [ ];
-        sans-serif = fontDefaultFamilies.sansSerif or [ ];
-        monospace = fontDefaultFamilies.monospace or [ ];
-        emoji = fontDefaultFamilies.emoji or [ ];
-      };
-      fontAliases = lib.concatMapStrings (family:
-        let preferred = fontFamilies.${family}; in
-        lib.optionalString (preferred != [ ]) ''
-          <alias>
-            <family>${escapeXml family}</family>
-            <prefer>
-              ${lib.concatMapStringsSep "\n" (name: "<family>${escapeXml name}</family>") preferred}
-            </prefer>
-          </alias>
-        ''
-      ) [ "serif" "sans-serif" "monospace" "emoji" ];
-      fontLocalConfFile =
-        if (p.fonts or null) == "system" && fontConfigConfDirs == [ ] && fontLocalConf != "" then
-          pkgs.writeText "${id}-fontconfig-local.conf" fontLocalConf
-        else
-          null;
-      fontConfigIncludes = lib.concatMapStrings (directory: "<include>${directory}</include>\n") fontConfigConfDirs;
-      fontConfigFallbacks = lib.optionalString (fontConfigConfDirs == [ ]) (
-        lib.optionalString (fontLocalConfFile != null) "<include>${fontLocalConfFile}</include>\n"
-        + fontAliases
-      );
-      fonts =
-        if (p.fonts or null) == "system" then
-          pkgs.writeText "${id}-fonts.conf" ''
-            <?xml version="1.0"?>
-            <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-            <fontconfig>
-              <include>${baseFontsConf}</include>
-              ${fontConfigIncludes}
-              ${fontConfigFallbacks}
-            </fontconfig>
-          ''
-        else
-          baseFontsConf;
+      fonts = fontsFor p;
       gtkInputMethodModule =
         if fcitxEnabled then
           "${pkgs.fcitx5-gtk}/lib/gtk-3.0/3.0.0/immodules/im-fcitx5.so"
@@ -298,9 +341,11 @@ let
       );
       argv = command entry;
       # Private Store bootstrap must copy the singleton runner with the primary app.
-      bootstrapRoots = [ (builtins.head argv) (toString fonts) ]
-        ++ [ linkerLayout ]
-        ++ lib.optional singleInstance "${rustRuntime}/bin/app-instance-runner";
+      bootstrapRoots = domainBootstrapRoots domain;
+      bootstrapGeneration = builtins.hashString "sha256" (builtins.toJSON {
+        formatVersion = 1;
+        roots = bootstrapRoots;
+      });
       closure = pkgs.closureInfo {
         rootPaths = [
           fhs
@@ -315,6 +360,7 @@ let
         ++ lib.optional inputMethodEnabled inputMethodMachineId
         ++ lib.optional (gtkInputMethodCache != null) gtkInputMethodCache
         ++ builtins.attrValues drivers
+        ++ bootstrapRoots
         ++ [ (builtins.head argv) ]
         ++ lib.optional (desktopArgv != null) (builtins.head desktopArgv);
       };
@@ -394,7 +440,7 @@ let
         ++ lib.optional (p ? tun) (device "tun" "/dev/net/tun")
         ++ lib.optional (p ? cgroup) (resource "cgroup" "kernel" "cgroup" "/sys/fs/cgroup" "ro");
       common = {
-        version = 2;
+        version = 3;
         inherit id entry domain;
         capabilities = [ ];
         descriptors = [
@@ -402,6 +448,7 @@ let
           "stdout"
           "stderr"
         ];
+        enabledEntryCount = enabledEntryCount;
         namespaces = [
           "user"
           "pid"
@@ -417,6 +464,8 @@ let
         permissions = { };
         grants = { };
         services = { };
+        generation = bootstrapGeneration;
+        roots = bootstrapRoots;
         cwd = "/tmp";
         environment = {
           HOME = "/tmp";
@@ -463,7 +512,7 @@ let
           } else null;
           namespaces = common.namespaces ++ lib.optional (!(p ? network)) "net";
           seccomp = if p ? seccomp then toString filter else null;
-          conflictGrants = lib.filter (grant: grant.domain != domain) globalGrants;
+          conflictGrants = aggregateConflicts (lib.filter (grant: grant.domain != domain) globalGrants);
 
         };
     }

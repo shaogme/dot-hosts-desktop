@@ -1,6 +1,6 @@
 use app_instance_host::InstancePaths;
 use app_plan::{AccessMode, MountKind, PhasePlan};
-use app_safe_fs::{FileIdentity, MountIdentity};
+use app_safe_fs::{FileIdentity, MountIdentity, ResolvedGrantSet};
 use app_transfer::ImportedFile;
 use rustix::fd::OwnedFd;
 use std::ffi::OsString;
@@ -57,6 +57,7 @@ pub struct BubblewrapRequest {
     pub proxy_socket: Option<String>,
     pub imports: Vec<ImportedDescriptor>,
     pub instance: Option<InstanceDescriptors>,
+    pub grants: ResolvedGrantSet,
 }
 
 #[derive(Debug)]

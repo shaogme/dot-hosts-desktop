@@ -544,7 +544,7 @@ mod tests {
 
     fn phase(transfers: &[&str]) -> PhasePlan {
         PhasePlan {
-            version: 1,
+            version: 3,
             id: "test-app".to_owned(),
             entry: "app".to_owned(),
             domain: "test-domain".to_owned(),
@@ -556,6 +556,7 @@ mod tests {
             environment: BTreeMap::new(),
             cwd: "/".to_owned(),
             command: vec!["/bin/true".to_owned()],
+            enabled_entry_count: None,
             enabled: None,
             single_instance: None,
             required: None,
@@ -575,6 +576,8 @@ mod tests {
             instance: Nullable::Null(()),
             seccomp: Nullable::Null(()),
             conflict_grants: None,
+            generation: None,
+            roots: None,
         }
     }
 

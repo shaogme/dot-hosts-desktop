@@ -205,9 +205,11 @@ desktop.apps.steam.entries.app.gamepad = "joystick";
 
 普通应用不直接看到宿主 HOME 或完整宿主 `/nix/store`；运行闭包以只读方式提供。沙箱会创建私有的 `/tmp`、`/run`、`/etc` 和 `/dev/shm`，使用独立进程、挂载等命名空间，并丢弃 Linux capabilities。未开放宿主网络时会隔离网络命名空间；未开放 `nested` 时会禁用沙箱中的用户命名空间。显示、音频、D-Bus 服务、设备和文件仅按入口策略挂载或代理。
 
-应用闭包在构建期复制为 store 视图，运行时通过一个目录 FD 只读绑定到沙箱 `/nix/store`；视图只含当前入口 closureInfo 列出的 store 对象。FHS linker cache 和配置也在构建期生成并以只读链接提供，应用启动不再重写 `/etc/ld.so.cache` 或执行 `ldconfig`。ChatGPT 仍使用私有 Store，其 bootstrap roots 会包含 linker layout。
+应用闭包在构建期复制为 store 视图，运行时通过一个目录 FD 只读绑定到沙箱 `/nix/store`；视图只含当前入口 closureInfo 列出的 store 对象。FHS linker cache 和配置也在构建期生成并以只读链接提供，应用启动不再重写 `/etc/ld.so.cache` 或执行 `ldconfig`。ChatGPT 使用私有 Store。bootstrap manifest 按状态域提供有序 store roots 和 SHA-256 generation；构建期 registration 也包含完整 roots 并集，确保当前入口能离线复制同域其它入口的 roots。`app` 与 `shell` 使用相同 roots，因此互相启动不会覆盖对方的完成标记。launcher 在私有 Store 锁内检查外部 marker 和 root 对象，命中时跳过 bootstrap；成功初始化后会在私有 Store 中为 roots 建立 GC roots，再原子写入 marker。generation 更新时旧 roots 暂时保留，避免正在运行的旧入口丢失闭包。
 
-带图形权限的 `app` 入口默认启用单实例请求转发：首次调用启动长期运行的沙箱，后续桌面、XDG 或命令行调用把参数发给这个实例，并在同一个沙箱中运行应用命令。后续调用因此共享该实例的进程、IPC、挂载和临时目录命名空间。允许 `files.import` 的入口也可转发本地文件；启动器通过 FD 传输文件，并只读挂载到实例专用的临时导入目录。Wine 这类多命令运行时由应用策略关闭单实例；其他入口也可设置 `desktop.apps.<模块 ID>.entries.app.singleInstance = false`，恢复每次调用都启动独立沙箱的行为。
+带图形权限的 `app` 入口默认启用单实例请求转发：首次调用启动长期运行的沙箱，后续桌面、XDG 或命令行调用把参数发给这个实例，并在同一个沙箱中运行应用命令。启动器先按计划改写参数并准备导入文件，再尝试转发；成功的后续调用不遍历 grant 目录。只有取得主实例锁后才完整验证授权树和跨应用冲突，并把同一轮解析得到的目录 FD 交给 bubblewrap builder。普通非单实例入口也只做一轮完整解析。等价冲突授权在一轮中复用目录树快照；缺失冲突路径允许继续，符号链接、mount boundary、设备或 I/O 错误会失败关闭。后续调用共享主实例的进程、IPC、挂载和临时目录命名空间。允许 `files.import` 的入口也可转发本地文件；启动器通过 FD 传输文件，并只读挂载到实例专用的临时导入目录。主实例授权验证失败时会释放锁、清理 socket 和导入 inbox。Wine 这类多命令运行时由应用策略关闭单实例；其他入口也可设置 `desktop.apps.<模块 ID>.entries.app.singleInstance = false`，恢复每次调用都启动独立沙箱的行为。
+
+需要采集启动数据时，可在启动命令前设置 `APP_LAUNCHER_TIMING=1`。启动器会向 stderr 输出单调时钟分阶段耗时、启用入口数和 grant 树快照规模；正常启动不输出这些诊断记录。
 
 宿主网络权限允许应用连接本机网络服务。Wayland、X11 和音频仍是宿主服务接口；策略只限制沙箱内提供哪些 socket 和 D-Bus 方法，不能把它们视为恶意同 UID 宿主进程的安全边界。启用 `route = "bypass"` 的入口必须属于 `proxy-bypass` 组；对应服务未启用或授权文件路径有冲突时，评估或启动会失败。
 

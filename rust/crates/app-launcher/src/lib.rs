@@ -1,3 +1,4 @@
+mod bootstrap;
 mod cli;
 mod route;
 mod startup;
