@@ -11,6 +11,7 @@
   filter ? null,
   desktopCommand ? null,
   wineAliases ? [ ],
+  linkerSearchPaths ? [ "/usr/lib64" "/usr/lib32" "/usr/lib" ],
 }:
 let
   xdgOpenHelper = import ./xdg-open.nix { inherit pkgs; };
@@ -28,14 +29,12 @@ let
     ) (builtins.attrNames entries)
   ) (builtins.attrNames (settings.globalActive or { }));
   private = id == "chatgpt";
-  runtimeArgv = name: executable: [ (toString (pkgs.writeShellScript name ''
-    set -e
-    printf '/usr/lib64\n/usr/lib32\n/usr/lib\n' >/etc/ld.so.conf
-    ${pkgs.glibc.bin}/bin/ldconfig -X -f /etc/ld.so.conf -C /etc/ld.so.cache
-    exec ${lib.escapeShellArgs [ (builtins.head executable) ]} "$@"
-  '')) ] ++ builtins.tail executable;
-  desktopArgv = if desktopCommand == null then null
-    else if private then desktopCommand else runtimeArgv "${id}-desktop-runtime" desktopCommand;
+  linkerLayout = import ./mk-sandboxed-app/mk-linker-layout.nix {
+    inherit pkgs lib fhs;
+    searchPaths = linkerSearchPaths;
+    name = id;
+  };
+  desktopArgv = desktopCommand;
   fallbackFontPackages = [
     pkgs.dejavu_fonts
     pkgs.noto-fonts-cjk-sans
@@ -297,13 +296,15 @@ let
         else
           { LIBGL_ALWAYS_SOFTWARE = "1"; }
       );
-      argv = if private then command entry else runtimeArgv "${id}-runtime" (command entry);
+      argv = command entry;
       # Private Store bootstrap must copy the singleton runner with the primary app.
       bootstrapRoots = [ (builtins.head argv) (toString fonts) ]
+        ++ [ linkerLayout ]
         ++ lib.optional singleInstance "${rustRuntime}/bin/app-instance-runner";
       closure = pkgs.closureInfo {
         rootPaths = [
           fhs
+          linkerLayout
           pkgs.glibc
           pkgs.glibc.bin
           pkgs.cacert
@@ -317,6 +318,14 @@ let
         ++ [ (builtins.head argv) ]
         ++ lib.optional (desktopArgv != null) (builtins.head desktopArgv);
       };
+      closureView = pkgs.runCommand "${id}-${entry}-closure-view" {
+        nativeBuildInputs = [ pkgs.coreutils ];
+      } ''
+        mkdir -p "$out/store"
+        while IFS= read -r store_path; do
+          cp -a --reflink=never --no-preserve=ownership "$store_path" "$out/store/"
+        done < ${closure}/store-paths
+      '';
       resource =
         owner: kind: source: target: access:
         record owner kind source target access reasons.${owner};
@@ -330,7 +339,7 @@ let
               (volume "${store}/workspace" "/workspace")
             ]
           else
-            [ (record "baseline" "closure" "${closure}/store-paths" "/nix/store" "ro" "入口运行闭包") ]
+            [ (record "baseline" "closure" "${closureView}/store" "/nix/store" "ro" "入口运行闭包") ]
         )
         ++ [
           (record "baseline" "link" "${fhs}/usr" "/usr" "ro" "FHS 运行树")
@@ -343,10 +352,12 @@ let
           record "baseline" "link" inputMethodMachineId "/etc/machine-id" "ro" "应用私有 machine-id"
         )
         ++ map (name: record "baseline" "link" "usr/${name}" "/${name}" "ro" "FHS 兼容链接") [ "bin" "lib" "sbin" "lib32" "lib64" "libexec" ]
-        ++ lib.optionals (!private) [
+        ++ [
           (temp "${pkgs.glibc}/etc")
-          (record "baseline" "link" "/etc/ld.so.cache" "${pkgs.glibc}/etc/ld.so.cache" "ro" "动态链接缓存")
-          (record "baseline" "link" "/etc/ld.so.conf" "${pkgs.glibc}/etc/ld.so.conf" "ro" "动态链接配置")
+          (record "baseline" "link" "${linkerLayout}/etc/ld.so.cache" "/etc/ld.so.cache" "ro" "构建期动态链接缓存")
+          (record "baseline" "link" "${linkerLayout}/etc/ld.so.conf" "/etc/ld.so.conf" "ro" "构建期动态链接配置")
+          (record "baseline" "link" "${linkerLayout}/etc/ld.so.cache" "${pkgs.glibc}/etc/ld.so.cache" "ro" "动态链接器缓存")
+          (record "baseline" "link" "${linkerLayout}/etc/ld.so.conf" "${pkgs.glibc}/etc/ld.so.conf" "ro" "动态链接器配置")
         ]
         ++ lib.mapAttrsToList (
           name: g: record "files.${g.purpose}" "grant" g
@@ -383,7 +394,7 @@ let
         ++ lib.optional (p ? tun) (device "tun" "/dev/net/tun")
         ++ lib.optional (p ? cgroup) (resource "cgroup" "kernel" "cgroup" "/sys/fs/cgroup" "ro");
       common = {
-        version = 1;
+        version = 2;
         inherit id entry domain;
         capabilities = [ ];
         descriptors = [
@@ -463,6 +474,7 @@ let
       targets = map (m: m.target) plan.mounts;
       home = plan.environment.HOME or null;
       parents = [ "/dev" "/tmp" "/etc" "/run" "/usr" "${pkgs.glibc}/etc" ]
+        ++ lib.optional private "/nix"
         ++ lib.optional (home != null) home;
       valid = path: lib.all (parent:
         !(lib.hasPrefix (parent + "/") path) || builtins.elem parent parents || (parent == "/nix/store" && (path == "${pkgs.glibc}/etc" || lib.hasPrefix "${pkgs.glibc}/etc/" path))

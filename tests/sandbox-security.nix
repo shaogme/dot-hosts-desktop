@@ -48,8 +48,16 @@ let
     r.permissions == { display = if id == "v2rayn" then "x11" else "wayland"; network = "host"; }
     && r.services == {} && r.capabilities == [] && r.grants == {};
   inspect = id: entries: entries ? app && lib.all (entry:
-    let r = entries.${entry}.run; in
-    r.id == id && r.version == 1 && r.entry == entry && r.grants == {}
+    let
+      r = entries.${entry}.run;
+      closureMounts = lib.filter (mount: mount.kind == "closure") r.mounts;
+    in
+    r.id == id && r.version == 2 && r.entry == entry && r.grants == {}
+    && builtins.length closureMounts == (if id == "chatgpt" then 0 else 1)
+    && (id == "chatgpt" || (
+      lib.hasPrefix "/nix/store/" (builtins.head closureMounts).source
+      && lib.hasSuffix "/store" (builtins.head closureMounts).source
+    ))
     && lib.all (k: r.reasons.${k} != "") (builtins.attrNames r.permissions)
     && lib.all (m: m.reason != "" && m.presence == "required" && m.kind != "grant"
          && m.target != "/dev/dri" && m.target != "/sys" && m.target != "/nix/store" || (m.kind == "closure" && m.access == "ro")) r.mounts

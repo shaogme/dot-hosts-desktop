@@ -274,19 +274,11 @@ impl BubblewrapBuilder {
                 ]),
                 _ => return Err(Self::invalid_mount_source()),
             },
-            MountKind::Closure => {
-                let closure_path = source.ok_or_else(Self::invalid_mount_source)?;
-                for path in read_to_string(closure_path)?.lines() {
-                    if !Self::is_valid_closure_path(path) {
-                        return Err(Error::new(ErrorKind::InvalidData, "invalid closure path"));
-                    }
-                    state.arguments.extend([
-                        OsString::from("--ro-bind"),
-                        OsString::from(path),
-                        OsString::from(path),
-                    ]);
-                }
-            }
+            MountKind::Closure => Self::add_closure(
+                state,
+                source.ok_or_else(Self::invalid_mount_source)?,
+                target,
+            )?,
             MountKind::Link => {
                 let source = source.ok_or_else(Self::invalid_mount_source)?;
                 state.arguments.extend([
@@ -380,7 +372,53 @@ impl BubblewrapBuilder {
         Ok(())
     }
 
-    fn is_valid_closure_path(path: &str) -> bool {
+    fn add_closure(state: &mut BuilderState, path: &str, target: &str) -> Result<()> {
+        if !Self::is_valid_closure_view(path) {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "invalid closure view path",
+            ));
+        }
+        let store_root = FsRoot::open_absolute("/nix/store", None)?;
+        Self::add_closure_at_store_root(state, &store_root, path, target)
+    }
+
+    fn add_closure_at_store_root(
+        state: &mut BuilderState,
+        store_root: &FsRoot,
+        path: &str,
+        target: &str,
+    ) -> Result<()> {
+        if !Self::is_valid_closure_view(path) {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "invalid closure view path",
+            ));
+        }
+        let relative_path = path
+            .strip_prefix("/nix/store/")
+            .ok_or_else(Self::invalid_mount_source)?;
+        let closure_view = store_root.walk(
+            relative_path,
+            WalkOptions {
+                allow_mount_crossing: false,
+                create_missing_directories: false,
+                require_directory: true,
+                readable: true,
+                expectation: PathExpectation {
+                    owner: None,
+                    mode: None,
+                },
+            },
+        )?;
+        Self::bind_closure_view(state, dup(closure_view.descriptor())?, target)
+    }
+
+    fn bind_closure_view(state: &mut BuilderState, directory: OwnedFd, target: &str) -> Result<()> {
+        state.bind(directory, target, &AccessMode::ReadOnly)
+    }
+
+    fn is_valid_closure_view(path: &str) -> bool {
         let mut components = path.split('/');
         matches!(components.next(), Some(""))
             && matches!(components.next(), Some("nix"))
@@ -388,6 +426,7 @@ impl BubblewrapBuilder {
             && components.next().is_some_and(|name| {
                 !name.is_empty() && name != "." && name != ".." && !name.contains('\0')
             })
+            && matches!(components.next(), Some("store"))
             && components.next().is_none()
     }
 
@@ -799,10 +838,10 @@ impl SandboxRunner {
 
 #[cfg(test)]
 mod tests {
-    use super::BubblewrapBuilder;
+    use super::{BubblewrapBuilder, BuilderState};
     use crate::{BubblewrapRequest, ImportedDescriptor};
     use app_plan::{Nullable, PhasePlan};
-    use app_safe_fs::GraphicsPciLink;
+    use app_safe_fs::{FsRoot, GraphicsPciLink};
     use rustix::{
         fd::{AsRawFd, OwnedFd},
         io::read,
@@ -825,25 +864,68 @@ mod tests {
 
     #[test]
     fn closure_paths_must_be_canonical_store_objects() {
-        assert!(BubblewrapBuilder::is_valid_closure_path(
-            "/nix/store/0123456789abcdefghijklmnopqrstuv-example"
+        assert!(BubblewrapBuilder::is_valid_closure_view(
+            "/nix/store/0123456789abcdefghijklmnopqrstuv-example/store"
         ));
 
         for path in [
-            "nix/store/object",
+            "nix/store/object/store",
             "/nix/store",
             "/nix/store/",
             "/nix/store/..",
             "/nix/store/../outside",
-            "/nix/store/object/..",
-            "/nix/store/object/child",
+            "/nix/store/object/store/..",
+            "/nix/store/object/other",
+            "/nix/store/object/store/child",
             "/nix//store/object",
-            "/nix/store//object",
+            "/nix/store//object/store",
             "/nix/store/./object",
-            "/nix/store/object/",
+            "/nix/store/object/store/",
+            "/tmp/object/store",
         ] {
-            assert!(!BubblewrapBuilder::is_valid_closure_path(path), "{path}");
+            assert!(!BubblewrapBuilder::is_valid_closure_view(path), "{path}");
         }
+    }
+
+    #[test]
+    fn closure_store_binding_count_does_not_depend_on_view_size() -> Result<()> {
+        let mut counts = Vec::new();
+        for object_count in [1, 24] {
+            let fixture = FixtureDirectory::new()?;
+            let view_path = fixture
+                .0
+                .join("0123456789abcdefghijklmnopqrstuv-closure-view/store");
+            fs::create_dir_all(&view_path)?;
+            for index in 0..object_count {
+                fs::create_dir(view_path.join(format!("{index:02}-closure-object")))?;
+            }
+            let store_root = FsRoot::open_absolute(fixture.path(), None)?;
+            let mut state = BuilderState {
+                arguments: Vec::new(),
+                passed_descriptors: Vec::new(),
+                data_descriptors: Vec::new(),
+                bound_sources: BTreeSet::new(),
+            };
+            BubblewrapBuilder::add_closure_at_store_root(
+                &mut state,
+                &store_root,
+                "/nix/store/0123456789abcdefghijklmnopqrstuv-closure-view/store",
+                "/nix/store",
+            )?;
+            counts.push(
+                state
+                    .arguments
+                    .iter()
+                    .filter(|argument| argument.to_string_lossy() == "--ro-bind-fd")
+                    .count(),
+            );
+            assert!(state
+                .arguments
+                .iter()
+                .any(|argument| argument.to_string_lossy() == "/nix/store"));
+        }
+        assert_eq!(counts, [1, 1]);
+        Ok(())
     }
 
     #[test]
@@ -891,7 +973,7 @@ mod tests {
 
     fn fixture_phase() -> PhasePlan {
         from_value(json!({
-            "version": 1,
+            "version": 2,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",

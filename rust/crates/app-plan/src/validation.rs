@@ -153,7 +153,7 @@ impl ManifestValidator {
     }
 
     fn validate_phase(phase: &PhasePlan, expected_kind: PhaseKind) -> Result<(), ManifestError> {
-        if phase.version != 1 {
+        if phase.version != 2 {
             return Err(ManifestError::Invalid(
                 "unsupported plan version".to_owned(),
             ));
@@ -428,7 +428,8 @@ impl ManifestValidator {
                         Self::require_relative_path(source, "mount source")?;
                     }
                 }
-                MountKind::Closure | MountKind::Executable | MountKind::Device => {
+                MountKind::Closure => Self::require_closure_view_path(source)?,
+                MountKind::Executable | MountKind::Device => {
                     Self::require_absolute_path(source, "mount source")?;
                 }
                 MountKind::Generated => {
@@ -449,6 +450,25 @@ impl ManifestValidator {
                 }
                 MountKind::Tmpfs | MountKind::Grant => {}
             }
+        }
+        Ok(())
+    }
+
+    fn require_closure_view_path(value: &str) -> Result<(), ManifestError> {
+        Self::require_absolute_path(value, "closure view")?;
+        let mut components = value.split('/');
+        let valid = matches!(components.next(), Some(""))
+            && matches!(components.next(), Some("nix"))
+            && matches!(components.next(), Some("store"))
+            && components
+                .next()
+                .is_some_and(|name| !name.is_empty() && name != "." && name != "..")
+            && matches!(components.next(), Some("store"))
+            && components.next().is_none();
+        if !valid {
+            return Err(ManifestError::Invalid(
+                "closure source must be a store view directory".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -582,7 +602,7 @@ mod tests {
     fn run_manifest() -> Value {
         json!({
             "run": {
-                "version": 1,
+                "version": 2,
                 "id": "fixture-app",
                 "entry": "app",
                 "domain": "fixture-app",
@@ -605,7 +625,7 @@ mod tests {
                         "id": "baseline:/nix/store",
                         "owner": "baseline",
                         "kind": "closure",
-                        "source": "/nix/store/fixture-closure/store-paths",
+                        "source": "/nix/store/fixture-closure-view/store",
                         "target": "/nix/store",
                         "access": "ro",
                         "reason": "runtime closure",
@@ -670,6 +690,27 @@ mod tests {
     }
 
     #[test]
+    fn rejects_version_one_and_legacy_closure_file_sources() {
+        let mut old_version = run_manifest();
+        old_version["run"]["version"] = json!(1);
+        assert!(ManifestValidator::parse_json(&old_version.to_string()).is_err());
+
+        for source in [
+            "/nix/store/fixture-closure/store-paths",
+            "/nix/store/fixture-closure-view",
+            "/nix/store/fixture-closure-view/other",
+            "/tmp/fixture-closure-view/store",
+        ] {
+            let mut invalid = run_manifest();
+            invalid["run"]["mounts"][1]["source"] = json!(source);
+            assert!(
+                ManifestValidator::parse_json(&invalid.to_string()).is_err(),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_noncanonical_or_duplicate_mount_targets() {
         let mut invalid_path = run_manifest();
         invalid_path["run"]["mounts"][0]["target"] = json!("/tmp/../escape");
@@ -710,7 +751,7 @@ mod tests {
             ("kernel", json!("proc")),
             ("kernel", json!("cgroup")),
             ("volume", json!("fixture-app")),
-            ("closure", json!("/nix/store/fixture-closure/store-paths")),
+            ("closure", json!("/nix/store/fixture-closure-view/store")),
             ("link", json!("usr/bin")),
             ("generated", json!("passwd")),
             (

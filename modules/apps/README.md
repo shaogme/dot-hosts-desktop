@@ -205,6 +205,8 @@ desktop.apps.steam.entries.app.gamepad = "joystick";
 
 普通应用不直接看到宿主 HOME 或完整宿主 `/nix/store`；运行闭包以只读方式提供。沙箱会创建私有的 `/tmp`、`/run`、`/etc` 和 `/dev/shm`，使用独立进程、挂载等命名空间，并丢弃 Linux capabilities。未开放宿主网络时会隔离网络命名空间；未开放 `nested` 时会禁用沙箱中的用户命名空间。显示、音频、D-Bus 服务、设备和文件仅按入口策略挂载或代理。
 
+应用闭包在构建期复制为 store 视图，运行时通过一个目录 FD 只读绑定到沙箱 `/nix/store`；视图只含当前入口 closureInfo 列出的 store 对象。FHS linker cache 和配置也在构建期生成并以只读链接提供，应用启动不再重写 `/etc/ld.so.cache` 或执行 `ldconfig`。ChatGPT 仍使用私有 Store，其 bootstrap roots 会包含 linker layout。
+
 带图形权限的 `app` 入口默认启用单实例请求转发：首次调用启动长期运行的沙箱，后续桌面、XDG 或命令行调用把参数发给这个实例，并在同一个沙箱中运行应用命令。后续调用因此共享该实例的进程、IPC、挂载和临时目录命名空间。允许 `files.import` 的入口也可转发本地文件；启动器通过 FD 传输文件，并只读挂载到实例专用的临时导入目录。Wine 这类多命令运行时由应用策略关闭单实例；其他入口也可设置 `desktop.apps.<模块 ID>.entries.app.singleInstance = false`，恢复每次调用都启动独立沙箱的行为。
 
 宿主网络权限允许应用连接本机网络服务。Wayland、X11 和音频仍是宿主服务接口；策略只限制沙箱内提供哪些 socket 和 D-Bus 方法，不能把它们视为恶意同 UID 宿主进程的安全边界。启用 `route = "bypass"` 的入口必须属于 `proxy-bypass` 组；对应服务未启用或授权文件路径有冲突时，评估或启动会失败。

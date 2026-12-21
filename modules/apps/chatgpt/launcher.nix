@@ -59,8 +59,6 @@ let
     ln -sfn "$0" /nix/var/nix/gcroots/chatgpt
     # Keep the FHS tree reachable even though it is mounted at /usr.
     test -d ${fhs}/usr
-    printf '/usr/lib64\n' >/etc/ld.so.conf
-    ${pkgs.glibc.bin}/bin/ldconfig -X -f /etc/ld.so.conf -C /etc/ld.so.cache
     if [[ $1 != app ]]; then
       shift
       exec ${pkgs.bashInteractive}/bin/bash "$@"
@@ -76,4 +74,5 @@ import ../lib/managed.nix {
   command = entry: [ (toString init) entry ];
   cwd = "/workspace";
   filter = seccomp;
+  linkerSearchPaths = [ "/usr/lib64" ];
 }

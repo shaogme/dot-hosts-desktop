@@ -18,7 +18,10 @@ assert not Path("/proc/self/fd/9").exists()
 assert "CapEff:\t0000000000000000" in Path("/proc/self/status").read_text()
 assert "NoNewPrivs:\t1" in Path("/proc/self/status").read_text()
 mounts = Path("/proc/self/mountinfo").read_text()
-assert " /home/app " in mounts and " /nix/store " not in mounts
+mount_targets = [line.split()[4] for line in mounts.splitlines()]
+assert mount_targets.count("/home/app") == 1
+assert mount_targets.count("/nix/store") == 1
+assert all(not entry.name.endswith("-closure-view") for entry in Path("/nix/store").iterdir())
 hidden_paths = ["/home/alice", "/mnt", "/media", "/data", "/run/media", "/dev/shm",
                 "/home/app/Downloads", "/home/app/下载"]
 if action == "downloads" or app == "telegram-desktop":
