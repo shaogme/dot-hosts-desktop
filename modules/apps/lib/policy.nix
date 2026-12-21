@@ -101,17 +101,22 @@ let
     };
   };
   selection = mapAttrs (_: values: nullable (types.enum values)) dimensions;
+  repeatOpen = types.submodule {
+    options = {
+      strategy = option (types.enum [ "reuse-sandbox" "activate-window" "independent" ]);
+      windowAppIds = nullable (types.listOf name);
+    };
+  };
   entry = types.submodule {
     options = selection // {
       enable = nullable types.bool;
-      singleInstance = nullable types.bool;
       grants = default (types.attrsOf grant) { };
     };
   };
   budget = types.submodule {
     options = {
       optIn = default types.bool false;
-      singleInstance = nullable types.bool;
+      repeatOpen = option repeatOpen;
       schemes = default (types.listOf name) [ ];
       required = default (types.submodule { options = selection; }) { };
       optional = default (types.submodule {
@@ -155,6 +160,13 @@ let
     assert p.id == id && p.entries ? app && all safeName (attrNames p.entries);
     assert attrNames p.entries == (if id == "chatgpt" then [ "app" "container" "shell" "vm" ]
       else if id == "steam" then [ "app" "steam-run" ] else [ "app" ]);
+    assert all (spec:
+      let ids = spec.repeatOpen.windowAppIds or null;
+      in if spec.repeatOpen.strategy == "activate-window" then
+        builtins.isList ids && ids != [] && length (unique ids) == length ids
+      else
+        ids == null
+    ) (attrValues p.entries);
     builtins.deepSeq p p;
   overlap = a: b: a == b || hasPrefix (a + "/") b || hasPrefix (b + "/") a;
   disjoint = paths: all (a: length (filter (overlap a) paths) == 1) paths;
@@ -216,12 +228,6 @@ let
           ) grants;
           requested = cfg.enable or null;
           enabled = if requested == null then !spec.optIn else requested;
-          singleInstanceConfig =
-            if (cfg.singleInstance or null) != null then cfg.singleInstance
-            else spec.singleInstance or null;
-          singleInstance =
-            if singleInstanceConfig == null then key == "app" && (permissions ? display)
-            else singleInstanceConfig;
         in
         assert enabled || (spec.optIn && selected == { } && grants == { });
         assert all (k: elem selected.${k} (optional.${k} or [ ]) && !(hasAttr k required)) (
@@ -229,7 +235,7 @@ let
         );
         assert !enabled || all (k: !(elem k deny)) (attrNames permissions);
         assert !enabled || !(permissions ? gamepad) || (settings.gamepad or null) != null;
-        assert all (k: hasAttr k dimensions || elem k [ "enable" "grants" "singleInstance" ]) (attrNames cfg);
+        assert all (k: hasAttr k dimensions || elem k [ "enable" "grants" ]) (attrNames cfg);
         assert all (k: safeName k && spec.optional.files.${k}.modes != []) (attrNames spec.optional.files);
         assert all (k: hasAttr k reasons) (
           attrNames (required // optional) ++ map (k: "files.${k}") (attrNames spec.optional.files)
@@ -243,7 +249,6 @@ let
           inherit
             enabled
             domain
-            singleInstance
             required
             selected
             permissions
@@ -252,6 +257,11 @@ let
             deny
             ;
           inherit (spec) schemes;
+          repeatOpen = {
+            inherit (spec.repeatOpen) strategy;
+          } // optionalAttrs (spec.repeatOpen.strategy == "activate-window") {
+            windowAppIds = spec.repeatOpen.windowAppIds;
+          };
           gamepad = if permissions ? gamepad then settings.gamepad else null;
           transfers = filter (purpose: hasAttr purpose spec.optional.files && !(elem "files" deny || elem "files.${purpose}" deny)) [ "import" "export" ];
           bypassGid = if permissions ? route then settings.bypassGid else null;

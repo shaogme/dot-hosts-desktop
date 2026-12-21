@@ -5,6 +5,15 @@ use std::{
     iter::Peekable,
 };
 
+struct PathOptions {
+    manifest: Option<String>,
+    bubblewrap: Option<String>,
+    proxy: Option<String>,
+    selector: Option<String>,
+    wrapper_root: Option<String>,
+    niri: Option<String>,
+}
+
 pub(super) struct Cli;
 
 impl Cli {
@@ -12,23 +21,31 @@ impl Cli {
         arguments: impl IntoIterator<Item = OsString>,
     ) -> Result<ParsedCommandLine> {
         let mut arguments = arguments.into_iter().peekable();
-        let mut manifest = None;
-        let mut bubblewrap = None;
-        let mut proxy = None;
-        let mut selector = None;
+        let mut paths = PathOptions {
+            manifest: None,
+            bubblewrap: None,
+            proxy: None,
+            selector: None,
+            wrapper_root: None,
+            niri: None,
+        };
         loop {
             let option = arguments.next().ok_or_else(Self::usage_error)?;
             if option == "--" {
                 let application_arguments = arguments.collect();
-                return Self::finish(manifest, bubblewrap, proxy, selector, application_arguments);
+                return Self::finish(paths, application_arguments);
             }
             let option = option.into_string().map_err(|_| Self::usage_error())?;
             let value = Self::next_value(&mut arguments, &option)?;
             match option.as_str() {
-                "--manifest" if manifest.is_none() => manifest = Some(value),
-                "--bubblewrap" if bubblewrap.is_none() => bubblewrap = Some(value),
-                "--proxy" if proxy.is_none() => proxy = Some(value),
-                "--selector" if selector.is_none() => selector = Some(value),
+                "--manifest" if paths.manifest.is_none() => paths.manifest = Some(value),
+                "--bubblewrap" if paths.bubblewrap.is_none() => paths.bubblewrap = Some(value),
+                "--proxy" if paths.proxy.is_none() => paths.proxy = Some(value),
+                "--selector" if paths.selector.is_none() => paths.selector = Some(value),
+                "--wrapper-root" if paths.wrapper_root.is_none() => {
+                    paths.wrapper_root = Some(value)
+                }
+                "--niri" if paths.niri.is_none() => paths.niri = Some(value),
                 _ => return Err(Self::usage_error()),
             }
         }
@@ -51,18 +68,17 @@ impl Cli {
     }
 
     fn finish(
-        manifest: Option<String>,
-        bubblewrap: Option<String>,
-        proxy: Option<String>,
-        selector: Option<String>,
+        paths: PathOptions,
         application_arguments: Vec<OsString>,
     ) -> Result<ParsedCommandLine> {
         Ok(ParsedCommandLine {
             paths: WrapperPaths {
-                manifest: manifest.ok_or_else(Self::usage_error)?,
-                bubblewrap: bubblewrap.ok_or_else(Self::usage_error)?,
-                proxy: proxy.ok_or_else(Self::usage_error)?,
-                selector: selector.ok_or_else(Self::usage_error)?,
+                manifest: paths.manifest.ok_or_else(Self::usage_error)?,
+                bubblewrap: paths.bubblewrap.ok_or_else(Self::usage_error)?,
+                proxy: paths.proxy.ok_or_else(Self::usage_error)?,
+                selector: paths.selector.ok_or_else(Self::usage_error)?,
+                wrapper_root: paths.wrapper_root.ok_or_else(Self::usage_error)?,
+                niri: paths.niri,
             },
             arguments: LauncherArguments {
                 application_arguments,
@@ -73,7 +89,7 @@ impl Cli {
     fn usage_error() -> Error {
         Error::new(
             ErrorKind::InvalidInput,
-            "usage: app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --selector SELECTOR -- [ARG ...]",
+            "usage: app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --selector SELECTOR --wrapper-root STORE-PATH [--niri NIRI] -- [ARG ...]",
         )
     }
 }
@@ -94,6 +110,8 @@ mod tests {
             "/nix/store/proxy/bin/xdg-dbus-proxy".into(),
             "--selector".into(),
             "/nix/store/selector/bin/zenity".into(),
+            "--wrapper-root".into(),
+            "/nix/store/wrapper".into(),
             "--".into(),
             OsString::from("--window"),
             OsString::from("app title"),
@@ -113,5 +131,31 @@ mod tests {
             "/second".into(),
         ])
         .is_err());
+    }
+
+    #[test]
+    fn accepts_an_optional_niri_path_before_application_arguments() {
+        let parsed = Cli::parse([
+            "--manifest".into(),
+            "/nix/store/plan.json".into(),
+            "--bubblewrap".into(),
+            "/nix/store/bwrap/bin/bwrap".into(),
+            "--proxy".into(),
+            "/nix/store/proxy/bin/xdg-dbus-proxy".into(),
+            "--selector".into(),
+            "/nix/store/selector/bin/zenity".into(),
+            "--wrapper-root".into(),
+            "/nix/store/wrapper".into(),
+            "--niri".into(),
+            "/nix/store/niri/bin/niri".into(),
+            "--".into(),
+            "tray".into(),
+        ])
+        .expect("parse the Niri wrapper option");
+        assert_eq!(
+            parsed.paths.niri.as_deref(),
+            Some("/nix/store/niri/bin/niri")
+        );
+        assert_eq!(parsed.arguments.application_arguments, ["tray"]);
     }
 }

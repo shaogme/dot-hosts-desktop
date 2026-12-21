@@ -977,7 +977,7 @@ mod tests {
 
     fn fixture_phase() -> PhasePlan {
         from_value(json!({
-            "version": 3,
+            "version": 4,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",

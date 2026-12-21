@@ -1,8 +1,9 @@
 use crate::types::{
     ConflictGrant, GrantKind, GrantSource, Mount, MountKind, MountSource, Nullable, PhaseKind,
-    PhasePlan, RawManifest,
+    PhasePlan, RawManifest, RepeatOpenStrategy,
 };
 use serde_json::{from_str, from_value, Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use thiserror::Error;
 
@@ -20,7 +21,7 @@ const RUN_FIELDS: &[&str] = &[
     "cwd",
     "command",
     "enabled",
-    "singleInstance",
+    "repeatOpen",
     "required",
     "selected",
     "permissions",
@@ -96,8 +97,9 @@ impl ManifestValidator {
 
         let run_value = root
             .get("run")
-            .ok_or_else(|| ManifestError::Invalid("missing run phase".to_owned()))?;
-        Self::require_fields(run_value, RUN_FIELDS, &["enabledEntryCount"], "run")?;
+            .ok_or_else(|| ManifestError::Invalid("missing run phase".to_owned()))?
+            .clone();
+        Self::require_fields(&run_value, RUN_FIELDS, &["enabledEntryCount"], "run")?;
         if let Some(bootstrap) = root.get("bootstrap") {
             Self::require_fields(
                 bootstrap,
@@ -110,6 +112,7 @@ impl ManifestValidator {
         let manifest: RawManifest =
             from_value(value).map_err(|error| ManifestError::Json(error.to_string()))?;
         Self::validate_raw(&manifest)?;
+        Self::validate_repeat_open_identity(&run_value)?;
         Ok(Manifest {
             run: manifest.run,
             bootstrap: manifest.bootstrap,
@@ -168,7 +171,7 @@ impl ManifestValidator {
     }
 
     fn validate_phase(phase: &PhasePlan, expected_kind: PhaseKind) -> Result<(), ManifestError> {
-        if phase.version != 3 {
+        if phase.version != 4 {
             return Err(ManifestError::Invalid(
                 "unsupported plan version".to_owned(),
             ));
@@ -257,32 +260,15 @@ impl ManifestValidator {
                 "bootstrap generation must be a lowercase SHA-256 digest".to_owned(),
             ));
         }
-        let roots = phase.roots.as_deref().unwrap_or_default();
-        Self::validate_unique_strings(roots, "bootstrap roots")?;
-        if roots.is_empty() || roots.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return Err(ManifestError::Invalid(
-                "bootstrap roots must be non-empty and sorted".to_owned(),
-            ));
-        }
-        for root in roots {
-            Self::require_absolute_path(root, "bootstrap root")?;
-            let Some(name) = root.strip_prefix("/nix/store/") else {
-                return Err(ManifestError::Invalid(
-                    "bootstrap roots must be Nix store paths".to_owned(),
-                ));
-            };
-            if name.contains('/') {
-                return Err(ManifestError::Invalid(
-                    "bootstrap roots must name complete store objects".to_owned(),
-                ));
-            }
-        }
-        Ok(())
+        Self::validate_store_roots(
+            phase.roots.as_deref().unwrap_or_default(),
+            "bootstrap roots",
+        )
     }
 
     fn validate_run_fields(phase: &PhasePlan) -> Result<(), ManifestError> {
         if phase.enabled != Some(true)
-            || phase.single_instance.is_none()
+            || phase.repeat_open.is_none()
             || phase.required.is_none()
             || phase.selected.is_none()
             || phase.permissions.is_none()
@@ -323,10 +309,30 @@ impl ManifestValidator {
             Nullable::Null(()) => None,
             Nullable::Value(instance) => Some(instance),
         };
-        if phase.single_instance != Some(instance.is_some()) {
-            return Err(ManifestError::Invalid(
-                "single-instance flag does not match instance configuration".to_owned(),
-            ));
+        let repeat_open = phase.repeat_open.as_ref().ok_or_else(|| {
+            ManifestError::Invalid("run phase is missing a repeat-open policy".to_owned())
+        })?;
+        match (&repeat_open.strategy, &repeat_open.window_app_ids, instance) {
+            (RepeatOpenStrategy::ReuseSandbox, None, Some(_))
+            | (RepeatOpenStrategy::ActivateWindow, Some(_), None)
+            | (RepeatOpenStrategy::Independent, None, None) => {}
+            _ => {
+                return Err(ManifestError::Invalid(
+                    "repeat-open strategy does not match its window IDs or instance configuration"
+                        .to_owned(),
+                ))
+            }
+        }
+        if let Some(window_app_ids) = &repeat_open.window_app_ids {
+            Self::validate_unique_strings(window_app_ids, "window app IDs")?;
+            if window_app_ids.is_empty() {
+                return Err(ManifestError::Invalid(
+                    "window app ID list must not be empty".to_owned(),
+                ));
+            }
+            for app_id in window_app_ids {
+                Self::require_safe_name(app_id, "window app ID")?;
+            }
         }
         if let Nullable::Value(gamepad) = &phase.gamepad {
             let event_number = gamepad.event.strip_prefix("event");
@@ -347,6 +353,18 @@ impl ManifestValidator {
         }
         if let Some(instance) = instance {
             Self::require_absolute_path(&instance.runner, "instance runner")?;
+            Self::require_absolute_path(&instance.active_key, "active instance key")?;
+            if instance.active_key
+                != format!(
+                    "/run/current-system/sw/share/managed-apps/{}/{}.key",
+                    phase.id, phase.entry
+                )
+            {
+                return Err(ManifestError::Invalid(
+                    "active instance key path does not match the run identity".to_owned(),
+                ));
+            }
+            Self::require_store_executable(&instance.nix_store, "nix-store executable")?;
             if instance.key.len() != 24
                 || !instance
                     .key
@@ -362,6 +380,7 @@ impl ManifestValidator {
                     "instance command allowlist must not be empty".to_owned(),
                 ));
             }
+            let mut command_set = BTreeSet::new();
             for command in &instance.commands {
                 Self::validate_strings(command, "instance command")?;
                 if command.is_empty() || command[0].is_empty() {
@@ -370,6 +389,24 @@ impl ManifestValidator {
                     ));
                 }
                 Self::require_absolute_path(&command[0], "instance command executable")?;
+                if !command_set.insert(command) {
+                    return Err(ManifestError::Invalid(
+                        "instance command allowlist contains duplicates".to_owned(),
+                    ));
+                }
+            }
+            Self::validate_store_roots(&instance.runtime_roots, "runtime roots")?;
+            for path in [&instance.runner, &instance.nix_store, &phase.command[0]] {
+                let root = Self::store_object(path)?;
+                if !instance
+                    .runtime_roots
+                    .iter()
+                    .any(|candidate| candidate == root)
+                {
+                    return Err(ManifestError::Invalid(
+                        "runtime roots do not cover the launcher runtime".to_owned(),
+                    ));
+                }
             }
             if !instance.commands.contains(&phase.command) {
                 return Err(ManifestError::Invalid(
@@ -424,6 +461,63 @@ impl ManifestValidator {
         }
         if let Nullable::Value(seccomp) = &phase.seccomp {
             Self::require_absolute_path(seccomp, "seccomp filter")?;
+        }
+        Ok(())
+    }
+
+    fn validate_repeat_open_identity(run: &Value) -> Result<(), ManifestError> {
+        let object = run
+            .as_object()
+            .ok_or_else(|| ManifestError::Invalid("run phase must be an object".to_owned()))?;
+        let Some(repeat_open) = object.get("repeatOpen") else {
+            return Err(ManifestError::Invalid(
+                "run phase is missing a repeat-open policy".to_owned(),
+            ));
+        };
+        if repeat_open.get("strategy").and_then(Value::as_str) != Some("reuse-sandbox") {
+            return Ok(());
+        }
+        let instance = object
+            .get("instance")
+            .and_then(Value::as_object)
+            .ok_or_else(|| {
+                ManifestError::Invalid("reuse-sandbox requires an instance".to_owned())
+            })?;
+        let key = instance
+            .get("key")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ManifestError::Invalid("instance key is missing".to_owned()))?;
+        let mut identity = run.clone();
+        let identity = identity
+            .as_object_mut()
+            .ok_or_else(|| ManifestError::Invalid("run phase must be an object".to_owned()))?;
+        identity.remove("instance");
+        identity.remove("enabledEntryCount");
+        identity.remove("command");
+        identity.insert(
+            "repeatOpenCommands".to_owned(),
+            instance.get("commands").cloned().ok_or_else(|| {
+                ManifestError::Invalid("instance commands are missing".to_owned())
+            })?,
+        );
+        identity.insert(
+            "repeatOpenRuntimeRoots".to_owned(),
+            instance.get("runtimeRoots").cloned().ok_or_else(|| {
+                ManifestError::Invalid("instance runtime roots are missing".to_owned())
+            })?,
+        );
+        let digest = Sha256::digest(
+            serde_json::to_vec(&identity)
+                .map_err(|error| ManifestError::Json(error.to_string()))?,
+        );
+        let calculated = digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        if key != &calculated[..24] {
+            return Err(ManifestError::Invalid(
+                "instance key does not match the run-plan identity".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -521,6 +615,58 @@ impl ManifestValidator {
             ));
         }
         Ok(())
+    }
+
+    fn validate_store_roots(roots: &[String], field: &str) -> Result<(), ManifestError> {
+        Self::validate_unique_strings(roots, field)?;
+        if roots.is_empty() || roots.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(ManifestError::Invalid(format!(
+                "{field} must be non-empty and sorted"
+            )));
+        }
+        for root in roots {
+            Self::require_absolute_path(root, field)?;
+            Self::store_object(root)?;
+            if root
+                .strip_prefix("/nix/store/")
+                .is_none_or(|name| name.contains('/'))
+            {
+                return Err(ManifestError::Invalid(format!(
+                    "{field} must name complete store objects"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn require_store_executable(value: &str, field: &str) -> Result<(), ManifestError> {
+        Self::require_absolute_path(value, field)?;
+        Self::store_object(value)?;
+        if !value.ends_with("/bin/nix-store") {
+            return Err(ManifestError::Invalid(format!(
+                "{field} must be a Nix store nix-store executable"
+            )));
+        }
+        Ok(())
+    }
+
+    fn store_object(path: &str) -> Result<&str, ManifestError> {
+        let Some(suffix) = path.strip_prefix("/nix/store/") else {
+            return Err(ManifestError::Invalid(
+                "runtime roots must name Nix store objects".to_owned(),
+            ));
+        };
+        let Some(name) = suffix.split('/').next() else {
+            return Err(ManifestError::Invalid(
+                "runtime roots must name complete store objects".to_owned(),
+            ));
+        };
+        if name.is_empty() || name == "." || name == ".." {
+            return Err(ManifestError::Invalid(
+                "runtime roots must name complete store objects".to_owned(),
+            ));
+        }
+        Ok(&path[.."/nix/store/".len() + name.len()])
     }
 
     fn validate_grant(grant: &GrantSource) -> Result<(), ManifestError> {
@@ -655,11 +801,12 @@ mod tests {
     use super::{ManifestError, ManifestValidator};
     use crate::types::{AccessMode, MountKind, MountSource, PhaseKind};
     use serde_json::{json, Value};
+    use sha2::{Digest, Sha256};
 
     fn run_manifest() -> Value {
         json!({
             "run": {
-                "version": 3,
+                "version": 4,
                 "id": "fixture-app",
                 "entry": "app",
                 "domain": "fixture-app",
@@ -693,7 +840,7 @@ mod tests {
                 "cwd": "/",
                 "command": ["/nix/store/fixture/bin/app", "--open"],
                 "enabled": true,
-                "singleInstance": false,
+                "repeatOpen": {"strategy": "independent"},
                 "required": {},
                 "selected": {},
                 "permissions": {},
@@ -713,6 +860,30 @@ mod tests {
                 "conflictGrants": []
             }
         })
+    }
+
+    fn set_reuse_key(input: &mut Value) {
+        let run = input["run"].clone();
+        let instance = run["instance"].clone();
+        let mut identity = run;
+        let identity = identity.as_object_mut().expect("run object");
+        identity.remove("instance");
+        identity.remove("enabledEntryCount");
+        identity.remove("command");
+        identity.insert(
+            "repeatOpenCommands".to_owned(),
+            instance["commands"].clone(),
+        );
+        identity.insert(
+            "repeatOpenRuntimeRoots".to_owned(),
+            instance["runtimeRoots"].clone(),
+        );
+        let digest = Sha256::digest(serde_json::to_vec(&identity).expect("serialize identity"));
+        let key = digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        input["run"]["instance"]["key"] = json!(&key[..24]);
     }
 
     #[test]
@@ -756,8 +927,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pre_v3_plans_and_legacy_closure_file_sources() {
-        for version in [1, 2] {
+    fn rejects_pre_v4_plans_and_legacy_closure_file_sources() {
+        for version in [1, 2, 3] {
             let mut old_version = run_manifest();
             old_version["run"]["version"] = json!(version);
             assert!(ManifestValidator::parse_json(&old_version.to_string()).is_err());
@@ -801,15 +972,60 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_single_instance_command_outside_its_allowlist() {
+    fn rejects_a_reuse_command_outside_its_allowlist() {
         let mut input = run_manifest();
-        input["run"]["singleInstance"] = json!(true);
+        input["run"]["repeatOpen"] = json!({"strategy": "reuse-sandbox"});
         input["run"]["instance"] = json!({
             "runner": "/nix/store/runner/bin/app-instance-runner",
             "key": "0123456789abcdef01234567",
-            "commands": [["/nix/store/fixture/bin/other"]]
+            "commands": [["/nix/store/fixture/bin/other"]],
+            "activeKey": "/run/current-system/sw/share/managed-apps/fixture-app/app.key",
+            "nixStore": "/nix/store/nix/bin/nix-store",
+            "runtimeRoots": ["/nix/store/fixture", "/nix/store/nix", "/nix/store/runner"]
         });
+        set_reuse_key(&mut input);
         assert!(ManifestValidator::parse_json(&input.to_string()).is_err());
+    }
+
+    #[test]
+    fn verifies_reuse_identity_and_allows_the_declared_command_variants() {
+        let mut input = run_manifest();
+        input["run"]["repeatOpen"] = json!({"strategy": "reuse-sandbox"});
+        input["run"]["instance"] = json!({
+            "runner": "/nix/store/runner/bin/app-instance-runner",
+            "key": "000000000000000000000000",
+            "commands": [
+                ["/nix/store/fixture/bin/app", "--open"],
+                ["/nix/store/fixture/bin/app", "--second-open"]
+            ],
+            "activeKey": "/run/current-system/sw/share/managed-apps/fixture-app/app.key",
+            "nixStore": "/nix/store/nix/bin/nix-store",
+            "runtimeRoots": ["/nix/store/fixture", "/nix/store/nix", "/nix/store/runner"]
+        });
+        set_reuse_key(&mut input);
+        ManifestValidator::parse_json(&input.to_string()).expect("valid reuse plan");
+
+        input["run"]["command"] = json!(["/nix/store/fixture/bin/app", "--second-open"]);
+        ManifestValidator::parse_json(&input.to_string())
+            .expect("invocation command is excluded from the build identity");
+
+        input["run"]["permissions"]["display"] = json!("wayland");
+        assert!(ManifestValidator::parse_json(&input.to_string()).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_repeat_open_combinations() {
+        for repeat_open in [
+            json!({"strategy": "activate-window"}),
+            json!({"strategy": "activate-window", "windowAppIds": []}),
+            json!({"strategy": "activate-window", "windowAppIds": ["editor", "editor"]}),
+            json!({"strategy": "independent", "windowAppIds": ["editor"]}),
+            json!({"strategy": "unknown"}),
+        ] {
+            let mut input = run_manifest();
+            input["run"]["repeatOpen"] = repeat_open;
+            assert!(ManifestValidator::parse_json(&input.to_string()).is_err());
+        }
     }
 
     #[test]
@@ -873,7 +1089,7 @@ mod tests {
         bootstrap["roots"] = json!(["/nix/store/fixture-root"]);
         for field in [
             "enabled",
-            "singleInstance",
+            "repeatOpen",
             "required",
             "selected",
             "reasons",
@@ -913,7 +1129,7 @@ mod tests {
             invalid_bootstrap["roots"] = roots.clone();
             for field in [
                 "enabled",
-                "singleInstance",
+                "repeatOpen",
                 "required",
                 "selected",
                 "reasons",

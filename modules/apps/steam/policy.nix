@@ -6,6 +6,7 @@
     ".cache"
   ];
   entries.app = {
+    repeatOpen.strategy = "reuse-sandbox";
     optIn = true;
     required.display = "x11";
     required.network = "host";
@@ -38,6 +39,7 @@
     ];
   };
   entries.steam-run = {
+    repeatOpen.strategy = "independent";
     optIn = true;
     optional.fonts = [ "system" ];
     reasons.fonts = "读取系统统一字体包以渲染运行程序界面";

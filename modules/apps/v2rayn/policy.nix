@@ -6,6 +6,10 @@
     ".local/share/v2rayN/guiLogs"
   ];
   entries.app = {
+    repeatOpen = {
+      strategy = "activate-window";
+      windowAppIds = [ "v2rayn" "v2rayN" ];
+    };
     required.display = "x11";
     required.network = "host";
     optional.graphics = [ "render" ];

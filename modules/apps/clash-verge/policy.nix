@@ -5,6 +5,10 @@
     ".config/clash-verge-rev"
   ];
   entries.app = {
+    repeatOpen = {
+      strategy = "activate-window";
+      windowAppIds = [ "clash-verge" "clash-verge-rev" ];
+    };
     required.display = "wayland";
     required.network = "host";
     optional.graphics = [ "render" ];

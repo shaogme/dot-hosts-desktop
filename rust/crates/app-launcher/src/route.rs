@@ -23,6 +23,7 @@ const ROUTE_ENVIRONMENT: &[&str] = &[
     "XAUTHORITY",
     "WAYLAND_DISPLAY",
     "XDG_RUNTIME_DIR",
+    "NIRI_SOCKET",
 ];
 
 pub(super) struct RouteController;
@@ -82,23 +83,7 @@ impl RouteController {
         if !executable.starts_with("/nix/store/") || executable.chars().any(char::is_control) {
             return Err(Error::new(ErrorKind::PermissionDenied, "invalid launcher"));
         }
-        let words = [
-            executable,
-            "--manifest",
-            &paths.manifest,
-            "--bubblewrap",
-            &paths.bubblewrap,
-            "--proxy",
-            &paths.proxy,
-            "--selector",
-            &paths.selector,
-            "--",
-        ];
-        let command = words
-            .iter()
-            .map(|word| Self::shell_quote(word))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let command = Self::reentry_command(executable, paths);
         let mut switch = Command::new("/run/wrappers/bin/sg");
         switch
             .args(["proxy-bypass", "-c", &format!("exec {command}")])
@@ -113,6 +98,31 @@ impl RouteController {
             }
         }
         Err(switch.exec())
+    }
+
+    fn reentry_command(executable: &str, paths: &WrapperPaths) -> String {
+        let mut words = vec![
+            executable,
+            "--manifest",
+            &paths.manifest,
+            "--bubblewrap",
+            &paths.bubblewrap,
+            "--proxy",
+            &paths.proxy,
+            "--selector",
+            &paths.selector,
+            "--wrapper-root",
+            &paths.wrapper_root,
+        ];
+        if let Some(niri) = paths.niri.as_deref() {
+            words.extend(["--niri", niri]);
+        }
+        words.push("--");
+        words
+            .iter()
+            .map(|word| Self::shell_quote(word))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     fn encode_arguments(arguments: &[OsString]) -> Result<String> {
@@ -173,7 +183,8 @@ impl RouteController {
 
 #[cfg(test)]
 mod tests {
-    use super::RouteController;
+    use super::{RouteController, ROUTE_ENVIRONMENT};
+    use crate::types::WrapperPaths;
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
     #[test]
@@ -188,5 +199,23 @@ mod tests {
     fn rejects_invalid_route_tokens() {
         assert!(RouteController::decode_arguments("invalid".into()).is_err());
         assert!(RouteController::decode_arguments("v1!not!base64".into()).is_err());
+    }
+
+    #[test]
+    fn reentry_keeps_required_paths_and_optional_niri_ipc() {
+        let paths = WrapperPaths {
+            manifest: "/nix/store/plan.json".to_owned(),
+            bubblewrap: "/nix/store/bwrap/bin/bwrap".to_owned(),
+            proxy: "/nix/store/proxy/bin/xdg-dbus-proxy".to_owned(),
+            selector: "/nix/store/selector/bin/zenity".to_owned(),
+            wrapper_root: "/nix/store/wrapper".to_owned(),
+            niri: Some("/nix/store/niri/bin/niri".to_owned()),
+        };
+        let command =
+            RouteController::reentry_command("/nix/store/runtime/bin/app-launcher", &paths);
+        assert!(command.contains("'--wrapper-root' '/nix/store/wrapper'"));
+        assert!(command.contains("'--niri' '/nix/store/niri/bin/niri'"));
+        assert!(command.ends_with("'--'"));
+        assert!(ROUTE_ENVIRONMENT.contains(&"NIRI_SOCKET"));
     }
 }

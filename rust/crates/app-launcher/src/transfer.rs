@@ -468,7 +468,7 @@ mod tests {
 
     fn phase() -> PhasePlan {
         PhasePlan {
-            version: 3,
+            version: 4,
             id: "test-app".to_owned(),
             entry: "app".to_owned(),
             domain: "test-domain".to_owned(),
@@ -482,7 +482,7 @@ mod tests {
             command: vec!["/bin/true".to_owned()],
             enabled_entry_count: None,
             enabled: None,
-            single_instance: None,
+            repeat_open: None,
             required: None,
             selected: None,
             permissions: None,

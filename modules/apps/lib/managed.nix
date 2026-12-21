@@ -127,7 +127,7 @@ let
     let
       candidateArgv = command entry;
       roots = [ (builtins.head candidateArgv) (toString (fontsFor policy.permissions)) linkerLayout ]
-        ++ lib.optional policy.singleInstance "${rustRuntime}/bin/app-instance-runner";
+        ++ lib.optional (policy.repeatOpen.strategy == "reuse-sandbox") "${rustRuntime}/bin/app-instance-runner";
     in map storeRootPath roots;
   domainBootstrapRoots = domain:
     let
@@ -186,7 +186,8 @@ let
     let
       inherit (policy) domain permissions reasons;
       p = permissions;
-      singleInstance = policy.singleInstance;
+      repeatOpen = policy.repeatOpen;
+      reuseSandbox = repeatOpen.strategy == "reuse-sandbox";
       display = p.display or null;
       xdgOpen = (p.xdgOpen or null) == "host";
       home = if private then "/home/chatgpt" else "/home/app";
@@ -356,7 +357,7 @@ let
           fonts
         ]
         ++ lib.optional xdgOpen xdgOpenHelper
-        ++ lib.optional singleInstance rustRuntime
+        ++ lib.optional reuseSandbox rustRuntime
         ++ lib.optional inputMethodEnabled inputMethodMachineId
         ++ lib.optional (gtkInputMethodCache != null) gtkInputMethodCache
         ++ builtins.attrValues drivers
@@ -440,7 +441,7 @@ let
         ++ lib.optional (p ? tun) (device "tun" "/dev/net/tun")
         ++ lib.optional (p ? cgroup) (resource "cgroup" "kernel" "cgroup" "/sys/fs/cgroup" "ro");
       common = {
-        version = 3;
+        version = 4;
         inherit id entry domain;
         capabilities = [ ];
         descriptors = [
@@ -489,9 +490,22 @@ let
           "${closure}/registration"
         ];
       };
-    in
-    {
-      run =
+      instanceCommands = lib.unique (
+        [ argv ]
+        ++ map (alias: [ (builtins.head argv) alias ]) wineAliases
+        ++ lib.optional (entry == "app" && desktopArgv != null) desktopArgv
+      );
+      instanceRuntimeRoots = lib.unique (lib.sort builtins.lessThan (map storeRootPath (
+        [
+          (toString fonts)
+          linkerLayout
+          closureView
+          "${rustRuntime}/bin/app-instance-runner"
+          "${pkgs.nix}/bin/nix-store"
+        ]
+        ++ map builtins.head instanceCommands
+      )));
+      runBase =
         common
         // policy
         // {
@@ -505,18 +519,26 @@ let
             ;
           packageEnvironment = if entry == "app" then env else { };
           command = argv;
-          instance = if singleInstance then {
-            runner = "${rustRuntime}/bin/app-instance-runner";
-            key = builtins.substring 0 24 (builtins.hashString "sha256" "${id}.${entry}");
-            commands = [ argv ] ++ map (alias: [ (builtins.head argv) alias ]) wineAliases;
-          } else null;
           namespaces = common.namespaces ++ lib.optional (!(p ? network)) "net";
           seccomp = if p ? seccomp then toString filter else null;
           conflictGrants = aggregateConflicts (lib.filter (grant: grant.domain != domain) globalGrants);
-
         };
-    }
-    // lib.optionalAttrs private { inherit bootstrap; };
+      instanceIdentity = builtins.removeAttrs runBase [ "enabledEntryCount" "command" ] // {
+        repeatOpenCommands = instanceCommands;
+        repeatOpenRuntimeRoots = instanceRuntimeRoots;
+      };
+      run = runBase // {
+        instance = if reuseSandbox then {
+          runner = "${rustRuntime}/bin/app-instance-runner";
+          key = builtins.substring 0 24 (builtins.hashString "sha256" (builtins.toJSON instanceIdentity));
+          commands = instanceCommands;
+          activeKey = "/run/current-system/sw/share/managed-apps/${id}/${entry}.key";
+          nixStore = "${pkgs.nix}/bin/nix-store";
+          runtimeRoots = instanceRuntimeRoots;
+        } else null;
+      };
+    in
+    { inherit run; } // lib.optionalAttrs private { inherit bootstrap; };
   # Only the constructor can introduce children of these internal mounts.
   checked = plan:
     let
@@ -534,14 +556,21 @@ let
     name: plan:
     let
       manifest = pkgs.writeText "${name}-plan.json" (builtins.toJSON plan);
+      niriArgument = lib.optionalString (plan.run.repeatOpen.strategy == "activate-window") ''
+        --niri ${lib.escapeShellArg "${settings.niriPackage or pkgs.niri}/bin/niri"} \
+      '';
     in
     pkgs.writeScriptBin name ''
       #!${pkgs.runtimeShell}
+      wrapper_path="$(${pkgs.coreutils}/bin/readlink -f -- "$0")"
+      wrapper_root="''${wrapper_path%%/bin/*}"
       exec ${rustRuntime}/bin/app-launcher \
         --manifest ${lib.escapeShellArg (toString manifest)} \
         --bubblewrap ${lib.escapeShellArg "${pkgs.bubblewrap}/bin/bwrap"} \
         --proxy ${lib.escapeShellArg "${pkgs.xdg-dbus-proxy}/bin/xdg-dbus-proxy"} \
         --selector ${lib.escapeShellArg "${selector}/bin/zenity"} \
+        --wrapper-root "$wrapper_root" \
+        ${niriArgument} \
         -- "$@"
     '';
   launcher = pkgs.symlinkJoin {
@@ -558,6 +587,7 @@ let
             "${id}-${entry}"
         ) plan
       ) plans
+      ++ [ keyFiles ]
       ++ map (
         name:
         wrapper name {
@@ -573,11 +603,19 @@ let
       desktopRun = appRun // {
         command = desktopArgv;
         instance = if appRun.instance == null then null else appRun.instance // {
-          commands = [ desktopArgv ];
+          commands = lib.unique (appRun.instance.commands ++ [ desktopArgv ]);
         };
       };
     in
     wrapper "${id}-gui" (plans.app // { run = desktopRun; });
+  keyFiles = pkgs.runCommand "${id}-managed-app-keys" { } ''
+    mkdir -p "$out/share/managed-apps/${id}"
+    ${lib.concatStringsSep "\n" (lib.mapAttrsToList (entry: plan:
+      lib.optionalString (plan.run.instance != null) ''
+        printf '%s\n' '${plan.run.instance.key}' > "$out/share/managed-apps/${id}/${entry}.key"
+      ''
+    ) plans)}
+  '';
 in
 {
   inherit plans launcher desktopLauncher;

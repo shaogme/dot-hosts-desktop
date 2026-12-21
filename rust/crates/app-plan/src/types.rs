@@ -86,11 +86,30 @@ pub struct Gamepad {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RepeatOpenStrategy {
+    ReuseSandbox,
+    ActivateWindow,
+    Independent,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepeatOpenPlan {
+    pub strategy: RepeatOpenStrategy,
+    #[serde(default)]
+    pub window_app_ids: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstancePlan {
     pub runner: String,
     pub key: String,
     pub commands: Vec<Vec<String>>,
+    pub active_key: String,
+    pub nix_store: String,
+    pub runtime_roots: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -141,7 +160,7 @@ pub struct PhasePlan {
     #[serde(default)]
     pub enabled: Option<bool>,
     #[serde(default)]
-    pub single_instance: Option<bool>,
+    pub repeat_open: Option<RepeatOpenPlan>,
     #[serde(default)]
     pub required: Option<BTreeMap<String, String>>,
     #[serde(default)]

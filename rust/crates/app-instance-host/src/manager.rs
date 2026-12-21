@@ -1,4 +1,4 @@
-use crate::{inbox::ImportInbox, ClaimRequest, HostLimits, InstancePaths};
+use crate::{gc_roots::GcRootGuard, inbox::ImportInbox, ClaimRequest, HostLimits, InstancePaths};
 use app_instance_protocol::{
     types::{Acknowledgement, Invocation},
     FrameCodec, InstanceTransport, LocalListener, LocalSocket, ProtocolError, TransportError,
@@ -16,6 +16,7 @@ use std::{
     ffi::{OsStr, OsString},
     io,
     os::unix::{ffi::OsStrExt, net::UnixStream},
+    path::Path,
     process::{Child, ExitStatus},
     thread::sleep,
     time::{Duration, Instant},
@@ -55,6 +56,7 @@ struct PendingRequest {
 struct InstanceSetup {
     phase: PhasePlan,
     paths: InstancePaths,
+    wrapper_root: String,
     owner: u32,
     directory: OwnedFd,
     lock: OwnedFd,
@@ -74,6 +76,7 @@ pub struct InstanceManager {
     bridge: Option<UnixStream>,
     pending: VecDeque<PendingRequest>,
     limits: HostLimits,
+    gc_roots: Option<GcRootGuard>,
     _lock: OwnedFd,
 }
 
@@ -126,6 +129,7 @@ impl InstanceManager {
                     let manager = Self::new(InstanceSetup {
                         phase: request.phase,
                         paths,
+                        wrapper_root: request.wrapper_root,
                         owner: request.user_id,
                         directory: directory_fd,
                         lock,
@@ -195,6 +199,7 @@ impl InstanceManager {
         let InstanceSetup {
             phase,
             paths,
+            wrapper_root,
             owner,
             directory,
             lock,
@@ -202,6 +207,17 @@ impl InstanceManager {
             initial_import_names,
             initial_descriptors,
         } = setup;
+        let instance = match &phase.instance {
+            Nullable::Value(instance) => instance,
+            Nullable::Null(()) => return Err(HostError::MissingInstance),
+        };
+        let gc_roots = GcRootGuard::create(
+            &instance.nix_store,
+            &Path::new(&paths.instance_directory).join("gc-roots"),
+            &instance.runtime_roots,
+            &wrapper_root,
+        )
+        .map_err(Self::io_error)?;
         let request_listener = LocalListener::bind_at(
             &directory,
             &paths.instance_directory,
@@ -253,6 +269,7 @@ impl InstanceManager {
             bridge: None,
             pending: VecDeque::new(),
             limits,
+            gc_roots: Some(gc_roots),
         })
     }
 
@@ -523,6 +540,12 @@ impl InstanceManager {
     }
 }
 
+impl Drop for InstanceManager {
+    fn drop(&mut self) {
+        self.gc_roots.take();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ClaimOutcome, HostError, InstanceManager};
@@ -551,7 +574,7 @@ mod tests {
 
     fn phase() -> PhasePlan {
         from_value(json!({
-            "version": 3,
+            "version": 4,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",
@@ -566,7 +589,10 @@ mod tests {
             "instance": {
                 "runner": "/nix/store/runner/bin/app-instance-runner",
                 "key": "111111111111111111111111",
-                "commands": [["/usr/bin/echo"]]
+                "commands": [["/usr/bin/echo"]],
+                "activeKey": "/run/current-system/sw/share/managed-apps/fixture-app/app.key",
+                "nixStore": "/nix/store/nix-store",
+                "runtimeRoots": ["/nix/store/runtime-root"]
             },
             "transfers": ["import"]
         }))
@@ -599,14 +625,26 @@ mod tests {
 
     fn claim_request(
         runtime_directory: String,
-        phase: PhasePlan,
+        mut phase: PhasePlan,
         arguments: Vec<String>,
         import_names: Vec<String>,
         descriptors: Vec<OwnedFd>,
     ) -> ClaimRequest {
+        let nix_store = Path::new(&runtime_directory).join("nix-store");
+        fs::write(
+            &nix_store,
+            "#!/bin/sh\n[ \"$1\" = --add-root ] && [ \"$3\" = --indirect ] && [ \"$4\" = --realise ] || exit 2\nln -s \"$5\" \"$2\"\n",
+        )
+        .expect("write Nix GC root fixture");
+        fs::set_permissions(&nix_store, fs::Permissions::from_mode(0o700))
+            .expect("make Nix GC root fixture executable");
+        if let app_plan::Nullable::Value(instance) = &mut phase.instance {
+            instance.nix_store = nix_store.to_string_lossy().into_owned();
+        }
         ClaimRequest {
             runtime_directory,
             phase,
+            wrapper_root: "/nix/store/wrapper-root".to_owned(),
             command: vec!["/usr/bin/echo".into()],
             arguments: arguments.into_iter().map(Into::into).collect(),
             import_names,
@@ -772,10 +810,13 @@ mod tests {
             ClaimOutcome::Forwarded => panic!("first caller became a forwarder"),
         };
         let paths = manager.paths().clone();
+        let gc_root_directory = Path::new(&paths.instance_directory).join("gc-roots");
+        assert!(gc_root_directory.is_dir());
         drop(manager);
 
         assert!(!Path::new(&paths.request_socket_path).exists());
         assert!(!Path::new(&paths.bridge_socket_path).exists());
+        assert!(!gc_root_directory.exists());
         assert!(fs::read_dir(paths.inbox_path.expect("import inbox"))
             .expect("read cleaned inbox")
             .next()

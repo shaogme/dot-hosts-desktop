@@ -10,9 +10,35 @@ let
     done
     exit 1
   '';
+  niriMock = pkgs.writeShellScriptBin "niri" ''
+    test_windows=/tmp/niri-windows.json
+    test_log=/tmp/niri-focus.log
+    if [ ! -f "$test_windows" ]; then exit 1; fi
+    if [ "$1" = msg ] && [ "$2" = --json ] && [ "$3" = windows ]; then
+      ${pkgs.coreutils}/bin/cat "$test_windows"
+      exit 0
+    fi
+    if [ "$1" = msg ] && [ "$2" = action ] && [ "$3" = focus-window ] && [ "$4" = --id ]; then
+      target="$5"
+      printf '%s\n' "$target" >> "$test_log"
+      ${pkgs.python3}/bin/python3 - "$test_windows" "$target" <<'PY'
+    import json
+    import pathlib
+    import sys
+    path = pathlib.Path(sys.argv[1])
+    focused_id = int(sys.argv[2])
+    windows = json.loads(path.read_text())
+    for window in windows:
+        window["is_focused"] = window["id"] == focused_id
+    path.write_text(json.dumps(windows))
+    PY
+      exit 0
+    fi
+    exit 2
+  '';
   probe = id: entries: extraSettings:
     let
-      settings = { inherit entries; bypassGid = 1992;
+      settings = { inherit entries; bypassGid = 1992; niriPackage = niriMock;
         roots.disk = "/mnt/disk"; devices.disk = "254:99";
       } // extraSettings;
       package = import (../modules/apps + "/${id}/package.nix") { inherit pkgs settings; };
@@ -74,12 +100,11 @@ let
     app.tray = "status-notifier";
   } { };
   c = probe "clash-verge" { app.route = "bypass"; } { };
+  activation = probe "clash-verge" { app.route = "bypass"; } { niriPackage = niriMock; };
   editor = probe "vscode" { app.grants.repo = {
     purpose = "project"; mode = "rw"; source.home = "开发 工作"; reason = "VM test";
   }; } { };
   portalApp = probe "clash-verge" { app.xdgOpen = "host"; } { };
-  firefoxInstanceKey = builtins.substring 0 24 (builtins.hashString "sha256" "firefox.app");
-  firefoxDeveloperEditionInstanceKey = builtins.substring 0 24 (builtins.hashString "sha256" "firefox-developer-edition.app");
   file = probe "clash-verge" { app.grants.input = {
     purpose = "import"; mode = "ro"; source.home = "单个 文件"; reason = "VM test";
   }; } { };
@@ -218,7 +243,7 @@ let
     done
     grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
     systemctl --user stop wine-sni-bridge.service
-    ${vTray}/bin/v2rayn tray
+    ${pkgs.bash}/bin/bash -x ${vTray}/bin/v2rayn tray
     for i in {1..50}; do
       if test -e watcher.registered; then break; fi
       sleep .1
@@ -232,6 +257,13 @@ let
     ${office}/bin/onlyoffice office
     grep saved Work/document
     for ns in user mnt pid ipc uts net; do readlink /proc/self/ns/$ns; done > host-ns
+    printf '%s\n' '[{"id":7,"app_id":"clash-verge","is_focused":false,"focus_timestamp":{"secs":2,"nanos":3}},{"id":8,"app_id":"clash-verge-rev","is_focused":false,"focus_timestamp":{"secs":4,"nanos":1}}]' >/tmp/niri-windows.json
+    : >/tmp/niri-focus.log
+    ${activation}/bin/clash-verge
+    test "$(cat /tmp/niri-focus.log)" = 8
+    ${activation}/bin/clash-verge repeat-open-argument preserved
+    test "$(cat /tmp/niri-focus.log)" = 8
+    test "$(cat .sandboxes/clash-verge/repeat-open-argument)" = preserved
     echo fixture >Downloads/marker
     touch 下载/marker
     exec 9<Downloads/marker
@@ -258,7 +290,6 @@ else:
         if [ "$attempt" = 30 ]; then cat core.log; exit 1; fi
         sleep .2
       done
-      "$bin" instance-check
       if [ "$bin" = "${c}/bin/clash-verge" ]; then
         echo 'forwarded import' >instance-import-source
         "$bin" "$PWD/instance-import-source"
@@ -334,8 +365,9 @@ else:
   test -S "$XDG_RUNTIME_DIR/pulse/native"
   test_firefox_forwarding() {
     app_id="$1"
-    instance_key="$2"
-    label="$3"
+    label="$2"
+    instance_key="$(cat "/run/current-system/sw/share/managed-apps/$app_id/app.key")"
+    test "''${#instance_key}" -eq 24
     firefox_lock="$XDG_RUNTIME_DIR/managed-apps/$instance_key/lock"
     ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/http
     ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/https
@@ -348,6 +380,12 @@ else:
       sleep .1
     done
     test -f "$firefox_lock"
+    gc_root_dir="$XDG_RUNTIME_DIR/managed-apps/$instance_key/gc-roots"
+    for i in {1..50}; do
+      if test -L "$gc_root_dir/root-0000"; then break; fi
+      sleep .1
+    done
+    test -L "$gc_root_dir/root-0000"
     if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
       cat "$label-first-open.log"
       exit 1
@@ -374,8 +412,8 @@ else:
     kill "$first_open_pid" 2>/dev/null || true
     wait "$first_open_pid" 2>/dev/null || true
   }
-  test_firefox_forwarding firefox ${firefoxInstanceKey} firefox
-  test_firefox_forwarding firefox-developer-edition ${firefoxDeveloperEditionInstanceKey} firefox-developer-edition
+  test_firefox_forwarding firefox firefox
+  test_firefox_forwarding firefox-developer-edition firefox-developer-edition
   kill "$pulse_pid"
   wait "$pulse_pid" || true
   '';
@@ -395,6 +433,7 @@ in pkgs.testers.nixosTest {
       firefox-developer-edition = { enable = true; entries.app.xdgOpen = "host"; };
     };
     environment.systemPackages = with pkgs; [ weston xorg-server xauth xwininfo python3 curl xdg-utils socat util-linux ];
+    system.extraDependencies = [ v vTray c activation editor portalApp file disk archive office downloads wechatWayland overlapping ];
     xdg.mime.defaultApplications = {
       "x-scheme-handler/http" = [ "firefox.desktop" ];
       "x-scheme-handler/https" = [ "firefox.desktop" ];

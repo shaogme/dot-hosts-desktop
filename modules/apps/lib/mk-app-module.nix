@@ -21,6 +21,9 @@ let
   policy = import ./policy.nix { inherit lib; };
   settings = {
     inherit (cfg) entries;
+    niriPackage =
+      if options ? desktop.windowManager.niri.package then config.desktop.windowManager.niri.package
+      else pkgs.niri;
     inherit (config.desktop.appPolicy) roots devices deny gamepad;
     fontPackages = config.fonts.packages;
     fontConfig = {
@@ -99,6 +102,7 @@ in
     { desktop.apps.${name}.package = resolved; }
     (mkIf enabled {
       desktop.appPolicy.active.${name} = policy.compile name activeSettings;
+      environment.pathsToLink = [ "/share/managed-apps" ];
     })
     (mkIf cfg.enable (mkMerge [
       {

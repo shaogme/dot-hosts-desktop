@@ -1,3 +1,4 @@
+mod gc_roots;
 mod inbox;
 mod manager;
 
@@ -28,6 +29,7 @@ pub struct HostLimits {
 pub struct ClaimRequest {
     pub runtime_directory: String,
     pub phase: PhasePlan,
+    pub wrapper_root: String,
     pub command: Vec<OsString>,
     pub arguments: Vec<OsString>,
     pub import_names: Vec<String>,

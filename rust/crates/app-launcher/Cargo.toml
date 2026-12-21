@@ -11,6 +11,7 @@ app-safe-fs = { path = "../app-safe-fs" }
 app-sandbox = { path = "../app-sandbox" }
 app-transfer = { path = "../app-transfer" }
 rustix = { workspace = true, features = ["fs", "process"] }
+serde_json.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

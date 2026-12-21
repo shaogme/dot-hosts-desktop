@@ -2,6 +2,10 @@
   id = "chatgpt";
   state.homeDirs = [ ];
   entries.app = {
+    repeatOpen = {
+      strategy = "activate-window";
+      windowAppIds = [ "chatgpt" ];
+    };
     required.display = "wayland";
     required.network = "host";
     required.nested = "user";
@@ -40,6 +44,7 @@
     schemes = [ "codex" ];
   };
   entries.shell = {
+    repeatOpen.strategy = "independent";
     required = {
       network = "host";
       nested = "user";
@@ -65,6 +70,7 @@
     };
   };
   entries.container = {
+    repeatOpen.strategy = "independent";
     optIn = true;
     required = {
       network = "host";
@@ -82,6 +88,7 @@
     };
   };
   entries.vm = {
+    repeatOpen.strategy = "independent";
     optIn = true;
     required = {
       seccomp = "development";

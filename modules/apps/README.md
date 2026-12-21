@@ -91,6 +91,22 @@
 | `wechat.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Wayland text-input-v3 输入法；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
 | `wine.app` | X11 | 用户会话启动 XEmbed 到 StatusNotifier 桥接服务；渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
 
+### 重复打开策略
+
+每个入口在 `policy.nix` 中显式声明 `repeatOpen.strategy`，没有根据显示权限推导的默认值，也不提供用户级覆盖选项。
+
+| 策略 | 入口 |
+| --- | --- |
+| `reuse-sandbox` | Firefox、Firefox Developer Edition、Edge、Edge Dev、VS Code、VS Code Insiders、QQ、微信、Steam GUI、ONLYOFFICE、PeaZip、Telegram Desktop |
+| `activate-window` | Clash Verge（`clash-verge`、`clash-verge-rev`）、ChatGPT（`chatgpt`）、v2rayN（`v2rayn`、`v2rayN`） |
+| `independent` | Wine、ChatGPT shell/container/vm、Steam `steam-run` |
+
+`reuse-sandbox` 只复用同一运行计划身份的 runner 和沙箱。应用闭包、权限或挂载计划变化会产生新 key；桌面启动器和命令别名使用同一 key。后续 URI、文件和命令参数会发给同构建的沙箱处理。运行中的 runner 持有应用闭包、Nix runner 和启动 wrapper 的 GC roots；主实例退出后清理。系统包提供当前 entry 的 key，旧 wrapper 转发到旧构建时会在成功后向 stderr 提示。
+
+`activate-window` 仅对无参数调用查询 Niri。launcher 从入口声明的精确 `app_id` 中选择窗口，优先当前聚焦窗口，再按 `focus_timestamp` 最近者和窗口 ID 排序；聚焦后会验证目标仍存在且已聚焦。查找失败、Niri 不可用或无匹配窗口时启动独立沙箱。URI、文件或其它参数总是启动独立沙箱，确保打开请求不会被丢弃。并发启动通过短期 host lock 协调。
+
+`independent` 每次调用都启动新沙箱。计划 schema 为 v4；v3 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
+
 启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"` 和 `fonts = "system"`；字体权限仅对各应用 `policy.nix` 声明了该可选权限的入口生效，可由主机配置覆盖。字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、QQ、Telegram Desktop、Firefox、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；Firefox Developer Edition 默认使用原生 Wayland text-input-v3，避免 GTK 输入模块覆盖 Firefox 的 Wayland 输入路径，也可由主机配置切换为 GTK Fcitx。微信同样默认使用 Wayland text-input-v3 输入协议。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限；这些入口的默认值使用 `lib.mkDefault`，可由主机配置覆盖。托盘权限只在用户会话 D-Bus 代理上开放 StatusNotifier watcher 与托盘项名称，不连接 system bus；为允许规范要求的 PID-ID 名称，应用可以占用 `org.kde.*` 与 `org.freedesktop.*` 下的名称。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
 
 ### 授予可选权限和文件路径
@@ -162,7 +178,7 @@ desktop.apps.vscode.entries.app.grants.repo = {
 
 图形入口默认获得可选权限 `xdgOpen = "host"`。它只代理 Portal 的 `OpenURI` 和 `OpenFile` 方法，并在沙箱私有目录提供 Portal 版 `xdg-open`，放在 `PATH` 最前端；GIO 应用也会启用 Portal 路径。应用可按宿主机的 XDG 默认 handler 打开 URI，或把自己可读的单个本地文件交给宿主机选择的程序。宿主的 `.desktop` handler 若指向另一个受管应用，该应用仍由自己的沙箱启动器启动，因此 app→app 通过宿主 XDG 路由完成。
 
-Firefox 还需要通过 `dbus` 仅代理自身的会话名称，才能在共享单实例中接收后续链接。稳定版使用 `firefox`，Developer Edition 使用 `firefox-developer-edition`；两者都不开放宿主会话总线的其他服务。
+Firefox 还需要通过 `dbus` 仅代理自身的会话名称，才能在同构建共享沙箱中接收后续链接。稳定版使用 `firefox`，Developer Edition 使用 `firefox-developer-edition`；两者都不开放宿主会话总线的其他服务。
 
 app→app 的本地文件交接要求目标入口声明并启用 `files.import`；启动器会把 Portal 文档中的普通文件复制为沙箱内只读文件。目录授权仍应使用 grant。此权限不会把宿主 XDG 配置目录或完整用户会话总线挂入沙箱。若要关闭某个入口的宿主程序调用，可覆盖：
 
@@ -207,7 +223,7 @@ desktop.apps.steam.entries.app.gamepad = "joystick";
 
 应用闭包在构建期复制为 store 视图，运行时通过一个目录 FD 只读绑定到沙箱 `/nix/store`；视图只含当前入口 closureInfo 列出的 store 对象。FHS linker cache 和配置也在构建期生成并以只读链接提供，应用启动不再重写 `/etc/ld.so.cache` 或执行 `ldconfig`。ChatGPT 使用私有 Store。bootstrap manifest 按状态域提供有序 store roots 和 SHA-256 generation；构建期 registration 也包含完整 roots 并集，确保当前入口能离线复制同域其它入口的 roots。`app` 与 `shell` 使用相同 roots，因此互相启动不会覆盖对方的完成标记。launcher 在私有 Store 锁内检查外部 marker 和 root 对象，命中时跳过 bootstrap；成功初始化后会在私有 Store 中为 roots 建立 GC roots，再原子写入 marker。generation 更新时旧 roots 暂时保留，避免正在运行的旧入口丢失闭包。
 
-带图形权限的 `app` 入口默认启用单实例请求转发：首次调用启动长期运行的沙箱，后续桌面、XDG 或命令行调用把参数发给这个实例，并在同一个沙箱中运行应用命令。启动器先按计划改写参数并准备导入文件，再尝试转发；成功的后续调用不遍历 grant 目录。只有取得主实例锁后才完整验证授权树和跨应用冲突，并把同一轮解析得到的目录 FD 交给 bubblewrap builder。普通非单实例入口也只做一轮完整解析。等价冲突授权在一轮中复用目录树快照；缺失冲突路径允许继续，符号链接、mount boundary、设备或 I/O 错误会失败关闭。后续调用共享主实例的进程、IPC、挂载和临时目录命名空间。允许 `files.import` 的入口也可转发本地文件；启动器通过 FD 传输文件，并只读挂载到实例专用的临时导入目录。主实例授权验证失败时会释放锁、清理 socket 和导入 inbox。Wine 这类多命令运行时由应用策略关闭单实例；其他入口也可设置 `desktop.apps.<模块 ID>.entries.app.singleInstance = false`，恢复每次调用都启动独立沙箱的行为。
+`reuse-sandbox` 入口先改写参数并准备导入文件，再尝试向同 key 的 runner 转发；成功转发不遍历 grant 目录。只有取得主实例锁后才完整验证授权树和跨应用冲突，并把同一轮解析得到的目录 FD 交给 bubblewrap builder。等价冲突授权在一轮中复用目录树快照；缺失冲突路径允许继续，符号链接、mount boundary、设备或 I/O 错误会失败关闭。后续调用共享主实例的进程、IPC、挂载和临时目录命名空间。允许 `files.import` 的入口通过 FD 转发文件，并以只读方式挂载到实例专用导入目录。主实例授权验证失败时会释放锁、清理 socket 和导入 inbox。
 
 需要采集启动数据时，可在启动命令前设置 `APP_LAUNCHER_TIMING=1`。启动器会向 stderr 输出单调时钟分阶段耗时、启用入口数和 grant 树快照规模；正常启动不输出这些诊断记录。
 

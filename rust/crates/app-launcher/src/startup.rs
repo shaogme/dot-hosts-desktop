@@ -1,12 +1,13 @@
 use crate::{
     bootstrap::BootstrapStore,
     cli::Cli,
+    repeat_open::{ActivationDecision, RepeatOpenController},
     route::RouteController,
     transfer::TransferController,
     types::{AccountContext, ActiveRule, PreparedArguments, StartupFailure, WrapperPaths},
 };
 use app_instance_host::{ClaimOutcome, ClaimRequest, HostLimits, InstanceManager};
-use app_plan::{ManifestValidator, Nullable, PhasePlan};
+use app_plan::{ManifestValidator, Nullable, PhasePlan, RepeatOpenStrategy};
 use app_safe_fs::{FsRoot, GrantResolver, ResolvedGrantSet};
 use app_sandbox::{
     BubblewrapArgs, BubblewrapBuilder, BubblewrapRequest, BusProxy, ImportedDescriptor,
@@ -166,6 +167,10 @@ impl Launcher {
         })?;
         let run = manifest.run();
         let mut timings = StartupTimings::new(run);
+        if matches!(run.instance, Nullable::Value(_)) {
+            Self::validate_store_root(&parsed.paths.wrapper_root)
+                .map_err(|error| Self::failure(run, "instance", error))?;
+        }
         let routed_arguments =
             RouteController::prepare(run, &parsed.paths, parsed.arguments.application_arguments)
                 .map_err(|error| Self::failure(run, "route.bypass", error))?;
@@ -189,23 +194,36 @@ impl Launcher {
             Self::validate_runtime_directory(&account, &inherited_environment)
                 .map_err(|error| Self::failure(run, "runtime", error))?;
         }
-        let single_instance = matches!(run.instance, Nullable::Value(_));
+        let reuse_sandbox = matches!(run.instance, Nullable::Value(_));
         let mut active_rule = ActiveRule::new("transfer");
         let transfer_forward_started = Instant::now();
         let prepared = transfer
-            .prepare(run, arguments, initial_imports, single_instance)
+            .prepare(run, arguments, initial_imports, reuse_sandbox)
             .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
-        active_rule = ActiveRule::new("instance");
-        let manager = match Self::claim_instance(run, &account, &prepared)
-            .map_err(|error| Self::failure(run, &active_rule.label(), error))?
-        {
-            InstanceClaim::Forwarded => {
-                timings.transfer_forward_micros = transfer_forward_started.elapsed().as_micros();
-                timings.emit(run, "forwarded");
-                return Ok(0);
-            }
-            InstanceClaim::Primary(manager) => manager,
+        let activation = RepeatOpenController::start(
+            run,
+            !prepared.arguments.is_empty() || !prepared.imports.is_empty(),
+            &account.runtime_directory,
+            parsed.paths.niri.as_deref(),
+        );
+        let activation_guard = match activation {
+            ActivationDecision::Focused => return Ok(0),
+            ActivationDecision::Launch(guard) => guard,
         };
+        active_rule = ActiveRule::new("instance");
+        let manager =
+            match Self::claim_instance(run, &account, &prepared, &parsed.paths.wrapper_root)
+                .map_err(|error| Self::failure(run, &active_rule.label(), error))?
+            {
+                InstanceClaim::Forwarded => {
+                    timings.transfer_forward_micros =
+                        transfer_forward_started.elapsed().as_micros();
+                    timings.emit(run, "forwarded");
+                    Self::warn_if_old_instance(run);
+                    return Ok(0);
+                }
+                InstanceClaim::Primary(manager) => manager,
+            };
         timings.transfer_forward_micros = transfer_forward_started.elapsed().as_micros();
         active_rule = ActiveRule::new("grants");
         let authorization_started = Instant::now();
@@ -258,6 +276,9 @@ impl Launcher {
             .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
         timings.bubblewrap_prepare_spawn_micros = bubblewrap_started.elapsed().as_micros();
         timings.emit(run, "primary");
+        if let Some(guard) = activation_guard {
+            guard.wait_for_window();
+        }
         let status = match manager {
             Some(manager) => manager
                 .run(child)
@@ -280,13 +301,13 @@ impl Launcher {
                 imports: Vec::new(),
             });
         }
-        let singleton = matches!(phase.instance, Nullable::Value(_));
+        let reuse_sandbox = matches!(phase.instance, Nullable::Value(_));
         if arguments[0] == OsStr::new("--app-export") {
             transfer.export_interactive(phase)?;
             return Ok(ShortcutResult::Completed);
         }
         if arguments[0] == OsStr::new("--app-import") {
-            let imported = transfer.import_from_chooser(phase, 0, singleton)?;
+            let imported = transfer.import_from_chooser(phase, 0, reuse_sandbox)?;
             return Ok(ShortcutResult::Launch {
                 arguments: Vec::new(),
                 imports: vec![imported],
@@ -313,6 +334,10 @@ impl Launcher {
                 .as_ref()
                 .is_some_and(|permissions| permissions.contains_key("audio"))
             || matches!(phase.instance, Nullable::Value(_))
+            || phase
+                .repeat_open
+                .as_ref()
+                .is_some_and(|policy| policy.strategy == RepeatOpenStrategy::ActivateWindow)
     }
 
     fn validate_runtime_directory(
@@ -382,6 +407,7 @@ impl Launcher {
         phase: &PhasePlan,
         account: &AccountContext,
         prepared: &PreparedArguments,
+        wrapper_root: &str,
     ) -> Result<InstanceClaim> {
         if !matches!(phase.instance, Nullable::Value(_)) {
             return Ok(InstanceClaim::Primary(None));
@@ -394,6 +420,7 @@ impl Launcher {
         let result = InstanceManager::claim(ClaimRequest {
             runtime_directory: account.runtime_directory.clone(),
             phase: phase.clone(),
+            wrapper_root: wrapper_root.to_owned(),
             command: phase.command.iter().map(OsString::from).collect(),
             arguments: prepared.arguments.clone(),
             import_names: prepared.instance_import_names.clone(),
@@ -409,6 +436,47 @@ impl Launcher {
         match result {
             ClaimOutcome::Forwarded => Ok(InstanceClaim::Forwarded),
             ClaimOutcome::Primary { manager } => Ok(InstanceClaim::Primary(Some(manager))),
+        }
+    }
+
+    fn validate_store_root(path: &str) -> Result<()> {
+        let Some(name) = path.strip_prefix("/nix/store/") else {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "wrapper root must be a Nix store object",
+            ));
+        };
+        if name.is_empty()
+            || name.contains('/')
+            || name.chars().any(char::is_control)
+            || name == "."
+            || name == ".."
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "wrapper root must name one complete Nix store object",
+            ));
+        }
+        Ok(())
+    }
+
+    fn warn_if_old_instance(phase: &PhasePlan) {
+        let Nullable::Value(instance) = &phase.instance else {
+            return;
+        };
+        let Ok(active_key) = read_to_string(&instance.active_key) else {
+            return;
+        };
+        let active_key = active_key.trim();
+        let valid_key = active_key.len() == 24
+            && active_key
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        if valid_key && active_key != instance.key {
+            eprintln!(
+                "managed-app {}.{} warning: forwarded to old build instance {} while active build is {}",
+                phase.id, phase.entry, instance.key, active_key
+            );
         }
     }
 

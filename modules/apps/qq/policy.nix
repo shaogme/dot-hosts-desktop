@@ -2,6 +2,7 @@
   id = "qq";
   state.homeDirs = [ "Downloads" ".config/QQ" ];
   entries.app = {
+    repeatOpen.strategy = "reuse-sandbox";
     required.display = "wayland";
     required.nested = "user";
     reasons.nested = "Electron 渲染进程的 Chromium 沙箱需要嵌套用户命名空间";

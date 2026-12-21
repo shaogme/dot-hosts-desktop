@@ -1,5 +1,6 @@
 mod bootstrap;
 mod cli;
+mod repeat_open;
 mod route;
 mod startup;
 mod transfer;

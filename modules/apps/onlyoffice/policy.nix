@@ -6,6 +6,7 @@
     ".cache/onlyoffice"
   ];
   entries.app = {
+    repeatOpen.strategy = "reuse-sandbox";
     required.display = "x11";
     optional.graphics = [ "render" ];
     optional.fonts = [ "system" ];

@@ -1,6 +1,6 @@
 # Rust 运行时组件
 
-`rust/` 是托管桌面应用运行时的 Rust workspace。它为上层 NixOS 应用模块提供计划校验、宿主侧启动编排、bubblewrap 参数构造、文件授权与传递、单实例通信，以及桌面 URI Portal 客户端。Nix 包定义位于 [`modules/apps/lib/rust-runtime.nix`](../modules/apps/lib/rust-runtime.nix)，会以整个 workspace 构建运行时。
+`rust/` 是托管桌面应用运行时的 Rust workspace。它为上层 NixOS 应用模块提供计划校验、宿主侧启动编排、bubblewrap 参数构造、文件授权与传递、重复打开策略、实例通信，以及桌面 URI Portal 客户端。Nix 包定义位于 [`modules/apps/lib/rust-runtime.nix`](../modules/apps/lib/rust-runtime.nix)，会以整个 workspace 构建运行时。
 
 这些 crate 面向 Linux/Unix 桌面环境：文件描述符、Unix domain socket、Linux mount ID、设备节点和 bubblewrap 都属于运行时设计的一部分。
 
@@ -24,20 +24,20 @@ flowchart TD
     S --> B[bubblewrap]
 ```
 
-启动器的主要路径是：读取并校验计划，从计划构造轻量授权路径映射并准备文件导入，尝试单实例转发；只有成为主实例或运行非单实例入口时，才完整解析授权目录和冲突目录一次。解析得到的目录 FD 直接交给 bubblewrap builder。ChatGPT 随后按状态域 bootstrap generation 检查私有 Store；generation 和 roots 已就绪时跳过 bootstrap bubblewrap。Portal opener 是独立入口，由应用计划把它放进沙箱并通常安装为 `xdg-open`。
+启动器的主要路径是：读取并校验计划，按 `repeatOpen` 选择同构建沙箱复用、Niri 窗口激活或独立启动；再构造轻量授权路径映射并准备文件导入。复用模式成功转发时不完整解析授权目录；只有成为主实例或启动独立沙箱时，才完整解析授权目录和冲突目录一次。解析得到的目录 FD 直接交给 bubblewrap builder。ChatGPT 随后按状态域 bootstrap generation 检查私有 Store；generation 和 roots 已就绪时跳过 bootstrap bubblewrap。Portal opener 是独立入口，由应用计划把它放进沙箱并通常安装为 `xdg-open`。
 
 ## Crate 索引
 
 | Crate | 类型 | 职责 |
 | --- | --- | --- |
-| [`app-plan`](crates/app-plan) | 库 | 定义计划、挂载、授权和单实例数据类型；解析 JSON 并检查版本、字段、路径、命令及挂载来源。 |
+| [`app-plan`](crates/app-plan) | 库 | 定义计划、挂载、授权和重复打开策略类型；解析 JSON 并检查版本、字段、路径、命令及挂载来源。 |
 | [`app-safe-fs`](crates/app-safe-fs) | 库 | 以目录文件描述符逐段打开路径，拒绝符号链接和非规范路径；检查文件身份、owner、mode 和 mount ID；在一次授权解析中缓存等价目录树快照；解析授权目录、图形设备 sysfs 路径和 Xauthority。 |
 | [`app-transfer`](crates/app-transfer) | 库 | 将 argv 中的路径和 URI 映射到授权路径；通过文件选择器导入文件，或把私有 HOME 中的单文件显式导出到宿主 HOME。 |
 | [`app-instance-protocol`](crates/app-instance-protocol) | 库 | 定义单实例请求与 runner bridge 协议、长度前缀帧、Unix socket 和文件描述符传递。 |
-| [`app-instance-host`](crates/app-instance-host) | 库 | 管理每用户单实例目录、锁、请求/bridge socket、请求校验和导入 inbox；将获准的请求转发给 runner。 |
+| [`app-instance-host`](crates/app-instance-host) | 库 | 管理每用户实例目录、锁、请求/bridge socket、请求校验、导入 inbox 和运行期间的 Nix GC roots；将获准的请求转发给 runner。 |
 | [`app-instance-runner`](crates/app-instance-runner) | 库 + 二进制 | 在沙箱内启动主应用，接收并启动转发命令，回收子进程，并在主应用和转发进程结束后返回主应用状态。 |
 | [`app-sandbox`](crates/app-sandbox) | 库 | 将阶段计划和已打开的描述符转换成 bubblewrap 参数；准备隔离命名空间、环境、挂载、设备、生成文件及可选 seccomp filter。 |
-| [`app-launcher`](crates/app-launcher) | 库 + 二进制 | 宿主侧总入口：协调计划、用户目录、路由组、transfer、单实例、bootstrap、D-Bus proxy 和 bubblewrap 生命周期。 |
+| [`app-launcher`](crates/app-launcher) | 库 + 二进制 | 宿主侧总入口：协调计划、用户目录、路由组、transfer、重复打开策略、bootstrap、D-Bus proxy 和 bubblewrap 生命周期。 |
 | [`xdg-open-portal`](crates/xdg-open-portal) | 库 + 二进制 | 将 URI 交给桌面 `OpenURI` Portal；将本地常规文件或目录的文件描述符交给 `OpenFile` Portal。 |
 
 主要依赖方向如下：`app-launcher` 组合多个库；`app-sandbox`、`app-instance-host` 和 `app-transfer` 复用 `app-safe-fs` / `app-plan`；runner 只依赖协议库。`xdg-open-portal` 单独依赖 serde 与 zbus。
@@ -61,10 +61,10 @@ cargo test --workspace
 ### `app-launcher`
 
 ```text
-app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --selector SELECTOR -- [ARG ...]
+app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --selector SELECTOR --wrapper-root STORE-PATH [--niri NIRI] -- [ARG ...]
 ```
 
-四个路径参数都必须提供且不能重复。`--` 之后的参数作为应用 argv 处理。Nix 包装脚本会传入 JSON 计划、bubblewrap、`xdg-dbus-proxy` 和文件选择器路径；日常使用通常通过生成的应用 launcher，而不是直接调用此命令。
+五个必需路径参数都必须提供且不能重复；`--niri` 只由 `activate-window` wrapper 提供。`--wrapper-root` 是当前 wrapper 的真实 Nix store 对象路径，用于主实例运行时建立 GC root。`--` 之后的参数作为应用 argv 处理。Nix 包装脚本会传入 JSON 计划、bubblewrap、`xdg-dbus-proxy`、文件选择器和实际选定的 Niri 二进制路径；日常使用通常通过生成的应用 launcher，而不是直接调用此命令。
 
 对于名为 `app` 的入口，单独传入 `--app-import` 会打开文件选择器并导入一个文件；单独传入 `--app-export` 会通过终端提示把私有 HOME 中的一个文件复制到宿主 HOME。其他参数交由计划中的应用命令处理。
 
@@ -86,17 +86,17 @@ xdg-open URI|FILE [URI|FILE ...]
 
 ## 计划 JSON
 
-计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `3`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。旧版计划会被当前 validator 拒绝。
+计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `4`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。v3 及更早版本计划会被当前 validator 拒绝。
 
 `run` 还必须提供以下策略字段（即使内容为空，也不能省略）：
 
 ```text
-enabled, singleInstance, required, selected, permissions, reasons, grants,
+enabled, repeatOpen, required, selected, permissions, reasons, grants,
 deny, gamepad, schemes, transfers, bypassGid, homeDirs, services,
 aliasCommands, packageEnvironment, instance, seccomp, conflictGrants
 ```
 
-`enabled` 必须为 `true`。`singleInstance` 必须与 `instance` 是否为非空对象一致。单实例配置包含绝对路径 `runner`、24 位小写十六进制 `key` 和非空的 `commands` allowlist；主命令与别名命令都必须在 allowlist 中。bootstrap 必须提供 `permissions`、`grants`、`services`、`generation` 与 `roots`，并且不接受 run 专属字段。`generation` 是 64 位小写 SHA-256；`roots` 是按字典序排列且不重复的完整 `/nix/store/<对象>` 路径集合。
+`enabled` 必须为 `true`。`repeatOpen.strategy` 是 `reuse-sandbox`、`activate-window` 或 `independent`；仅 `activate-window` 接受非空且去重的 `windowAppIds`。只有 `reuse-sandbox` 的 `instance` 为非空对象，其中包含绝对路径 `runner`、24 位小写 SHA-256 前缀 `key`、完整 `commands` allowlist、当前 key 文件路径、`nix-store` 可执行路径和按字典序排列且去重的 `runtimeRoots`。validator 会从规范化 JSON 重新计算 key，排除单次 `command`、`instance` 本身和诊断计数，并纳入所有允许命令及 runtime roots。桌面启动器和命令别名因此可使用相同构建身份。bootstrap 必须提供 `permissions`、`grants`、`services`、`generation` 与 `roots`，并且不接受 run 专属字段。`generation` 是 64 位小写 SHA-256；`roots` 是按字典序排列且不重复的完整 `/nix/store/<对象>` 路径集合。
 
 `enabledEntryCount` 是可选的诊断元数据，记录 Nix 评估时启用的入口总数，不参与授权判断。设置 `APP_LAUNCHER_TIMING=1` 会让 launcher 在 stderr 输出单行 `managed-app-timing` 记录，包含单调时钟测得的 transfer/forward、授权解析、bootstrap 和 bubblewrap 构造/启动耗时，以及启用入口数、目录快照数和快照条目数。成功转发的请求也会输出记录，其授权和 bubblewrap 阶段耗时为零。
 
@@ -145,7 +145,7 @@ aliasCommands, packageEnvironment, instance, seccomp, conflictGrants
 - 应用环境通过 `--clearenv` 重建。X11 模式会查找当前 display 对应的本地 `MIT-MAGIC-COOKIE-1` 记录，并生成只含所需 cookie 的沙箱 Xauthority 数据。
 - 图形设备挂载会核对字符设备 major/minor 与 `/sys/devices` 下的 sysfs 目标，只构造对应设备及必要 PCI/driver 路径。
 - D-Bus 服务规则非空时，launcher 启动 `xdg-dbus-proxy`，在独立的 0700 runtime 子目录提供代理 socket；沙箱挂载该 socket。
-- transfer 的路径改写只使用计划生成的轻量映射表，不遍历授权目录。单实例调用先准备改写参数和导入文件并尝试转发；成功转发不进行完整授权解析。主实例取得锁后完整解析一次，普通入口在启动前解析一次；builder 只消费这轮返回的授权 FD 和身份。
+- transfer 的路径改写只使用计划生成的轻量映射表，不遍历授权目录。`reuse-sandbox` 调用先准备改写参数和导入文件并尝试转发；成功转发不进行完整授权解析。主实例取得锁后完整解析一次，其它策略在启动前解析一次；builder 只消费这轮返回的授权 FD 和身份。
 - 等价冲突源在一次解析中只递归扫描一次目录树，快照缓存不会跨启动保留。主实例授权失败时会释放锁、移除 socket，并清空本次导入 inbox。
 
 ### 启动计时
@@ -159,9 +159,15 @@ aliasCommands, packageEnvironment, instance, seccomp, conflictGrants
 - 导出只接受私有 HOME 内 link count 为 1 的常规文件。目标必须位于宿主 HOME；写入临时文件后 fsync，并以不覆盖既有文件的 rename 提交。
 - chooser 进程清空继承环境，只保留图形会话等显式白名单变量；敏感变量不会被传入。
 
-### 单实例通信
+### `reuse-sandbox` 实例通信
 
-实例状态位于 `$XDG_RUNTIME_DIR/managed-apps/<key>`，目录要求当前用户拥有且权限为 0700。host 使用锁区分主实例和转发端，通过 UID peer credentials 验证 socket 对端，并按计划 allowlist 验证命令。请求帧使用 4 字节大端长度前缀和 JSON payload，最大 1 MiB；argv 以 Base64 保留非 UTF-8 Unix 字节，但拒绝控制字节；最多传递 32 个导入文件描述符。bridge 转发时剥离导入描述符，只发送命令与参数。导入内容被复制到单实例 inbox，并以只读文件形式挂载。
+实例状态位于 `$XDG_RUNTIME_DIR/managed-apps/<key>`，目录要求当前用户拥有且权限为 0700。key 由除 `command`、key 自身和诊断计数外的运行计划字段、所有允许命令及 runtime roots 的规范化 JSON 计算；不同权限或应用构建使用不同锁。host 使用锁区分主实例和转发端，通过 UID peer credentials 验证 socket 对端，并按计划 allowlist 验证命令。请求帧使用 4 字节大端长度前缀和 JSON payload，最大 1 MiB；argv 以 Base64 保留非 UTF-8 Unix 字节，但拒绝控制字节；最多传递 32 个导入文件描述符。bridge 转发时剥离导入描述符，只发送命令与参数。导入内容被复制到实例 inbox，并以只读文件形式挂载。
+
+主实例取得 key 锁后，在启动 bubblewrap 前用计划指定的 Nix `nix-store` 为应用运行 roots 和当前 wrapper 建立 GC roots。root 路径位于实例 runtime 目录内，实例退出时删除；若 host 异常退出，下一次取得相同 key 锁的 launcher 会清理残留 root 再创建新 root。创建失败会终止启动，避免运行中的旧 wrapper 或应用闭包被 GC。
+
+### `activate-window`
+
+无参数调用在 grant 解析和 bubblewrap 启动前，使用计划列出的精确 Niri `app_id` 查找窗口。选择顺序为当前聚焦窗口、最近 `focus_timestamp`、最小窗口 ID。成功聚焦后重新查询并验证目标仍存在且已聚焦；验证失败时重试一次，再回退为独立沙箱启动。Niri IPC 不可用、JSON 无效或没有匹配窗口也会诊断后独立启动。每个 app entry 使用短期 runtime 锁，并在启动新沙箱后有界等待匹配窗口出现，以降低并发重复启动。带 URI、文件或其它 argv 的调用总是启动独立沙箱。
 
 协议版本、限制和错误定义见 [`app-instance-protocol`](crates/app-instance-protocol)。host 与 runner 通过一字节确认值（`0` 拒绝、`1` 接受）协调请求。
 
@@ -179,6 +185,7 @@ bootstrap 成功后，launcher 在私有 Store 的 `nix/var/nix/gcroots` 中为 
 
 - [workspace 清单](Cargo.toml) 与 [锁文件](Cargo.lock)
 - [应用启动编排](crates/app-launcher/src/startup.rs)
+- [重复打开与 Niri 窗口选择](crates/app-launcher/src/repeat_open.rs)
 - [bubblewrap 参数构造](crates/app-sandbox/src/builder.rs)
 - [文件路径与授权检查](crates/app-safe-fs/src/path.rs)、[授权冲突处理](crates/app-safe-fs/src/grant.rs)
 - [参数重写](crates/app-transfer/src/rewrite.rs)、[导入与导出](crates/app-transfer/src/transfer.rs)

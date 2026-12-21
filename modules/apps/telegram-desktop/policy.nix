@@ -5,6 +5,7 @@
     ".local/share/TelegramDesktop"
   ];
   entries.app = {
+    repeatOpen.strategy = "reuse-sandbox";
     required.display = "wayland";
     required.network = "host";
     optional.graphics = [ "render" ];
