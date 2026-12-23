@@ -15,10 +15,19 @@ let
     nested = [ "user" ];
     portal = [ "desktop" ];
     xdgOpen = [ "host" ];
-    dbus = [ "firefox" "firefox-developer-edition" ];
+    dbus = [
+      "firefox"
+      "firefox-developer-edition"
+    ];
     notifications = [ "notify" ];
     tray = [ "status-notifier" ];
-    inputMethod = [ "fcitx" "ibus" "fcitx-ibus" "fcitx-xim" "wayland-text-v3" ];
+    inputMethod = [
+      "fcitx"
+      "ibus"
+      "fcitx-ibus"
+      "fcitx-xim"
+      "wayland-text-v3"
+    ];
     seccomp = [ "development" ];
     cgroup = [ "read" ];
     kvm = [ "device" ];
@@ -103,7 +112,13 @@ let
   selection = mapAttrs (_: values: nullable (types.enum values)) dimensions;
   repeatOpen = types.submodule {
     options = {
-      strategy = option (types.enum [ "reuse-sandbox" "activate-window" "independent" ]);
+      strategy = option (
+        types.enum [
+          "reuse-sandbox"
+          "activate-window"
+          "independent"
+        ]
+      );
       windowAppIds = nullable (types.listOf name);
     };
   };
@@ -111,6 +126,7 @@ let
     options = selection // {
       enable = nullable types.bool;
       grants = default (types.attrsOf grant) { };
+      fileManager = nullable (types.enum [ "yazi" ]);
     };
   };
   budget = types.submodule {
@@ -158,12 +174,30 @@ let
         }).config;
     in
     assert p.id == id && p.entries ? app && all safeName (attrNames p.entries);
-    assert attrNames p.entries == (if id == "chatgpt" then [ "app" "container" "shell" "vm" ]
-      else if id == "steam" then [ "app" "steam-run" ] else [ "app" ]);
-    assert all (spec:
-      let ids = spec.repeatOpen.windowAppIds or null;
-      in if spec.repeatOpen.strategy == "activate-window" then
-        builtins.isList ids && ids != [] && length (unique ids) == length ids
+    assert
+      attrNames p.entries == (
+        if id == "chatgpt" then
+          [
+            "app"
+            "container"
+            "shell"
+            "vm"
+          ]
+        else if id == "steam" then
+          [
+            "app"
+            "steam-run"
+          ]
+        else
+          [ "app" ]
+      );
+    assert all (
+      spec:
+      let
+        ids = spec.repeatOpen.windowAppIds or null;
+      in
+      if spec.repeatOpen.strategy == "activate-window" then
+        builtins.isList ids && ids != [ ] && length (unique ids) == length ids
       else
         ids == null
     ) (attrValues p.entries);
@@ -223,11 +257,12 @@ let
             };
           grants = mapAttrs resolveFile (cfg.grants or { });
           paths = mapAttrsToList (_: g: "${g.base}/${g.path}") grants;
-          targets = mapAttrsToList (label: g:
-            if g.target.home == null then "grants/${label}" else "HOME/${g.target.home}"
+          targets = mapAttrsToList (
+            label: g: if g.target.home == null then "grants/${label}" else "HOME/${g.target.home}"
           ) grants;
           requested = cfg.enable or null;
           enabled = if requested == null then !spec.optIn else requested;
+          fileManager = cfg.fileManager or null;
         in
         assert enabled || (spec.optIn && selected == { } && grants == { });
         assert all (k: elem selected.${k} (optional.${k} or [ ]) && !(hasAttr k required)) (
@@ -235,8 +270,16 @@ let
         );
         assert !enabled || all (k: !(elem k deny)) (attrNames permissions);
         assert !enabled || !(permissions ? gamepad) || (settings.gamepad or null) != null;
-        assert all (k: hasAttr k dimensions || elem k [ "enable" "grants" ]) (attrNames cfg);
-        assert all (k: safeName k && spec.optional.files.${k}.modes != []) (attrNames spec.optional.files);
+        assert all (
+          k:
+          hasAttr k dimensions
+          || elem k [
+            "enable"
+            "grants"
+            "fileManager"
+          ]
+        ) (attrNames cfg);
+        assert all (k: safeName k && spec.optional.files.${k}.modes != [ ]) (attrNames spec.optional.files);
         assert all (k: hasAttr k reasons) (
           attrNames (required // optional) ++ map (k: "files.${k}") (attrNames spec.optional.files)
         );
@@ -255,37 +298,56 @@ let
             reasons
             grants
             deny
+            fileManager
             ;
           inherit (spec) schemes;
           repeatOpen = {
             inherit (spec.repeatOpen) strategy;
-          } // optionalAttrs (spec.repeatOpen.strategy == "activate-window") {
+          }
+          // optionalAttrs (spec.repeatOpen.strategy == "activate-window") {
             windowAppIds = spec.repeatOpen.windowAppIds;
           };
           gamepad = if permissions ? gamepad then settings.gamepad else null;
-          transfers = filter (purpose: hasAttr purpose spec.optional.files && !(elem "files" deny || elem "files.${purpose}" deny)) [ "import" "export" ];
+          transfers =
+            filter
+              (
+                purpose: hasAttr purpose spec.optional.files && !(elem "files" deny || elem "files.${purpose}" deny)
+              )
+              [
+                "import"
+                "export"
+              ];
           bypassGid = if permissions ? route then settings.bypassGid else null;
           homeDirs = policy.state.homeDirs;
         };
       resolved = mapAttrs resolve policy.entries;
     in
-    assert all safeName (attrNames (settings.roots or {}));
+    assert all safeName (attrNames (settings.roots or { }));
     assert all (k: hasAttr k policy.entries) (attrNames entries);
     assert id != "chatgpt" || resolved.app.grants == resolved.shell.grants;
     builtins.deepSeq resolved (filterAttrs (_: v: v.enabled) resolved);
 in
 {
-  inherit load compile overlap safeName;
+  inherit
+    load
+    compile
+    overlap
+    safeName
+    ;
   entriesOption =
     id:
     default (types.submodule {
       options = mapAttrs (_: _: default entry { }) (load id).entries;
     }) { };
   systemOptions = {
-    gamepad = nullable (types.submodule { options = {
-      event = option (types.strMatching "event[0-9]+");
-      serial = option (types.strMatching "[A-Za-z0-9_+.-]+");
-    }; });
+    gamepad = nullable (
+      types.submodule {
+        options = {
+          event = option (types.strMatching "event[0-9]+");
+          serial = option (types.strMatching "[A-Za-z0-9_+.-]+");
+        };
+      }
+    );
     roots = default (types.attrsOf (types.addCheck types.str rootPath)) { };
     devices = default (types.attrsOf (types.strMatching "[0-9]+:[0-9]+")) { };
     deny = default (types.listOf (types.enum (attrNames dimensions ++ [ "files" ]))) [ ];

@@ -1,4 +1,6 @@
-{ pkgs ? import <nixpkgs> { config.allowUnfree = true; } }:
+{
+  pkgs ? import <nixpkgs> { config.allowUnfree = true; },
+}:
 let
   inherit (pkgs) lib;
   trayProbePython = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.dbus-next ]);
@@ -36,11 +38,17 @@ let
     fi
     exit 2
   '';
-  probe = id: entries: extraSettings:
+  probe =
+    id: entries: extraSettings:
     let
-      settings = { inherit entries; bypassGid = 1992; niriPackage = niriMock;
-        roots.disk = "/mnt/disk"; devices.disk = "254:99";
-      } // extraSettings;
+      settings = {
+        inherit entries;
+        bypassGid = 1992;
+        niriPackage = niriMock;
+        roots.disk = "/mnt/disk";
+        devices.disk = "254:99";
+      }
+      // extraSettings;
       package = import (../modules/apps + "/${id}/package.nix") { inherit pkgs settings; };
       test = pkgs.writeShellScript "${id}-probe" ''
         set -eu
@@ -86,7 +94,8 @@ let
           fi
         ''}
       '';
-    in (import ../modules/apps/lib/managed.nix {
+    in
+    (import ../modules/apps/lib/managed.nix {
       inherit pkgs lib id;
       inherit (package) fhs;
       inherit settings;
@@ -94,6 +103,77 @@ let
       cwd = "/home/app";
       inherit selector;
     }).launcher;
+  yaziProbe = pkgs.writeShellScriptBin "yazi" ''
+    set -eu
+    test -t 0 && test -t 1 && test -t 2
+    case ":$PATH:" in *:/run/app-bin:*) ;; *) exit 1 ;; esac
+    case ":$PATH:" in *:/run/app-tools:*) ;; *) exit 1 ;; esac
+    test "$XDG_CONFIG_HOME" = /run
+    test -f "$XDG_CONFIG_HOME/yazi/yazi.toml"
+    config_text="$(<"$XDG_CONFIG_HOME/yazi/yazi.toml")"
+    {
+      echo tty-stdin
+      echo tty-stdout
+      echo tty-stderr
+      if test -x /run/app-bin/xdg-open; then
+        case "$config_text" in *xdg-open*) ;; *) exit 1 ;; esac
+        echo portal=yes
+      else
+        test ! -e /run/app-bin/xdg-open
+        case "$config_text" in *xdg-open*) exit 1 ;; esac
+        echo portal=no
+      fi
+      for argument in "$@"; do echo "arg=$argument"; done
+      test "$(cat "$1")" = fixture
+    } > "$HOME/yazi-result"
+  '';
+  yaziProbeConfig =
+    portalOpen:
+    pkgs.runCommand "yazi-vm-config" { } ''
+      mkdir -p "$out"
+      if ${if portalOpen then "true" else "false"}; then
+        printf '%s\n' 'open = "xdg-open %s1"' > "$out/yazi.toml"
+      else
+        printf '%s\n' 'edit = "hx %s"' > "$out/yazi.toml"
+      fi
+    '';
+  fileManagerProbe =
+    probe "clash-verge"
+      {
+        app.fileManager = "yazi";
+        app.grants.input = {
+          purpose = "import";
+          mode = "ro";
+          source.home = "Yazi input/document.txt";
+          reason = "Yazi VM test";
+        };
+      }
+      {
+        fileManager.yazi = {
+          package = yaziProbe;
+          runtimePackages = [ pkgs.coreutils ];
+          configFor = portalOpen: yaziProbeConfig portalOpen;
+        };
+      };
+  portalFileManagerProbe =
+    probe "clash-verge"
+      {
+        app.fileManager = "yazi";
+        app.xdgOpen = "host";
+        app.grants.input = {
+          purpose = "import";
+          mode = "ro";
+          source.home = "Yazi input/document.txt";
+          reason = "Yazi VM test";
+        };
+      }
+      {
+        fileManager.yazi = {
+          package = yaziProbe;
+          runtimePackages = [ pkgs.coreutils ];
+          configFor = portalOpen: yaziProbeConfig portalOpen;
+        };
+      };
   v = probe "v2rayn" { app.route = "bypass"; } { };
   vTray = probe "v2rayn" {
     app.route = "bypass";
@@ -101,360 +181,477 @@ let
   } { };
   c = probe "clash-verge" { app.route = "bypass"; } { };
   activation = probe "clash-verge" { app.route = "bypass"; } { niriPackage = niriMock; };
-  editor = probe "vscode" { app.grants.repo = {
-    purpose = "project"; mode = "rw"; source.home = "开发 工作"; reason = "VM test";
-  }; } { };
+  editor = probe "vscode" {
+    app.grants.repo = {
+      purpose = "project";
+      mode = "rw";
+      source.home = "开发 工作";
+      reason = "VM test";
+    };
+  } { };
   portalApp = probe "clash-verge" { app.xdgOpen = "host"; } { };
-  file = probe "clash-verge" { app.grants.input = {
-    purpose = "import"; mode = "ro"; source.home = "单个 文件"; reason = "VM test";
-  }; } { };
-  disk = probe "vscode" { app.grants.repo = {
-    purpose = "project"; mode = "rw"; source = { root = "disk"; relative = "dev"; }; reason = "detached disk";
-  }; } { };
-  archive = probe "peazip" { app.grants.out = {
-    purpose = "output"; mode = "rw"; source.home = "Output"; reason = "extract";
-  }; } { };
+  file = probe "clash-verge" {
+    app.grants.input = {
+      purpose = "import";
+      mode = "ro";
+      source.home = "单个 文件";
+      reason = "VM test";
+    };
+  } { };
+  disk = probe "vscode" {
+    app.grants.repo = {
+      purpose = "project";
+      mode = "rw";
+      source = {
+        root = "disk";
+        relative = "dev";
+      };
+      reason = "detached disk";
+    };
+  } { };
+  archive = probe "peazip" {
+    app.grants.out = {
+      purpose = "output";
+      mode = "rw";
+      source.home = "Output";
+      reason = "extract";
+    };
+  } { };
   office = probe "onlyoffice" {
     app.inputMethod = "fcitx-ibus";
     app.fonts = "system";
     app.grants.work = {
-      purpose = "work"; mode = "rw"; source.home = "Work"; reason = "save";
+      purpose = "work";
+      mode = "rw";
+      source.home = "Work";
+      reason = "save";
     };
   } { fontPackages = [ pkgs.noto-fonts-cjk-serif ]; };
-  downloads = probe "telegram-desktop" {
-    app.xdgOpen = "host";
-    app.grants.downloads = {
-      purpose = "download";
-      mode = "rw";
-      target.home = "Downloads";
-      source = { root = "data"; relative = "downloads/telegram-desktop"; };
-      reason = "downloads target VM test";
-    };
-    app.grants.shared = {
-      purpose = "shared";
-      mode = "ro";
-      share = "outgoing-files";
-      source = { root = "data"; relative = "files"; };
-      reason = "shared file VM test";
-    };
-  } {
-    roots = { data = "/data"; };
-    globalActive.other.app = {
-      domain = "other-domain";
-      grants.peer = {
-        base = "/data";
-        path = "files";
-        kind = "directory";
-        device = null;
-        mode = "ro";
-        purpose = "shared";
-        reason = "VM conflict fixture";
-        target.home = null;
-        share = "outgoing-files";
+  downloads =
+    probe "telegram-desktop"
+      {
+        app.xdgOpen = "host";
+        app.grants.downloads = {
+          purpose = "download";
+          mode = "rw";
+          target.home = "Downloads";
+          source = {
+            root = "data";
+            relative = "downloads/telegram-desktop";
+          };
+          reason = "downloads target VM test";
+        };
+        app.grants.shared = {
+          purpose = "shared";
+          mode = "ro";
+          share = "outgoing-files";
+          source = {
+            root = "data";
+            relative = "files";
+          };
+          reason = "shared file VM test";
+        };
+      }
+      {
+        roots = {
+          data = "/data";
+        };
+        globalActive.other.app = {
+          domain = "other-domain";
+          grants.peer = {
+            base = "/data";
+            path = "files";
+            kind = "directory";
+            device = null;
+            mode = "ro";
+            purpose = "shared";
+            reason = "VM conflict fixture";
+            target.home = null;
+            share = "outgoing-files";
+          };
+        };
       };
-    };
-  };
   wechatWayland = probe "wechat" {
     app.inputMethod = "wayland-text-v3";
   } { };
   wineTrayProbePython = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.xlib ]);
-  overlapping = probe "clash-verge" { app.grants.local = {
-    purpose = "import"; mode = "ro"; source.home = "Overlap/first"; reason = "VM test";
-  }; } {
-    globalActive.other.app = {
-      domain = "other-domain";
-      grants.remote = {
-        base = "HOME"; path = "Overlap/second"; kind = "file"; device = null;
-        mode = "rw"; share = null;
-        purpose = "project"; reason = "VM conflict fixture"; target.home = null;
+  overlapping =
+    probe "clash-verge"
+      {
+        app.grants.local = {
+          purpose = "import";
+          mode = "ro";
+          source.home = "Overlap/first";
+          reason = "VM test";
+        };
+      }
+      {
+        globalActive.other.app = {
+          domain = "other-domain";
+          grants.remote = {
+            base = "HOME";
+            path = "Overlap/second";
+            kind = "file";
+            device = null;
+            mode = "rw";
+            share = null;
+            purpose = "project";
+            reason = "VM conflict fixture";
+            target.home = null;
+          };
+        };
       };
-    };
-  };
   check = pkgs.writeShellScript "test-managed-apps" ''
-    set -eux
-    grep -F '/bin/app-launcher' "$(readlink -f ${v}/bin/v2rayn)"
-    cd "$HOME"
-    mkdir -p "$HOME/.config"
-    export DISPLAY=:88 XAUTHORITY=$XDG_RUNTIME_DIR/auth WAYLAND_DISPLAY=wayland-0
-    export SSH_AUTH_SOCK=/secret HTTP_PROXY=http://127.0.0.1:1
-    xauth add :88 . "$(od -An -N16 -tx1 /dev/urandom|tr -d ' \n')"
-    Xvfb :88 -auth "$XAUTHORITY" -screen 0 1280x900x24 >x.log 2>&1 &
-    printf '%s\n' 'xwayland enable' 'input * {' '  xkb_layout us' '}' >sway.conf
-    rm -f "$XDG_RUNTIME_DIR/wayland-0" "$XDG_RUNTIME_DIR/wayland-0.lock"
-    SWAY_RUNTIME_DIR="$XDG_RUNTIME_DIR" WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 \
-      WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway --unsupported-gpu -c sway.conf >sway.log 2>&1 &
-    for i in {1..100}; do
-      if find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print -quit | grep -q . && test -S /tmp/.X11-unix/X88; then break; fi
-      sleep .2
-    done
-    wayland_socket="$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print -quit)"
-    test -n "$wayland_socket" || { cat sway.log; ps -u "$(id -u)" -o pid,args; exit 1; }
-    export WAYLAND_DISPLAY="''${wayland_socket##*/}"
-    ${wechatWayland}/bin/wechat wayland
-    mkdir Downloads 下载 Work Output Overlap
-    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-    mkdir -p "$HOME/.sandboxes/clash-verge"
-    echo 'private app file' >"$HOME/.sandboxes/clash-verge/portal-source"
-    mkdir "$HOME/.sandboxes/clash-verge/portal-directory"
-    ${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} \
-      ${downloads}/bin/telegram-desktop "$HOME/portal.log" >portal-mock.log 2>&1 &
-    portal_pid=$!
-    trap 'kill "$portal_pid" 2>/dev/null || true; wait "$portal_pid" 2>/dev/null || true' EXIT
-    for i in {1..100}; do
-      if test -e portal.log.ready; then break; fi
-      sleep .1
-    done
-    test -e portal.log.ready || { cat portal-mock.log; exit 1; }
-    ${portalApp}/bin/clash-verge portal-help >portal-help.log
-    grep -Fx 'Usage: xdg-open URI|FILE [URI|FILE ...]' portal-help.log
-    if ${portalApp}/bin/clash-verge portal-empty >portal-empty.log 2>&1; then exit 1; fi
-    grep -F 'xdg-open: expected at least one URI or file path' portal-empty.log
-    if ${portalApp}/bin/clash-verge portal-separator-empty >portal-separator-empty.log 2>&1; then exit 1; fi
-    grep -F 'xdg-open: expected at least one URI or file path' portal-separator-empty.log
-    ${portalApp}/bin/clash-verge portal-uri
-    grep -Fx 'URI mailto:portal-probe@example.invalid' portal.log
-    ${portalApp}/bin/clash-verge portal-file
-    grep -Fx 'FILE file:///run/user/1234/doc/xdg-open-test/received.txt' portal.log
-    test "$(cat "$HOME/.sandboxes/telegram-desktop/portal-received")" = 'private app file'
-    ${portalApp}/bin/clash-verge portal-localhost
-    ${portalApp}/bin/clash-verge portal-directory
-    grep -Fx 'DIRECTORY' portal.log
-    if ${portalApp}/bin/clash-verge portal-stop >portal-stop.log 2>&1; then exit 1; fi
-    grep -Fx 'URI mailto:first-error-probe@example.invalid' portal.log
-    if grep -F 'URI mailto:should-not-open@example.invalid' portal.log; then exit 1; fi
-    kill "$portal_pid"
-    wait "$portal_pid" || true
-    trap - EXIT
-    ${trayProbePython}/bin/python3 \
-      ${./status-notifier-watcher.py} >watcher.log 2>&1 &
-    watcher_pid=$!
-    trap 'kill "$watcher_pid" 2>/dev/null || true; wait "$watcher_pid" 2>/dev/null || true' EXIT
-    for i in {1..100}; do
-      if test -e watcher.ready; then break; fi
-      sleep .1
-    done
-    test -e watcher.ready || { cat watcher.log; exit 1; }
-    systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
-    systemctl --user start wine-sni-bridge.service
-    systemctl --user is-active wine-sni-bridge.service
-    for i in {1..50}; do
-      if journalctl --user -u wine-sni-bridge.service --no-pager | grep -q 'watcher_ready'; then break; fi
-      sleep .1
-    done
-    journalctl --user -u wine-sni-bridge.service --no-pager | grep 'watcher_ready'
-    ${wineTrayProbePython}/bin/python3 ${./status-notifier-xembed-probe.py}
-    for i in {1..50}; do
-      if test -f watcher.registered && grep -Eq '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered; then break; fi
-      sleep .1
-    done
-    grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
-    systemctl --user stop wine-sni-bridge.service
-    ${pkgs.bash}/bin/bash -x ${vTray}/bin/v2rayn tray
-    for i in {1..50}; do
-      if test -e watcher.registered; then break; fi
-      sleep .1
-    done
-    grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
-    kill "$watcher_pid"
-    wait "$watcher_pid" || true
-    trap - EXIT
-    ${archive}/bin/peazip archive
-    grep compressed Output/sample
-    ${office}/bin/onlyoffice office
-    grep saved Work/document
-    for ns in user mnt pid ipc uts net; do readlink /proc/self/ns/$ns; done > host-ns
-    printf '%s\n' '[{"id":7,"app_id":"clash-verge","is_focused":false,"focus_timestamp":{"secs":2,"nanos":3}},{"id":8,"app_id":"clash-verge-rev","is_focused":false,"focus_timestamp":{"secs":4,"nanos":1}}]' >/tmp/niri-windows.json
-    : >/tmp/niri-focus.log
-    ${activation}/bin/clash-verge
-    test "$(cat /tmp/niri-focus.log)" = 8
-    ${activation}/bin/clash-verge repeat-open-argument preserved
-    test "$(cat /tmp/niri-focus.log)" = 8
-    test "$(cat .sandboxes/clash-verge/repeat-open-argument)" = preserved
-    echo fixture >Downloads/marker
-    touch 下载/marker
-    exec 9<Downloads/marker
-    for bin in ${v}/bin/v2rayn ${c}/bin/clash-verge; do
-      "$bin" first $(sed 's/:/%3A/g' host-ns)
-      "$bin" again
-      "$bin" forward >core.log 2>&1 &
-      pid=$!
-      ${pkgs.python3}/bin/python3 -c '
-import socket, time
-for _ in range(100):
-    try:
-        with socket.create_connection(("127.0.0.1", 18080), 0.1):
-            break
-    except OSError:
-        time.sleep(0.1)
-else:
-    raise SystemExit("local proxy did not listen")
-'
-      for attempt in {1..30}; do
-        if curl --silent --show-error --noproxy "" -x http://127.0.0.1:18080 --max-time 2 http://192.0.2.44:18081/subscription | grep -q fixture; then
-          break
+        set -eux
+        grep -F '/bin/app-launcher' "$(readlink -f ${v}/bin/v2rayn)"
+        cd "$HOME"
+        mkdir -p "$HOME/.config"
+        mkdir -p 'Yazi input'
+        echo fixture >'Yazi input/document.txt'
+        export DISPLAY=:88 XAUTHORITY=$XDG_RUNTIME_DIR/auth WAYLAND_DISPLAY=wayland-0
+        export SSH_AUTH_SOCK=/secret HTTP_PROXY=http://127.0.0.1:1
+        xauth add :88 . "$(od -An -N16 -tx1 /dev/urandom|tr -d ' \n')"
+        Xvfb :88 -auth "$XAUTHORITY" -screen 0 1280x900x24 >x.log 2>&1 &
+        printf '%s\n' 'xwayland enable' 'input * {' '  xkb_layout us' '}' >sway.conf
+        rm -f "$XDG_RUNTIME_DIR/wayland-0" "$XDG_RUNTIME_DIR/wayland-0.lock"
+        SWAY_RUNTIME_DIR="$XDG_RUNTIME_DIR" WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 \
+          WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway --unsupported-gpu -c sway.conf >sway.log 2>&1 &
+        for i in {1..100}; do
+          if find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print -quit | grep -q . && test -S /tmp/.X11-unix/X88; then break; fi
+          sleep .2
+        done
+        wayland_socket="$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print -quit)"
+        test -n "$wayland_socket" || { cat sway.log; ps -u "$(id -u)" -o pid,args; exit 1; }
+        export WAYLAND_DISPLAY="''${wayland_socket##*/}"
+        ${wechatWayland}/bin/wechat wayland
+        mkdir Downloads 下载 Work Output Overlap
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        if ! script -q -e -c '${fileManagerProbe}/bin/clash-verge-file-manager "$HOME/Yazi input/document.txt"' /dev/null >yazi-launch.log 2>&1; then
+          cat yazi-launch.log
+          exit 1
         fi
-        if [ "$attempt" = 30 ]; then cat core.log; exit 1; fi
-        sleep .2
-      done
-      if [ "$bin" = "${c}/bin/clash-verge" ]; then
-        echo 'forwarded import' >instance-import-source
-        "$bin" "$PWD/instance-import-source"
-        for i in {1..50}; do
-          if test -e .sandboxes/clash-verge/portal-received; then break; fi
+        grep -Fx 'tty-stdin' .sandboxes/clash-verge/yazi-result
+        grep -Fx 'tty-stdout' .sandboxes/clash-verge/yazi-result
+        grep -Fx 'tty-stderr' .sandboxes/clash-verge/yazi-result
+        grep -Fx 'portal=no' .sandboxes/clash-verge/yazi-result
+        grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/yazi-result
+        if ! script -q -e -c '${portalFileManagerProbe}/bin/clash-verge-file-manager "$HOME/Yazi input/document.txt"' /dev/null >yazi-portal-launch.log 2>&1; then
+          cat yazi-portal-launch.log
+          exit 1
+        fi
+        grep -Fx 'portal=yes' .sandboxes/clash-verge/yazi-result
+        grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/yazi-result
+        mkdir -p "$HOME/.sandboxes/clash-verge"
+        echo 'private app file' >"$HOME/.sandboxes/clash-verge/portal-source"
+        mkdir "$HOME/.sandboxes/clash-verge/portal-directory"
+        ${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} \
+          ${downloads}/bin/telegram-desktop "$HOME/portal.log" >portal-mock.log 2>&1 &
+        portal_pid=$!
+        trap 'kill "$portal_pid" 2>/dev/null || true; wait "$portal_pid" 2>/dev/null || true' EXIT
+        for i in {1..100}; do
+          if test -e portal.log.ready; then break; fi
           sleep .1
         done
-        test "$(cat .sandboxes/clash-verge/portal-received)" = 'forwarded import'
-      fi
-      kill "$pid"
-      wait "$pid" || true
-    done
-    reject() { if "$@"; then exit 1; fi; }
-    reject ${disk}/bin/vscode write
-    test ! -e /mnt/disk/dev/written
-    reject ${file}/bin/clash-verge read
-    test ! -e "单个 文件"
-    ln -s Downloads/marker "单个 文件"
-    reject ${file}/bin/clash-verge read
-    rm "单个 文件"
-    mkdir "单个 文件"
-    reject ${file}/bin/clash-verge read
-    rmdir "单个 文件"
-    echo fixture >"单个 文件"
-    WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ${file}/bin/clash-verge read "file://$HOME/单个%20文件"
-    reject ${file}/bin/clash-verge read "file://remote$HOME/单个%20文件"
-    ${file}/bin/clash-verge import "$HOME/Downloads/marker"
-    echo fixture >Overlap/first
-    ln Overlap/first Overlap/second
-    reject ${overlapping}/bin/clash-verge read 2>overlap.log
-    grep 'overlapping grants after resolution' overlap.log
-    mkdir "开发 工作"
-    ln -s "开发 工作" "开发 链接"
-    mkfifo "开发 工作/fifo"
-    reject ${editor}/bin/vscode write
-    rm "开发 工作/fifo"
-    ${editor}/bin/vscode write "$HOME/开发 工作"
-    test -f "开发 工作/written"
-    ${downloads}/bin/telegram-desktop downloads
-    test "$(cat /data/downloads/telegram-desktop/created-by-app)" = saved
-    test ! -e .sandboxes/steam-run/.steam
-    ${(import ../modules/apps/steam/package.nix { inherit pkgs; })}/bin/steam-run bash -ec 'test -s /usr/lib32/libc.so.6 && test -s /usr/lib64/libc.so.6 && test ! -d /grants && test ! -c /dev/dri/renderD128'
-    wine --version >wine.log 2>&1 || { cat wine.log; exit 1; }
-    test "$(readlink .sandboxes/wine/wineprefix/dosdevices/d:)" = /home/app/Downloads
-    test "$(readlink .sandboxes/wine/wineprefix/dosdevices/e:)" = /home/app/Games
-    test "$(readlink .sandboxes/wine/wineprefix/dosdevices/f:)" = /home/app/Wines
-    test "$(readlink .sandboxes/wine/wineprefix/dosdevices/z:)" = /
-    test ! -e .sandboxes/wine/.sandboxes
-    for i in 1 2; do
-      v2rayn >v.log 2>&1 &
-      vp=$!
-      clash-verge >c.log 2>&1 &
-      cp=$!
-      for j in {1..90}; do
-        if xwininfo -root -tree | grep -q v2rayN && grep -q '新窗口创建成功' c.log; then break; fi
-        sleep 1
+        test -e portal.log.ready || { cat portal-mock.log; exit 1; }
+        ${portalApp}/bin/clash-verge portal-help >portal-help.log
+        grep -Fx 'Usage: xdg-open URI|FILE [URI|FILE ...]' portal-help.log
+        if ${portalApp}/bin/clash-verge portal-empty >portal-empty.log 2>&1; then exit 1; fi
+        grep -F 'xdg-open: expected at least one URI or file path' portal-empty.log
+        if ${portalApp}/bin/clash-verge portal-separator-empty >portal-separator-empty.log 2>&1; then exit 1; fi
+        grep -F 'xdg-open: expected at least one URI or file path' portal-separator-empty.log
+        ${portalApp}/bin/clash-verge portal-uri
+        grep -Fx 'URI mailto:portal-probe@example.invalid' portal.log
+        ${portalApp}/bin/clash-verge portal-file
+        grep -Fx 'FILE file:///run/user/1234/doc/xdg-open-test/received.txt' portal.log
+        test "$(cat "$HOME/.sandboxes/telegram-desktop/portal-received")" = 'private app file'
+        ${portalApp}/bin/clash-verge portal-localhost
+        ${portalApp}/bin/clash-verge portal-directory
+        grep -Fx 'DIRECTORY' portal.log
+        if ${portalApp}/bin/clash-verge portal-stop >portal-stop.log 2>&1; then exit 1; fi
+        grep -Fx 'URI mailto:first-error-probe@example.invalid' portal.log
+        if grep -F 'URI mailto:should-not-open@example.invalid' portal.log; then exit 1; fi
+        kill "$portal_pid"
+        wait "$portal_pid" || true
+        trap - EXIT
+        ${trayProbePython}/bin/python3 \
+          ${./status-notifier-watcher.py} >watcher.log 2>&1 &
+        watcher_pid=$!
+        trap 'kill "$watcher_pid" 2>/dev/null || true; wait "$watcher_pid" 2>/dev/null || true' EXIT
+        for i in {1..100}; do
+          if test -e watcher.ready; then break; fi
+          sleep .1
+        done
+        test -e watcher.ready || { cat watcher.log; exit 1; }
+        systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
+        systemctl --user start wine-sni-bridge.service
+        systemctl --user is-active wine-sni-bridge.service
+        for i in {1..50}; do
+          if journalctl --user -u wine-sni-bridge.service --no-pager | grep -q 'watcher_ready'; then break; fi
+          sleep .1
+        done
+        journalctl --user -u wine-sni-bridge.service --no-pager | grep 'watcher_ready'
+        ${wineTrayProbePython}/bin/python3 ${./status-notifier-xembed-probe.py}
+        for i in {1..50}; do
+          if test -f watcher.registered && grep -Eq '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered; then break; fi
+          sleep .1
+        done
+        grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
+        systemctl --user stop wine-sni-bridge.service
+        ${pkgs.bash}/bin/bash -x ${vTray}/bin/v2rayn tray
+        for i in {1..50}; do
+          if test -e watcher.registered; then break; fi
+          sleep .1
+        done
+        grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
+        kill "$watcher_pid"
+        wait "$watcher_pid" || true
+        trap - EXIT
+        ${archive}/bin/peazip archive
+        grep compressed Output/sample
+        ${office}/bin/onlyoffice office
+        grep saved Work/document
+        for ns in user mnt pid ipc uts net; do readlink /proc/self/ns/$ns; done > host-ns
+        printf '%s\n' '[{"id":7,"app_id":"clash-verge","is_focused":false,"focus_timestamp":{"secs":2,"nanos":3}},{"id":8,"app_id":"clash-verge-rev","is_focused":false,"focus_timestamp":{"secs":4,"nanos":1}}]' >/tmp/niri-windows.json
+        : >/tmp/niri-focus.log
+        ${activation}/bin/clash-verge
+        test "$(cat /tmp/niri-focus.log)" = 8
+        ${activation}/bin/clash-verge repeat-open-argument preserved
+        test "$(cat /tmp/niri-focus.log)" = 8
+        test "$(cat .sandboxes/clash-verge/repeat-open-argument)" = preserved
+        echo fixture >Downloads/marker
+        touch 下载/marker
+        exec 9<Downloads/marker
+        for bin in ${v}/bin/v2rayn ${c}/bin/clash-verge; do
+          "$bin" first $(sed 's/:/%3A/g' host-ns)
+          "$bin" again
+          "$bin" forward >core.log 2>&1 &
+          pid=$!
+          ${pkgs.python3}/bin/python3 -c '
+    import socket, time
+    for _ in range(100):
+        try:
+            with socket.create_connection(("127.0.0.1", 18080), 0.1):
+                break
+        except OSError:
+            time.sleep(0.1)
+    else:
+        raise SystemExit("local proxy did not listen")
+    '
+          for attempt in {1..30}; do
+            if curl --silent --show-error --noproxy "" -x http://127.0.0.1:18080 --max-time 2 http://192.0.2.44:18081/subscription | grep -q fixture; then
+              break
+            fi
+            if [ "$attempt" = 30 ]; then cat core.log; exit 1; fi
+            sleep .2
+          done
+          if [ "$bin" = "${c}/bin/clash-verge" ]; then
+            echo 'forwarded import' >instance-import-source
+            "$bin" "$PWD/instance-import-source"
+            for i in {1..50}; do
+              if test -e .sandboxes/clash-verge/portal-received; then break; fi
+              sleep .1
+            done
+            test "$(cat .sandboxes/clash-verge/portal-received)" = 'forwarded import'
+          fi
+          kill "$pid"
+          wait "$pid" || true
+        done
+        reject() { if "$@"; then exit 1; fi; }
+        reject ${disk}/bin/vscode write
+        test ! -e /mnt/disk/dev/written
+        reject ${file}/bin/clash-verge read
+        test ! -e "单个 文件"
+        ln -s Downloads/marker "单个 文件"
+        reject ${file}/bin/clash-verge read
+        rm "单个 文件"
+        mkdir "单个 文件"
+        reject ${file}/bin/clash-verge read
+        rmdir "单个 文件"
+        echo fixture >"单个 文件"
+        WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ${file}/bin/clash-verge read "file://$HOME/单个%20文件"
+        reject ${file}/bin/clash-verge read "file://remote$HOME/单个%20文件"
+        ${file}/bin/clash-verge import "$HOME/Downloads/marker"
+        echo fixture >Overlap/first
+        ln Overlap/first Overlap/second
+        reject ${overlapping}/bin/clash-verge read 2>overlap.log
+        grep 'overlapping grants after resolution' overlap.log
+        mkdir "开发 工作"
+        ln -s "开发 工作" "开发 链接"
+        mkfifo "开发 工作/fifo"
+        reject ${editor}/bin/vscode write
+        rm "开发 工作/fifo"
+        ${editor}/bin/vscode write "$HOME/开发 工作"
+        test -f "开发 工作/written"
+        ${downloads}/bin/telegram-desktop downloads
+        test "$(cat /data/downloads/telegram-desktop/created-by-app)" = saved
+        test ! -e .sandboxes/steam-run/.steam
+        ${
+          (import ../modules/apps/steam/package.nix { inherit pkgs; })
+        }/bin/steam-run bash -ec 'test -s /usr/lib32/libc.so.6 && test -s /usr/lib64/libc.so.6 && test ! -d /grants && test ! -c /dev/dri/renderD128'
+        wine --version >wine.log 2>&1 || { cat wine.log; exit 1; }
+        test "$(readlink .sandboxes/wine/wineprefix/dosdevices/d:)" = /home/app/Downloads
+        test "$(readlink .sandboxes/wine/wineprefix/dosdevices/e:)" = /home/app/Games
+        test "$(readlink .sandboxes/wine/wineprefix/dosdevices/f:)" = /home/app/Wines
+        test "$(readlink .sandboxes/wine/wineprefix/dosdevices/z:)" = /
+        test ! -e .sandboxes/wine/.sandboxes
+        for i in 1 2; do
+          v2rayn >v.log 2>&1 &
+          vp=$!
+          clash-verge >c.log 2>&1 &
+          cp=$!
+          for j in {1..90}; do
+            if xwininfo -root -tree | grep -q v2rayN && grep -q '新窗口创建成功' c.log; then break; fi
+            sleep 1
+          done
+          xwininfo -root -tree | grep v2rayN || { cat v.log; exit 1; }
+          grep '新窗口创建成功' c.log || { cat c.log; exit 1; }
+          test -s .sandboxes/v2rayn/.local/share/v2rayN/guiConfigs/guiNDB.db
+          test -s .sandboxes/clash-verge/.local/share/io.github.*/verge.yaml
+          kill "$vp" "$cp"
+          wait "$vp" "$cp" || true
+          sleep 2
+        done
+      mkdir -p "$XDG_RUNTIME_DIR/pulse"
+      socat UNIX-LISTEN:"$XDG_RUNTIME_DIR/pulse/native",fork /dev/null >/dev/null 2>&1 &
+      pulse_pid=$!
+      for i in {1..100}; do
+        if test -S "$XDG_RUNTIME_DIR/pulse/native"; then break; fi
+        sleep .1
       done
-      xwininfo -root -tree | grep v2rayN || { cat v.log; exit 1; }
-      grep '新窗口创建成功' c.log || { cat c.log; exit 1; }
-      test -s .sandboxes/v2rayn/.local/share/v2rayN/guiConfigs/guiNDB.db
-      test -s .sandboxes/clash-verge/.local/share/io.github.*/verge.yaml
-      kill "$vp" "$cp"
-      wait "$vp" "$cp" || true
-      sleep 2
-    done
-  mkdir -p "$XDG_RUNTIME_DIR/pulse"
-  socat UNIX-LISTEN:"$XDG_RUNTIME_DIR/pulse/native",fork /dev/null >/dev/null 2>&1 &
-  pulse_pid=$!
-  for i in {1..100}; do
-    if test -S "$XDG_RUNTIME_DIR/pulse/native"; then break; fi
-    sleep .1
-  done
-  test -S "$XDG_RUNTIME_DIR/pulse/native"
-  test_firefox_forwarding() {
-    app_id="$1"
-    label="$2"
-    instance_key="$(cat "/run/current-system/sw/share/managed-apps/$app_id/app.key")"
-    test "''${#instance_key}" -eq 24
-    firefox_lock="$XDG_RUNTIME_DIR/managed-apps/$instance_key/lock"
-    ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/http
-    ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/https
-    ${pkgs.xdg-utils}/bin/xdg-mime query default x-scheme-handler/https | grep -Fx "$app_id.desktop"
-    ${pkgs.xdg-utils}/bin/xdg-open \
-      "http://127.0.0.1:18081/$label-first" >"$label-first-open.log" 2>&1 &
-    first_open_pid=$!
-    for i in {1..100}; do
-      if test -f "$firefox_lock" && ! ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then break; fi
-      sleep .1
-    done
-    test -f "$firefox_lock"
-    gc_root_dir="$XDG_RUNTIME_DIR/managed-apps/$instance_key/gc-roots"
-    for i in {1..50}; do
-      if test -L "$gc_root_dir/root-0000"; then break; fi
-      sleep .1
-    done
-    test -L "$gc_root_dir/root-0000"
-    for i in {1..600}; do
-      if grep -Fxq "/$label-first" /tmp/apps-vm-http-requests; then break; fi
-      sleep .1
-    done
-    grep -Fxq "/$label-first" /tmp/apps-vm-http-requests || {
-      cat "$label-first-open.log" sway.log
-      exit 1
-    }
-    if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
-      cat "$label-first-open.log"
-      exit 1
-    fi
-    if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
-      cat "$label-first-open.log"
-      exit 1
-    fi
-    APP_LAUNCHER_TIMING=1 timeout 30 ${pkgs.xdg-utils}/bin/xdg-open \
-      "http://127.0.0.1:18081/$label-second" >"$label-second-open.log" 2>&1
-    grep -F 'managed-app-timing' "$label-second-open.log" | sed 's/^/forward timing: /' >&2
-    grep -F 'outcome=forwarded' "$label-second-open.log" >/dev/null
-    grep -F 'tree_scans=0 tree_entries=0' "$label-second-open.log" >/dev/null
-    if grep -F 'Firefox is already running, but is not responding' "$label-second-open.log"; then
-      cat "$label-second-open.log"
-      exit 1
-    fi
-    for i in {1..300}; do
-      if grep -Fxq "/$label-second" /tmp/apps-vm-http-requests; then break; fi
-      sleep .1
-    done
-    grep -Fxq "/$label-second" /tmp/apps-vm-http-requests || {
-      cat "$label-first-open.log" "$label-second-open.log"
-      exit 1
-    }
-    sleep 2
-    if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
-      cat "$label-second-open.log"
-      exit 1
-    fi
-    kill "$first_open_pid" 2>/dev/null || true
-    wait "$first_open_pid" 2>/dev/null || true
-  }
-  test_firefox_forwarding firefox firefox
-  test_firefox_forwarding firefox-developer-edition firefox-developer-edition
-  kill "$pulse_pid"
-  wait "$pulse_pid" || true
+      test -S "$XDG_RUNTIME_DIR/pulse/native"
+      test_firefox_forwarding() {
+        app_id="$1"
+        label="$2"
+        instance_key="$(cat "/run/current-system/sw/share/managed-apps/$app_id/app.key")"
+        test "''${#instance_key}" -eq 24
+        firefox_lock="$XDG_RUNTIME_DIR/managed-apps/$instance_key/lock"
+        ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/http
+        ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/https
+        ${pkgs.xdg-utils}/bin/xdg-mime query default x-scheme-handler/https | grep -Fx "$app_id.desktop"
+        ${pkgs.xdg-utils}/bin/xdg-open \
+          "http://127.0.0.1:18081/$label-first" >"$label-first-open.log" 2>&1 &
+        first_open_pid=$!
+        for i in {1..100}; do
+          if test -f "$firefox_lock" && ! ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then break; fi
+          sleep .1
+        done
+        test -f "$firefox_lock"
+        gc_root_dir="$XDG_RUNTIME_DIR/managed-apps/$instance_key/gc-roots"
+        for i in {1..50}; do
+          if test -L "$gc_root_dir/root-0000"; then break; fi
+          sleep .1
+        done
+        test -L "$gc_root_dir/root-0000"
+        for i in {1..600}; do
+          if grep -Fxq "/$label-first" /tmp/apps-vm-http-requests; then break; fi
+          sleep .1
+        done
+        grep -Fxq "/$label-first" /tmp/apps-vm-http-requests || {
+          cat "$label-first-open.log" sway.log
+          exit 1
+        }
+        if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+          cat "$label-first-open.log"
+          exit 1
+        fi
+        if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+          cat "$label-first-open.log"
+          exit 1
+        fi
+        APP_LAUNCHER_TIMING=1 timeout 30 ${pkgs.xdg-utils}/bin/xdg-open \
+          "http://127.0.0.1:18081/$label-second" >"$label-second-open.log" 2>&1
+        grep -F 'managed-app-timing' "$label-second-open.log" | sed 's/^/forward timing: /' >&2
+        grep -F 'outcome=forwarded' "$label-second-open.log" >/dev/null
+        grep -F 'tree_scans=0 tree_entries=0' "$label-second-open.log" >/dev/null
+        if grep -F 'Firefox is already running, but is not responding' "$label-second-open.log"; then
+          cat "$label-second-open.log"
+          exit 1
+        fi
+        for i in {1..300}; do
+          if grep -Fxq "/$label-second" /tmp/apps-vm-http-requests; then break; fi
+          sleep .1
+        done
+        grep -Fxq "/$label-second" /tmp/apps-vm-http-requests || {
+          cat "$label-first-open.log" "$label-second-open.log"
+          exit 1
+        }
+        sleep 2
+        if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+          cat "$label-second-open.log"
+          exit 1
+        fi
+        kill "$first_open_pid" 2>/dev/null || true
+        wait "$first_open_pid" 2>/dev/null || true
+      }
+      test_firefox_forwarding firefox firefox
+      test_firefox_forwarding firefox-developer-edition firefox-developer-edition
+      kill "$pulse_pid"
+      wait "$pulse_pid" || true
   '';
-in pkgs.testers.nixosTest {
+in
+pkgs.testers.nixosTest {
   name = "managed-apps";
   nodes.machine = {
-    imports = [ ../modules/apps ../modules/services/socks-tun.nix ];
+    imports = [
+      ../modules/apps
+      ../modules/services/socks-tun.nix
+    ];
     virtualisation.memorySize = 4096;
     virtualisation.diskSize = 8192;
     virtualisation.cores = 4;
-    users.users.alice = { isNormalUser = true; uid = 1234; };
-    users.users.bob.isNormalUser = true;
-    services.socks-tun = { enable = true; bypassUsers = [ "alice" ]; };
-    desktop.apps = lib.genAttrs [ "v2rayn" "clash-verge" ] (_: { enable = true; entries.app.route = "bypass"; }) // {
-      wine.enable = true;
-      firefox = { enable = true; entries.app.xdgOpen = "host"; };
-      firefox-developer-edition = { enable = true; entries.app.xdgOpen = "host"; };
+    users.users.alice = {
+      isNormalUser = true;
+      uid = 1234;
     };
-    environment.systemPackages = with pkgs; [ sway xorg-server xauth xwininfo python3 curl xdg-utils socat util-linux ];
-    system.extraDependencies = [ v vTray c activation editor portalApp file disk archive office downloads wechatWayland overlapping ];
+    users.users.bob.isNormalUser = true;
+    services.socks-tun = {
+      enable = true;
+      bypassUsers = [ "alice" ];
+    };
+    desktop.apps =
+      lib.genAttrs [ "v2rayn" "clash-verge" ] (_: {
+        enable = true;
+        entries.app.route = "bypass";
+      })
+      // {
+        wine.enable = true;
+        firefox = {
+          enable = true;
+          entries.app.xdgOpen = "host";
+        };
+        firefox-developer-edition = {
+          enable = true;
+          entries.app.xdgOpen = "host";
+        };
+      };
+    environment.systemPackages = with pkgs; [
+      sway
+      xorg-server
+      xauth
+      xwininfo
+      python3
+      curl
+      xdg-utils
+      socat
+      util-linux
+    ];
+    system.extraDependencies = [
+      v
+      vTray
+      c
+      activation
+      editor
+      portalApp
+      file
+      disk
+      archive
+      office
+      downloads
+      wechatWayland
+      overlapping
+      fileManagerProbe
+      portalFileManagerProbe
+    ];
     xdg.mime.defaultApplications = {
       "x-scheme-handler/http" = [ "firefox.desktop" ];
       "x-scheme-handler/https" = [ "firefox.desktop" ];

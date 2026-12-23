@@ -1,7 +1,7 @@
 {
   pkgs,
   lib ? pkgs.lib,
-  settings ? {},
+  settings ? { },
 }:
 let
   pin = (import ./npins).chatgpt;
@@ -10,7 +10,10 @@ let
   app =
     pkgs.runCommand "chatgpt-unpacked-${version}"
       {
-        nativeBuildInputs = [ pkgs.zstd pkgs.patchelf ];
+        nativeBuildInputs = [
+          pkgs.zstd
+          pkgs.patchelf
+        ];
       }
       ''
         mkdir "$out"
@@ -52,7 +55,7 @@ let
       mimeTypes = [ "x-scheme-handler/codex" ];
     };
   };
-  inherit (managed) launcher plans;
+  inherit (managed) launcher plans fileManagerPlans;
   managed = import ./launcher.nix {
     inherit
       pkgs
@@ -72,7 +75,9 @@ pkgs.runCommand "chatgpt-${version}"
         app
         fhs
         tools
-        launcher plans
+        launcher
+        plans
+        fileManagerPlans
         ;
     };
     meta = {

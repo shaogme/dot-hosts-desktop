@@ -11,17 +11,76 @@
   filter ? null,
   desktopCommand ? null,
   wineAliases ? [ ],
-  linkerSearchPaths ? [ "/usr/lib64" "/usr/lib32" "/usr/lib" ],
+  linkerSearchPaths ? [
+    "/usr/lib64"
+    "/usr/lib32"
+    "/usr/lib"
+  ],
 }:
 let
   xdgOpenHelper = import ./xdg-open.nix { inherit pkgs; };
   rustRuntime = import ./rust-runtime.nix { inherit pkgs; };
   busProxyPackage = import ./xdg-dbus-proxy.nix { inherit pkgs; };
   policies = (import ./policy.nix { inherit lib; }).compile id settings;
-  globalGrants = lib.concatMap (appId:
-    let entries = settings.globalActive.${appId}; in
-    lib.concatMap (entryName:
-      let entryPolicy = entries.${entryName}; in
+  fileManagerFor =
+    policy:
+    if policy.fileManager == "yazi" then
+      let
+        yazi =
+          if settings ? fileManager && settings.fileManager ? yazi then
+            settings.fileManager.yazi
+          else
+            throw "${id}: fileManager = yazi requires fileManager.yazi package settings";
+        xdgOpen = (policy.permissions.xdgOpen or null) == "host";
+        configDirectory =
+          if yazi ? configFor then
+            yazi.configFor xdgOpen
+          else
+            throw "${id}: fileManager.yazi.configFor is required";
+        runtimePackages = yazi.runtimePackages or [ ];
+        launcher = pkgs.writeShellScript "${id}-yazi" ''
+          export XDG_CONFIG_HOME=/run
+          exec "${yazi.package}/bin/yazi" "$@"
+        '';
+        tools =
+          if runtimePackages == [ ] then
+            null
+          else
+            pkgs.buildEnv {
+              name = "${id}-yazi-tools";
+              paths = runtimePackages;
+              pathsToLink = [ "/bin" ];
+            };
+      in
+      {
+        package = yazi.package;
+        inherit
+          configDirectory
+          launcher
+          runtimePackages
+          tools
+          ;
+        rootPaths = [
+          yazi.package
+          launcher
+          configDirectory
+        ]
+        ++ lib.optional (tools != null) tools
+        ++ runtimePackages;
+      }
+    else
+      null;
+  fileManagerRuntimes = lib.mapAttrs (_: policy: fileManagerFor policy) policies;
+  globalGrants = lib.concatMap (
+    appId:
+    let
+      entries = settings.globalActive.${appId};
+    in
+    lib.concatMap (
+      entryName:
+      let
+        entryPolicy = entries.${entryName};
+      in
       lib.mapAttrsToList (grantName: source: {
         id = "${appId}.${entryName}.${grantName}";
         domain = entryPolicy.domain;
@@ -29,24 +88,31 @@ let
       }) (entryPolicy.grants or { })
     ) (builtins.attrNames entries)
   ) (builtins.attrNames (settings.globalActive or { }));
-  enabledEntryCount = lib.foldl' (count: appId:
-    count + builtins.length (builtins.attrNames settings.globalActive.${appId})
+  enabledEntryCount = lib.foldl' (
+    count: appId: count + builtins.length (builtins.attrNames settings.globalActive.${appId})
   ) 0 (builtins.attrNames (settings.globalActive or { }));
-  conflictKey = grant: builtins.toJSON [
-    grant.source.base
-    grant.source.path
-    grant.source.kind
-    grant.source.mode
-    grant.source.share
-    grant.source.device
-  ];
-  aggregateConflicts = grants:
+  conflictKey =
+    grant:
+    builtins.toJSON [
+      grant.source.base
+      grant.source.path
+      grant.source.kind
+      grant.source.mode
+      grant.source.share
+      grant.source.device
+    ];
+  aggregateConflicts =
+    grants:
     let
-      grouped = lib.foldl' (groups: grant:
-        let key = conflictKey grant;
-        in groups // { ${key} = (groups.${key} or [ ]) ++ [ grant ]; }
+      grouped = lib.foldl' (
+        groups: grant:
+        let
+          key = conflictKey grant;
+        in
+        groups // { ${key} = (groups.${key} or [ ]) ++ [ grant ]; }
       ) { } grants;
-    in map (group: {
+    in
+    map (group: {
       ids = map (grant: grant.id) group;
       source = (builtins.head group).source;
     }) (builtins.attrValues grouped);
@@ -66,15 +132,17 @@ let
   fontConfigSettings = settings.fontConfig or { };
   fontDefaultFamilies = fontConfigSettings.defaultFonts or { };
   fontLocalConf = fontConfigSettings.localConf or "";
-  fontConfigConfDirs = map (package: "${package}/etc/fonts/conf.d") (fontConfigSettings.confPackages or [ ]);
-  escapeXml = value: lib.replaceStrings
-    [ "&" "<" ">" "\"" "'" ]
-    [ "&amp;" "&lt;" "&gt;" "&quot;" "&apos;" ]
-    value;
-  fontsFor = p:
+  fontConfigConfDirs = map (package: "${package}/etc/fonts/conf.d") (
+    fontConfigSettings.confPackages or [ ]
+  );
+  escapeXml =
+    value:
+    lib.replaceStrings [ "&" "<" ">" "\"" "'" ] [ "&amp;" "&lt;" "&gt;" "&quot;" "&apos;" ] value;
+  fontsFor =
+    p:
     let
-      fontPackages = fallbackFontPackages
-        ++ lib.optionals ((p.fonts or null) == "system") systemFontPackages;
+      fontPackages =
+        fallbackFontPackages ++ lib.optionals ((p.fonts or null) == "system") systemFontPackages;
       baseFontsConf = pkgs.makeFontsConf { fontDirectories = fontPackages; };
       fontFamilies = {
         serif = fontDefaultFamilies.serif or [ ];
@@ -82,23 +150,36 @@ let
         monospace = fontDefaultFamilies.monospace or [ ];
         emoji = fontDefaultFamilies.emoji or [ ];
       };
-      fontAliases = lib.concatMapStrings (family:
-        let preferred = fontFamilies.${family}; in
-        lib.optionalString (preferred != [ ]) ''
-          <alias>
-            <family>${escapeXml family}</family>
-            <prefer>
-              ${lib.concatMapStringsSep "\n" (name: "<family>${escapeXml name}</family>") preferred}
-            </prefer>
-          </alias>
-        ''
-      ) [ "serif" "sans-serif" "monospace" "emoji" ];
+      fontAliases =
+        lib.concatMapStrings
+          (
+            family:
+            let
+              preferred = fontFamilies.${family};
+            in
+            lib.optionalString (preferred != [ ]) ''
+              <alias>
+                <family>${escapeXml family}</family>
+                <prefer>
+                  ${lib.concatMapStringsSep "\n" (name: "<family>${escapeXml name}</family>") preferred}
+                </prefer>
+              </alias>
+            ''
+          )
+          [
+            "serif"
+            "sans-serif"
+            "monospace"
+            "emoji"
+          ];
       fontLocalConfFile =
         if (p.fonts or null) == "system" && fontConfigConfDirs == [ ] && fontLocalConf != "" then
           pkgs.writeText "${id}-fontconfig-local.conf" fontLocalConf
         else
           null;
-      fontConfigIncludes = lib.concatMapStrings (directory: "<include>${directory}</include>\n") fontConfigConfDirs;
+      fontConfigIncludes = lib.concatMapStrings (
+        directory: "<include>${directory}</include>\n"
+      ) fontConfigConfDirs;
       fontConfigFallbacks = lib.optionalString (fontConfigConfDirs == [ ]) (
         lib.optionalString (fontLocalConfFile != null) "<include>${fontLocalConfFile}</include>\n"
         + fontAliases
@@ -116,7 +197,8 @@ let
       ''
     else
       baseFontsConf;
-  storeRootPath = path:
+  storeRootPath =
+    path:
     let
       normalized = toString path;
       suffix = lib.removePrefix "/nix/store/" normalized;
@@ -124,26 +206,60 @@ let
     in
     assert lib.hasPrefix "/nix/store/" normalized;
     "/nix/store/${name}";
-  bootstrapRootsFor = entry: policy:
+  bootstrapRootsFor =
+    entry: policy:
     let
       candidateArgv = command entry;
-      roots = [ (builtins.head candidateArgv) (toString (fontsFor policy.permissions)) linkerLayout ]
-        ++ lib.optional (policy.repeatOpen.strategy == "reuse-sandbox") "${rustRuntime}/bin/app-instance-runner";
-    in map storeRootPath roots;
-  domainBootstrapRoots = domain:
+      fileManager = fileManagerRuntimes.${entry};
+      roots = [
+        (builtins.head candidateArgv)
+        (toString (fontsFor policy.permissions))
+        linkerLayout
+      ]
+      ++ lib.optional (
+        policy.repeatOpen.strategy == "reuse-sandbox"
+      ) "${rustRuntime}/bin/app-instance-runner"
+      ++ (if fileManager == null then [ ] else fileManager.rootPaths);
+    in
+    map storeRootPath roots;
+  domainBootstrapRoots =
+    domain:
     let
       entries = lib.filterAttrs (_: policy: policy.domain == domain) policies;
       roots = lib.concatLists (lib.mapAttrsToList bootstrapRootsFor entries);
-    in lib.unique (lib.sort builtins.lessThan roots);
+    in
+    lib.unique (lib.sort builtins.lessThan roots);
   ca = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
-  inputMethodMachineId = pkgs.writeText "${id}-input-method-machine-id" "${builtins.substring 0 32 (builtins.hashString "sha256" id)}\n";
-  exactName = base: { kind = "exact"; inherit base; };
-  namespaceName = base: { kind = "namespace"; inherit base; };
-  pidIdName = base: { kind = "pid_id"; inherit base; };
-  exactPath = value: { kind = "exact"; inherit value; };
-  namespacePath = value: { kind = "namespace"; inherit value; };
+  inputMethodMachineId = pkgs.writeText "${id}-input-method-machine-id" "${
+    builtins.substring 0 32 (builtins.hashString "sha256" id)
+  }\n";
+  exactName = base: {
+    kind = "exact";
+    inherit base;
+  };
+  namespaceName = base: {
+    kind = "namespace";
+    inherit base;
+  };
+  pidIdName = base: {
+    kind = "pid_id";
+    inherit base;
+  };
+  exactPath = value: {
+    kind = "exact";
+    inherit value;
+  };
+  namespacePath = value: {
+    kind = "namespace";
+    inherit value;
+  };
   call = name: interface: member: path: {
-    inherit name interface member path;
+    inherit
+      name
+      interface
+      member
+      path
+      ;
   };
   portalName = exactName "org.freedesktop.portal.Desktop";
   fcitxName = exactName "org.fcitx.Fcitx5";
@@ -151,7 +267,9 @@ let
   firefoxName = namespaceName "org.mozilla.firefox";
   firefoxDeveloperName = namespaceName "org.mozilla.firefox_dev";
   fcitxCalls = [
-    (call fcitxName "org.fcitx.Fcitx.InputMethod1" "CreateInputContext" (exactPath "/org/freedesktop/portal/inputmethod"))
+    (call fcitxName "org.fcitx.Fcitx.InputMethod1" "CreateInputContext" (
+      exactPath "/org/freedesktop/portal/inputmethod"
+    ))
     (call fcitxName "org.fcitx.Fcitx.InputContext1" null null)
   ];
   fcitxBroadcasts = [
@@ -196,13 +314,14 @@ let
       p = permissions;
       repeatOpen = policy.repeatOpen;
       reuseSandbox = repeatOpen.strategy == "reuse-sandbox";
+      fileManager = fileManagerRuntimes.${entry};
+      fileManagerEnabled = fileManager != null;
       display = p.display or null;
       xdgOpen = (p.xdgOpen or null) == "host";
       home = if private then "/home/chatgpt" else "/home/app";
-      downloadGrant = lib.findFirst
-        (grant: grant.purpose == "download" && grant.target.home != null)
-        null
-        (builtins.attrValues policy.grants);
+      downloadGrant = lib.findFirst (
+        grant: grant.purpose == "download" && grant.target.home != null
+      ) null (builtins.attrValues policy.grants);
       store = "${domain}-nix";
       runtime = "/run/user/@uid@";
       drivers =
@@ -210,9 +329,19 @@ let
         // lib.optionalAttrs (p ? drivers32) {
           "/run/opengl-driver-32" = toString pkgs.pkgsi686Linux.mesa;
         };
-      ibusEnabled = builtins.elem (p.inputMethod or null) [ "ibus" "fcitx-ibus" ];
-      fcitxEnabled = builtins.elem (p.inputMethod or null) [ "fcitx" "fcitx-ibus" ];
-      inputMethodEnabled = builtins.elem (p.inputMethod or null) [ "fcitx" "ibus" "fcitx-ibus" ];
+      ibusEnabled = builtins.elem (p.inputMethod or null) [
+        "ibus"
+        "fcitx-ibus"
+      ];
+      fcitxEnabled = builtins.elem (p.inputMethod or null) [
+        "fcitx"
+        "fcitx-ibus"
+      ];
+      inputMethodEnabled = builtins.elem (p.inputMethod or null) [
+        "fcitx"
+        "ibus"
+        "fcitx-ibus"
+      ];
       waylandTextInput = (p.inputMethod or null) == "wayland-text-v3";
       fonts = fontsFor p;
       gtkInputMethodModule =
@@ -224,40 +353,55 @@ let
           null;
       gtkInputMethodCache =
         if gtkInputMethodModule != null then
-          pkgs.runCommand "${id}-gtk-immodules-cache" {
-            nativeBuildInputs = [ pkgs.gtk3.dev ];
-          } ''
-            ${pkgs.gtk3.dev}/bin/gtk-query-immodules-3.0 \
-              ${pkgs.gtk3}/lib/gtk-3.0/3.0.0/immodules/*.so \
-              ${gtkInputMethodModule} > "$out"
-          ''
+          pkgs.runCommand "${id}-gtk-immodules-cache"
+            {
+              nativeBuildInputs = [ pkgs.gtk3.dev ];
+            }
+            ''
+              ${pkgs.gtk3.dev}/bin/gtk-query-immodules-3.0 \
+                ${pkgs.gtk3}/lib/gtk-3.0/3.0.0/immodules/*.so \
+                ${gtkInputMethodModule} > "$out"
+            ''
         else
           null;
       busCalls =
-        (lib.optional (p ? portal) (call portalName "org.freedesktop.portal.Settings" "Read" (exactPath "/org/freedesktop/portal/desktop")))
+        (lib.optional (p ? portal) (
+          call portalName "org.freedesktop.portal.Settings" "Read" (
+            exactPath "/org/freedesktop/portal/desktop"
+          )
+        ))
         ++ lib.optionals xdgOpen [
-          (call portalName "org.freedesktop.portal.OpenURI" "OpenURI" (exactPath "/org/freedesktop/portal/desktop"))
-          (call portalName "org.freedesktop.portal.OpenURI" "OpenFile" (exactPath "/org/freedesktop/portal/desktop"))
+          (call portalName "org.freedesktop.portal.OpenURI" "OpenURI" (
+            exactPath "/org/freedesktop/portal/desktop"
+          ))
+          (call portalName "org.freedesktop.portal.OpenURI" "OpenFile" (
+            exactPath "/org/freedesktop/portal/desktop"
+          ))
         ]
         ++ lib.optional (p ? notifications) (
-          call (exactName "org.freedesktop.Notifications") "org.freedesktop.Notifications" "Notify" (exactPath "/org/freedesktop/Notifications")
+          call (exactName "org.freedesktop.Notifications") "org.freedesktop.Notifications" "Notify" (
+            exactPath "/org/freedesktop/Notifications"
+          )
         )
         ++ lib.optionals fcitxEnabled fcitxCalls
         ++ lib.optionals ibusEnabled ibusCalls;
-      busBroadcasts = firefoxBroadcasts
+      busBroadcasts =
+        firefoxBroadcasts
         ++ lib.optionals fcitxEnabled fcitxBroadcasts
         ++ lib.optionals ibusEnabled ibusBroadcasts;
-      busCallbacks =
-        lib.unique (
-          lib.optionals ((p.dbus or null) == "firefox") (firefoxCallbacksFor firefoxName)
-          ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") (
-            firefoxCallbacksFor firefoxDeveloperName ++ firefoxCallbacksFor firefoxName
-          )
-        );
+      busCallbacks = lib.unique (
+        lib.optionals ((p.dbus or null) == "firefox") (firefoxCallbacksFor firefoxName)
+        ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") (
+          firefoxCallbacksFor firefoxDeveloperName ++ firefoxCallbacksFor firefoxName
+        )
+      );
       busUnicastSignals = [ ];
       busTalk =
         lib.optionals ((p.dbus or null) == "firefox") [ firefoxName ]
-        ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") [ firefoxDeveloperName firefoxName ]
+        ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") [
+          firefoxDeveloperName
+          firefoxName
+        ]
         ++ lib.optionals ((p.tray or null) == "status-notifier") [
           (exactName "org.kde.StatusNotifierWatcher")
           (exactName "org.freedesktop.StatusNotifierWatcher")
@@ -268,14 +412,22 @@ let
           (call firefoxDeveloperName null null null)
           (call firefoxName null null null)
         ];
-      firefoxCallbacksFor = ownedName:
-        map (destination: {
-          sender = { kind = "unique"; };
-          inherit destination;
-          path = exactPath "/org/mozilla/firefox/Remote";
-          interface = "org.mozilla.firefox";
-          member = "OpenURL";
-        }) [ { kind = "unique"; } ownedName ];
+      firefoxCallbacksFor =
+        ownedName:
+        map
+          (destination: {
+            sender = {
+              kind = "unique";
+            };
+            inherit destination;
+            path = exactPath "/org/mozilla/firefox/Remote";
+            interface = "org.mozilla.firefox";
+            member = "OpenURL";
+          })
+          [
+            { kind = "unique"; }
+            ownedName
+          ];
       busOwn =
         lib.optional ((p.dbus or null) == "firefox") firefoxName
         ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") [
@@ -286,27 +438,45 @@ let
           (pidIdName "org.kde.StatusNotifierItem")
           (pidIdName "org.freedesktop.StatusNotifierItem")
         ];
-      busProxy = if busCalls != [ ] || busBroadcasts != [ ] || busCallbacks != [ ]
-        || busUnicastSignals != [ ] || busTalk != [ ] || busOwn != [ ] then {
-        backends = [ { name = "session"; address.kind = "session"; } ];
-        defaultBackend = "session";
-        routes = [ ];
-        deny = [ ];
-        aliases = [ ];
-        policy = {
-          see = [ ];
-          talk = busTalk;
-          own = busOwn;
-          calls = busCalls;
-          broadcasts = busBroadcasts;
-          callbacks = busCallbacks;
-          unicast_signals = busUnicastSignals;
-        };
-      } else null;
+      busProxy =
+        if
+          busCalls != [ ]
+          || busBroadcasts != [ ]
+          || busCallbacks != [ ]
+          || busUnicastSignals != [ ]
+          || busTalk != [ ]
+          || busOwn != [ ]
+        then
+          {
+            backends = [
+              {
+                name = "session";
+                address.kind = "session";
+              }
+            ];
+            defaultBackend = "session";
+            routes = [ ];
+            deny = [ ];
+            aliases = [ ];
+            policy = {
+              see = [ ];
+              talk = busTalk;
+              own = busOwn;
+              calls = busCalls;
+              broadcasts = busBroadcasts;
+              callbacks = busCallbacks;
+              unicast_signals = busUnicastSignals;
+            };
+          }
+        else
+          null;
       environment = {
         HOME = home;
         USER = if private then "chatgpt" else "app";
-        PATH = (if xdgOpen then "/run/app-bin:" else "") + "/usr/bin:/usr/sbin";
+        PATH =
+          (if xdgOpen || fileManagerEnabled then "/run/app-bin:" else "")
+          + (if fileManagerEnabled then "/run/app-tools:" else "")
+          + "/usr/bin:/usr/sbin";
         LANG = "C.UTF-8";
         TZ = "UTC";
         XDG_RUNTIME_DIR = runtime;
@@ -330,7 +500,9 @@ let
         LC_CTYPE = "zh_CN.UTF-8";
         LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
       }
-      // { FONTCONFIG_FILE = toString fonts; }
+      // {
+        FONTCONFIG_FILE = toString fonts;
+      }
       // lib.optionalAttrs (display == "wayland") {
         WAYLAND_DISPLAY = "wayland-0";
         XDG_SESSION_TYPE = "wayland";
@@ -352,9 +524,12 @@ let
       }
       // lib.optionalAttrs (p ? inputMethod && !waylandTextInput) {
         GTK_IM_MODULE =
-          if p.inputMethod == "fcitx-xim" then "xim"
-          else if p.inputMethod == "fcitx-ibus" then "fcitx"
-          else p.inputMethod;
+          if p.inputMethod == "fcitx-xim" then
+            "xim"
+          else if p.inputMethod == "fcitx-ibus" then
+            "fcitx"
+          else
+            p.inputMethod;
       }
       // lib.optionalAttrs (waylandTextInput) {
         # Leave GTK_IM_MODULE unset so GTK Wayland clients use their native
@@ -363,9 +538,12 @@ let
       }
       // lib.optionalAttrs (p ? inputMethod && p.inputMethod != "fcitx-xim" && !waylandTextInput) {
         QT_IM_MODULE =
-          if p.inputMethod == "fcitx-ibus" then "ibus"
-          else if p.inputMethod == "fcitx" then "fcitx"
-          else p.inputMethod;
+          if p.inputMethod == "fcitx-ibus" then
+            "ibus"
+          else if p.inputMethod == "fcitx" then
+            "fcitx"
+          else
+            p.inputMethod;
       }
       // lib.optionalAttrs ((p.inputMethod or null) == "fcitx") {
         QT_PLUGIN_PATH = "/usr/${pkgs.qt5.qtbase.qtPluginPrefix}";
@@ -387,10 +565,12 @@ let
       argv = command entry;
       # Private Store bootstrap must copy the singleton runner with the primary app.
       bootstrapRoots = domainBootstrapRoots domain;
-      bootstrapGeneration = builtins.hashString "sha256" (builtins.toJSON {
-        formatVersion = 1;
-        roots = bootstrapRoots;
-      });
+      bootstrapGeneration = builtins.hashString "sha256" (
+        builtins.toJSON {
+          formatVersion = 1;
+          roots = bootstrapRoots;
+        }
+      );
       closure = pkgs.closureInfo {
         rootPaths = [
           fhs
@@ -406,17 +586,21 @@ let
         ++ lib.optional (gtkInputMethodCache != null) gtkInputMethodCache
         ++ builtins.attrValues drivers
         ++ bootstrapRoots
+        ++ (if fileManagerEnabled then fileManager.rootPaths else [ ])
         ++ [ (builtins.head argv) ]
         ++ lib.optional (desktopArgv != null) (builtins.head desktopArgv);
       };
-      closureView = pkgs.runCommand "${id}-${entry}-closure-view" {
-        nativeBuildInputs = [ pkgs.coreutils ];
-      } ''
-        mkdir -p "$out/store"
-        while IFS= read -r store_path; do
-          cp -a --reflink=never --no-preserve=ownership "$store_path" "$out/store/"
-        done < ${closure}/store-paths
-      '';
+      closureView =
+        pkgs.runCommand "${id}-${entry}-closure-view"
+          {
+            nativeBuildInputs = [ pkgs.coreutils ];
+          }
+          ''
+            mkdir -p "$out/store"
+            while IFS= read -r store_path; do
+              cp -a --reflink=never --no-preserve=ownership "$store_path" "$out/store/"
+            done < ${closure}/store-paths
+          '';
       resource =
         owner: kind: source: target: access:
         record owner kind source target access reasons.${owner};
@@ -442,18 +626,30 @@ let
         ++ lib.optional inputMethodEnabled (
           record "baseline" "link" inputMethodMachineId "/etc/machine-id" "ro" "应用私有 machine-id"
         )
-        ++ map (name: record "baseline" "link" "usr/${name}" "/${name}" "ro" "FHS 兼容链接") [ "bin" "lib" "sbin" "lib32" "lib64" "libexec" ]
+        ++ map (name: record "baseline" "link" "usr/${name}" "/${name}" "ro" "FHS 兼容链接") [
+          "bin"
+          "lib"
+          "sbin"
+          "lib32"
+          "lib64"
+          "libexec"
+        ]
         ++ [
           (temp "${pkgs.glibc}/etc")
           (record "baseline" "link" "${linkerLayout}/etc/ld.so.cache" "/etc/ld.so.cache" "ro" "构建期动态链接缓存")
           (record "baseline" "link" "${linkerLayout}/etc/ld.so.conf" "/etc/ld.so.conf" "ro" "构建期动态链接配置")
-          (record "baseline" "link" "${linkerLayout}/etc/ld.so.cache" "${pkgs.glibc}/etc/ld.so.cache" "ro" "动态链接器缓存")
-          (record "baseline" "link" "${linkerLayout}/etc/ld.so.conf" "${pkgs.glibc}/etc/ld.so.conf" "ro" "动态链接器配置")
+          (record "baseline" "link" "${linkerLayout}/etc/ld.so.cache" "${pkgs.glibc}/etc/ld.so.cache" "ro"
+            "动态链接器缓存"
+          )
+          (record "baseline" "link" "${linkerLayout}/etc/ld.so.conf" "${pkgs.glibc}/etc/ld.so.conf" "ro"
+            "动态链接器配置"
+          )
         ]
         ++ lib.mapAttrsToList (
-          name: g: record "files.${g.purpose}" "grant" g
-            (if g.target.home == null then "/grants/${name}" else "${home}/${g.target.home}")
-            g.mode g.reason
+          name: g:
+          record "files.${g.purpose}" "grant" g (
+            if g.target.home == null then "/grants/${name}" else "${home}/${g.target.home}"
+          ) g.mode g.reason
         ) policy.grants
         ++ lib.optionals (p ? network) (
           map (n: resource "network" "generated" n "/etc/${n}" "ro") [
@@ -474,6 +670,15 @@ let
         )
         ++ lib.optional xdgOpen (
           resource "xdgOpen" "executable" "${xdgOpenHelper}/bin/xdg-open" "/run/app-bin/xdg-open" "ro"
+        )
+        ++ lib.optional fileManagerEnabled (
+          record "baseline" "executable" "${fileManager.launcher}" "/run/app-bin/yazi" "ro" "入口专属 Yazi 文件管理器"
+        )
+        ++ lib.optional (fileManagerEnabled && fileManager.tools != null) (
+          record "baseline" "link" "${fileManager.tools}/bin" "/run/app-tools" "ro" "Yazi 编辑器与预览工具"
+        )
+        ++ lib.optional fileManagerEnabled (
+          record "baseline" "link" (toString fileManager.configDirectory) "/run/yazi" "ro" "入口专属 Yazi 配置"
         )
         ++ lib.optional (p ? graphics) (device "graphics" "/dev/dri/renderD128")
         ++ lib.mapAttrsToList (
@@ -536,25 +741,35 @@ let
       };
       instanceCommands = lib.unique (
         [ argv ]
-        ++ map (alias: [ (builtins.head argv) alias ]) wineAliases
+        ++ map (alias: [
+          (builtins.head argv)
+          alias
+        ]) wineAliases
         ++ lib.optional (entry == "app" && desktopArgv != null) desktopArgv
       );
-      instanceRuntimeRoots = lib.unique (lib.sort builtins.lessThan (map storeRootPath (
-        [
-          (toString fonts)
-          linkerLayout
-          closureView
-          "${rustRuntime}/bin/app-instance-runner"
-          "${pkgs.nix}/bin/nix-store"
-        ]
-        ++ map builtins.head instanceCommands
-      )));
+      instanceRuntimeRoots = lib.unique (
+        lib.sort builtins.lessThan (
+          map storeRootPath (
+            [
+              (toString fonts)
+              linkerLayout
+              closureView
+              "${rustRuntime}/bin/app-instance-runner"
+              "${pkgs.nix}/bin/nix-store"
+            ]
+            ++ map builtins.head instanceCommands
+          )
+        )
+      );
       runBase =
         common
-        // policy
+        // (lib.removeAttrs policy [ "fileManager" ])
         // {
           phase = "run";
-          aliasCommands = lib.genAttrs wineAliases (alias: [ (builtins.head argv) alias ]);
+          aliasCommands = lib.genAttrs wineAliases (alias: [
+            (builtins.head argv)
+            alias
+          ]);
           inherit
             mounts
             busProxy
@@ -567,35 +782,77 @@ let
           seccomp = if p ? seccomp then toString filter else null;
           conflictGrants = aggregateConflicts (lib.filter (grant: grant.domain != domain) globalGrants);
         };
-      instanceIdentity = builtins.removeAttrs runBase [ "enabledEntryCount" "command" ] // {
-        repeatOpenCommands = instanceCommands;
-        repeatOpenRuntimeRoots = instanceRuntimeRoots;
-      };
+      instanceIdentity =
+        builtins.removeAttrs runBase [
+          "enabledEntryCount"
+          "command"
+        ]
+        // {
+          repeatOpenCommands = instanceCommands;
+          repeatOpenRuntimeRoots = instanceRuntimeRoots;
+        };
       run = runBase // {
-        instance = if reuseSandbox then {
-          runner = "${rustRuntime}/bin/app-instance-runner";
-          key = builtins.substring 0 24 (builtins.hashString "sha256" (builtins.toJSON instanceIdentity));
-          commands = instanceCommands;
-          activeKey = "/run/current-system/sw/share/managed-apps/${id}/${entry}.key";
-          nixStore = "${pkgs.nix}/bin/nix-store";
-          runtimeRoots = instanceRuntimeRoots;
-        } else null;
+        instance =
+          if reuseSandbox then
+            {
+              runner = "${rustRuntime}/bin/app-instance-runner";
+              key = builtins.substring 0 24 (builtins.hashString "sha256" (builtins.toJSON instanceIdentity));
+              commands = instanceCommands;
+              activeKey = "/run/current-system/sw/share/managed-apps/${id}/${entry}.key";
+              nixStore = "${pkgs.nix}/bin/nix-store";
+              runtimeRoots = instanceRuntimeRoots;
+            }
+          else
+            null;
       };
     in
-    { inherit run; } // lib.optionalAttrs private { inherit bootstrap; };
+    {
+      inherit run;
+    }
+    // lib.optionalAttrs private { inherit bootstrap; };
   # Only the constructor can introduce children of these internal mounts.
-  checked = plan:
+  checked =
+    plan:
     let
       targets = map (m: m.target) plan.mounts;
       home = plan.environment.HOME or null;
-      parents = [ "/dev" "/tmp" "/etc" "/run" "/usr" "${pkgs.glibc}/etc" ]
-        ++ lib.optional private "/nix"
-        ++ lib.optional (home != null) home;
-      valid = path: lib.all (parent:
-        !(lib.hasPrefix (parent + "/") path) || builtins.elem parent parents || (parent == "/nix/store" && (path == "${pkgs.glibc}/etc" || lib.hasPrefix "${pkgs.glibc}/etc/" path))
-      ) targets;
-    in assert lib.unique targets == targets && lib.all valid targets; plan;
+      parents = [
+        "/dev"
+        "/tmp"
+        "/etc"
+        "/run"
+        "/usr"
+        "${pkgs.glibc}/etc"
+      ]
+      ++ lib.optional private "/nix"
+      ++ lib.optional (home != null) home;
+      valid =
+        path:
+        lib.all (
+          parent:
+          !(lib.hasPrefix (parent + "/") path)
+          || builtins.elem parent parents
+          || (
+            parent == "/nix/store" && (path == "${pkgs.glibc}/etc" || lib.hasPrefix "${pkgs.glibc}/etc/" path)
+          )
+        ) targets;
+    in
+    assert lib.unique targets == targets && lib.all valid targets;
+    plan;
   plans = lib.mapAttrs (entry: policy: lib.mapAttrs (_: checked) (phases entry policy)) policies;
+  fileManagerPlans = lib.mapAttrs (
+    entry: _:
+    {
+      run = plans.${entry}.run // {
+        repeatOpen = {
+          strategy = "independent";
+        };
+        instance = null;
+        command = [ "/run/app-bin/yazi" ];
+      };
+    }
+    // lib.optionalAttrs private { inherit (plans.${entry}) bootstrap; }
+  ) (lib.filterAttrs (_: policy: policy.fileManager == "yazi") policies);
   wrapper =
     name: plan:
     let
@@ -631,6 +888,10 @@ let
             "${id}-${entry}"
         ) plan
       ) plans
+      ++ lib.mapAttrsToList (
+        entry: plan:
+        wrapper (if entry == "app" then "${id}-file-manager" else "${id}-${entry}-file-manager") plan
+      ) fileManagerPlans
       ++ [ keyFiles ]
       ++ map (
         name:
@@ -641,26 +902,42 @@ let
         }
       ) wineAliases;
   };
-  desktopLauncher = if desktopArgv == null then null else
-    let
-      appRun = plans.app.run;
-      desktopRun = appRun // {
-        command = desktopArgv;
-        instance = if appRun.instance == null then null else appRun.instance // {
-          commands = lib.unique (appRun.instance.commands ++ [ desktopArgv ]);
+  desktopLauncher =
+    if desktopArgv == null then
+      null
+    else
+      let
+        appRun = plans.app.run;
+        desktopRun = appRun // {
+          command = desktopArgv;
+          instance =
+            if appRun.instance == null then
+              null
+            else
+              appRun.instance
+              // {
+                commands = lib.unique (appRun.instance.commands ++ [ desktopArgv ]);
+              };
         };
-      };
-    in
-    wrapper "${id}-gui" (plans.app // { run = desktopRun; });
+      in
+      wrapper "${id}-gui" (plans.app // { run = desktopRun; });
   keyFiles = pkgs.runCommand "${id}-managed-app-keys" { } ''
     mkdir -p "$out/share/managed-apps/${id}"
-    ${lib.concatStringsSep "\n" (lib.mapAttrsToList (entry: plan:
-      lib.optionalString (plan.run.instance != null) ''
-        printf '%s\n' '${plan.run.instance.key}' > "$out/share/managed-apps/${id}/${entry}.key"
-      ''
-    ) plans)}
+    ${lib.concatStringsSep "\n" (
+      lib.mapAttrsToList (
+        entry: plan:
+        lib.optionalString (plan.run.instance != null) ''
+          printf '%s\n' '${plan.run.instance.key}' > "$out/share/managed-apps/${id}/${entry}.key"
+        ''
+      ) plans
+    )}
   '';
 in
 {
-  inherit plans launcher desktopLauncher;
+  inherit
+    plans
+    fileManagerPlans
+    launcher
+    desktopLauncher
+    ;
 }

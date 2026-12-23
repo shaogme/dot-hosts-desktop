@@ -1,85 +1,174 @@
 let
   sources = import ../hosts/virtual-box/npins;
-  pkgs = import sources.nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; };
+  pkgs = import sources.nixpkgs {
+    system = "x86_64-linux";
+    config.allowUnfree = true;
+  };
   rustRuntime = import ../modules/apps/lib/rust-runtime.nix { inherit pkgs; };
   inherit (pkgs) lib;
-  evaluate = settings: (import (pkgs.path + "/nixos/lib/eval-config.nix") {
-    inherit pkgs;
-    modules = [ ../modules/apps { system.stateVersion = "26.05"; } settings ];
-  }).config;
-  evaluateWithDataDefaults = settings: (import (pkgs.path + "/nixos/lib/eval-config.nix") {
-    inherit pkgs;
-    modules = [
-      ../modules/apps
-      ../modules/services/socks-tun.nix
-      ../modules/storage
-      ../config/storage/default.nix
-      ../config/apps/default.nix
-      { system.stateVersion = "26.05"; }
-      settings
-    ];
-  }).config;
-  niriWineProbe = (import (pkgs.path + "/nixos/lib/eval-config.nix") {
-    inherit pkgs;
-    modules = [
-      ../modules/apps
-      ({ lib, ... }: {
-        options.desktop.windowManager.niri = {
-          enable = lib.mkEnableOption "Niri regression probe";
-          autostart = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = [ ];
+  evaluate =
+    settings:
+    (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+      inherit pkgs;
+      modules = [
+        ../modules/apps
+        { system.stateVersion = "26.05"; }
+        settings
+      ];
+    }).config;
+  evaluateWithDataDefaults =
+    settings:
+    (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+      inherit pkgs;
+      modules = [
+        ../modules/apps
+        ../modules/fileManager
+        ../modules/portal
+        ../modules/services/socks-tun.nix
+        ../modules/storage
+        ../config/storage/default.nix
+        ../config/apps/default.nix
+        ({ lib, ... }: {
+          options.desktop.windowManager.niri = {
+            enable = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+            };
+            fileManager = lib.mkOption {
+              type = lib.types.attrsOf lib.types.anything;
+              default = { };
+            };
+            portal = lib.mkOption {
+              type = lib.types.attrsOf lib.types.anything;
+              default = { };
+            };
           };
-        };
-        config.desktop.windowManager.niri.enable = true;
-      })
-      {
-        system.stateVersion = "26.05";
-        desktop.apps.wine.enable = true;
-      }
-    ];
-  }).config;
-  apps = (evaluate {
-    desktop.apps.steam.enable = true;
-    desktop.apps."steam-run".enable = true;
-  }).desktop.apps;
-  plans = lib.mapAttrs (_: app: app.package.passthru.plans) (lib.filterAttrs (_: app: app ? entries) apps);
-  proxy = id: let r = plans.${id}.app.run; in
-    r.permissions == { display = if id == "v2rayn" then "x11" else "wayland"; network = "host"; }
-    && r.busProxy == null && r.capabilities == [] && r.grants == {};
-  inspect = id: entries: entries ? app && lib.all (entry:
+        })
+        {
+          system.stateVersion = "26.05";
+          desktop.fileManager.yazi.enable = lib.mkForce false;
+          desktop.fileManager.yazi.editor = "hx";
+          desktop.portal.termfilechooser.enable = lib.mkForce false;
+        }
+        settings
+      ];
+    }).config;
+  niriWineProbe =
+    (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+      inherit pkgs;
+      modules = [
+        ../modules/apps
+        ({ lib, ... }: {
+          options.desktop.windowManager.niri = {
+            enable = lib.mkEnableOption "Niri regression probe";
+            autostart = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              default = [ ];
+            };
+          };
+          config.desktop.windowManager.niri.enable = true;
+        })
+        {
+          system.stateVersion = "26.05";
+          desktop.apps.wine.enable = true;
+        }
+      ];
+    }).config;
+  apps =
+    (evaluate {
+      desktop.apps.steam.enable = true;
+      desktop.apps."steam-run".enable = true;
+    }).desktop.apps;
+  plans = lib.mapAttrs (_: app: app.package.passthru.plans) (
+    lib.filterAttrs (_: app: app ? entries) apps
+  );
+  proxy =
+    id:
     let
-      r = entries.${entry}.run;
-      closureMounts = lib.filter (mount: mount.kind == "closure") r.mounts;
+      r = plans.${id}.app.run;
     in
-    r.id == id && r.version == 5 && r.entry == entry && r.grants == {}
-    && builtins.length closureMounts == (if id == "chatgpt" then 0 else 1)
-    && (id == "chatgpt" || (
-      lib.hasPrefix "/nix/store/" (builtins.head closureMounts).source
-      && lib.hasSuffix "/store" (builtins.head closureMounts).source
-    ))
-    && lib.all (k: r.reasons.${k} != "") (builtins.attrNames r.permissions)
-    && lib.all (m: m.reason != "" && m.presence == "required" && m.kind != "grant"
-         && m.target != "/dev/dri" && m.target != "/sys" && m.target != "/nix/store" || (m.kind == "closure" && m.access == "ro")) r.mounts
-    && ((r.permissions ? network) != (builtins.elem "net" r.namespaces))
-  ) (builtins.attrNames entries);
-  file = { purpose = "import"; mode = "ro"; source.home = "配置 目录/代理.yaml"; reason = "订阅"; };
-  withFile = (evaluate { desktop.apps.v2rayn.entries.app.grants.input = file; }).desktop.apps.v2rayn.package.plans.app.run;
-  reject = id: config:
-    let result = (evaluate config).desktop.apps.${id}.package.plans;
-    in !(builtins.tryEval (builtins.deepSeq result true)).success;
+    r.permissions == {
+      display = if id == "v2rayn" then "x11" else "wayland";
+      network = "host";
+    }
+    && r.busProxy == null
+    && r.capabilities == [ ]
+    && r.grants == { };
+  inspect =
+    id: entries:
+    entries ? app
+    && lib.all (
+      entry:
+      let
+        r = entries.${entry}.run;
+        closureMounts = lib.filter (mount: mount.kind == "closure") r.mounts;
+      in
+      r.id == id
+      && r.version == 5
+      && r.entry == entry
+      && r.grants == { }
+      && builtins.length closureMounts == (if id == "chatgpt" then 0 else 1)
+      && (
+        id == "chatgpt"
+        || (
+          lib.hasPrefix "/nix/store/" (builtins.head closureMounts).source
+          && lib.hasSuffix "/store" (builtins.head closureMounts).source
+        )
+      )
+      && lib.all (k: r.reasons.${k} != "") (builtins.attrNames r.permissions)
+      && lib.all (
+        m:
+        m.reason != ""
+        && m.presence == "required"
+        && m.kind != "grant"
+        && m.target != "/dev/dri"
+        && m.target != "/sys"
+        && m.target != "/nix/store"
+        || (m.kind == "closure" && m.access == "ro")
+      ) r.mounts
+      && ((r.permissions ? network) != (builtins.elem "net" r.namespaces))
+    ) (builtins.attrNames entries);
+  file = {
+    purpose = "import";
+    mode = "ro";
+    source.home = "配置 目录/代理.yaml";
+    reason = "订阅";
+  };
+  withFile =
+    (evaluate { desktop.apps.v2rayn.entries.app.grants.input = file; })
+    .desktop.apps.v2rayn.package.plans.app.run;
+  reject =
+    id: config:
+    let
+      result = (evaluate config).desktop.apps.${id}.package.plans;
+    in
+    !(builtins.tryEval (builtins.deepSeq result true)).success;
   rejectProxy = opts: reject "v2rayn" { desktop.apps.v2rayn.entries.app = opts; };
-  project = { purpose = "project"; mode = "rw"; source.home = "Projects/demo"; reason = "开发"; };
+  project = {
+    purpose = "project";
+    mode = "rw";
+    source.home = "Projects/demo";
+    reason = "开发";
+  };
   steamRunOnly = evaluate { desktop.apps."steam-run".enable = true; };
   crossDomain = evaluate {
-    desktop.appPolicy.roots = { data = "/data/dev"; media = "/mnt/dev"; };
+    desktop.appPolicy.roots = {
+      data = "/data/dev";
+      media = "/mnt/dev";
+    };
     desktop.apps.vscode.enable = true;
     desktop.apps.vscode.entries.app.grants.repo = project // {
-      source = { root = "data"; relative = "repo"; };
+      source = {
+        root = "data";
+        relative = "repo";
+      };
     };
     desktop.apps.vscode-insiders.enable = true;
     desktop.apps.vscode-insiders.entries.app.grants.repo = project // {
-      source = { root = "media"; relative = "repo"; };
+      source = {
+        root = "media";
+        relative = "repo";
+      };
     };
   };
   vscodeGuiPackage = (evaluate { desktop.apps.vscode.enable = true; }).desktop.apps.vscode.package;
@@ -95,38 +184,48 @@ let
     reason = "test";
     target.home = null;
   };
-  aggregatedConflictPlan = (evaluate {
-    desktop.apps.vscode.enable = true;
-    desktop.appPolicy.active.syntheticOne.app = {
-      domain = "one";
-      grants.repo = conflictSource;
-    };
-    desktop.appPolicy.active.syntheticTwo.app = {
-      domain = "two";
-      grants.repo = conflictSource // { reason = "other"; };
-    };
-  }).desktop.apps.vscode.package.plans.app.run;
-  homeTarget = (evaluate {
-    desktop.apps.firefox.enable = true;
-    desktop.apps.firefox.entries.app.grants.downloads = {
-      purpose = "download";
-      mode = "rw";
-      target.home = "Downloads";
-      source.home = "Downloads";
-      reason = "browser downloads";
-    };
-  }).desktop.apps.firefox.package.plans.app.run;
+  aggregatedConflictPlan =
+    (evaluate {
+      desktop.apps.vscode.enable = true;
+      desktop.appPolicy.active.syntheticOne.app = {
+        domain = "one";
+        grants.repo = conflictSource;
+      };
+      desktop.appPolicy.active.syntheticTwo.app = {
+        domain = "two";
+        grants.repo = conflictSource // {
+          reason = "other";
+        };
+      };
+    }).desktop.apps.vscode.package.plans.app.run;
+  homeTarget =
+    (evaluate {
+      desktop.apps.firefox.enable = true;
+      desktop.apps.firefox.entries.app.grants.downloads = {
+        purpose = "download";
+        mode = "rw";
+        target.home = "Downloads";
+        source.home = "Downloads";
+        reason = "browser downloads";
+      };
+    }).desktop.apps.firefox.package.plans.app.run;
   sharedData = evaluate {
     desktop.appPolicy.roots.data = "/data";
     desktop.apps.vscode.enable = true;
     desktop.apps.vscode-insiders.enable = true;
     desktop.apps.vscode.entries.app.grants.coding = project // {
       share = "coding";
-      source = { root = "data"; relative = "coding"; };
+      source = {
+        root = "data";
+        relative = "coding";
+      };
     };
     desktop.apps.vscode-insiders.entries.app.grants.coding = project // {
       share = "coding";
-      source = { root = "data"; relative = "coding"; };
+      source = {
+        root = "data";
+        relative = "coding";
+      };
     };
   };
   sharedDataAssertions = sharedData.assertions;
@@ -135,10 +234,16 @@ let
     desktop.apps.vscode.enable = true;
     desktop.apps.vscode-insiders.enable = true;
     desktop.apps.vscode.entries.app.grants.coding = project // {
-      source = { root = "data"; relative = "coding"; };
+      source = {
+        root = "data";
+        relative = "coding";
+      };
     };
     desktop.apps.vscode-insiders.entries.app.grants.coding = project // {
-      source = { root = "data"; relative = "coding"; };
+      source = {
+        root = "data";
+        relative = "coding";
+      };
     };
   };
   invalidShareAssertions = unsharedData.assertions;
@@ -155,9 +260,17 @@ let
     desktop.apps.wine.enable = true;
     desktop.apps.onlyoffice.enable = true;
   };
+  disabledFileManagerData = evaluateWithDataDefaults {
+    desktop.apps.firefox.enable = true;
+    desktop.apps.firefox.entries.app.fileManager = lib.mkForce null;
+  };
   configuredFirefoxPlan = configuredData.desktop.apps.firefox.package.passthru.plans.app.run;
-  configuredFirefoxDeveloperPlan = configuredData.desktop.apps.firefox-developer-edition.package.passthru.plans.app.run;
-  configuredTelegramPlan = configuredData.desktop.apps.telegram-desktop.package.passthru.plans.app.run;
+  configuredFirefoxFileManagerPlan =
+    configuredData.desktop.apps.firefox.package.passthru.fileManagerPlans.app.run;
+  configuredFirefoxDeveloperPlan =
+    configuredData.desktop.apps.firefox-developer-edition.package.passthru.plans.app.run;
+  configuredTelegramPlan =
+    configuredData.desktop.apps.telegram-desktop.package.passthru.plans.app.run;
   configuredClashPlan = configuredData.desktop.apps.clash-verge.package.passthru.plans.app.run;
   configuredQQPlan = configuredData.desktop.apps.qq.package.passthru.plans.app.run;
   configuredWeChatPlan = configuredData.desktop.apps.wechat.package.passthru.plans.app.run;
@@ -166,124 +279,267 @@ let
   configuredWinePlan = configuredData.desktop.apps.wine.package.passthru.plans.app.run;
   configuredChatGPTApp = configuredData.desktop.apps.chatgpt.package.passthru.plans.app.run;
   configuredChatGPTShell = configuredData.desktop.apps.chatgpt.package.passthru.plans.shell.run;
-  onlyofficeHybrid = (evaluate {
-    desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-ibus";
-  }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
-  onlyofficeXim = (evaluate {
-    desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-xim";
-  }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
-  systemFonts = (evaluate {
-    desktop.apps.onlyoffice.entries.app.fonts = "system";
-  }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
+  configuredChatGPTFileManagerPlans =
+    configuredData.desktop.apps.chatgpt.package.passthru.fileManagerPlans;
+  configuredChatGPTShellFileManagerPlan = configuredChatGPTFileManagerPlans.shell.run;
+  configuredFirefoxYaziConfig =
+    (lib.findFirst (mount: mount.target == "/run/yazi") { } configuredFirefoxFileManagerPlan.mounts)
+    .source;
+  configuredChatGPTShellYaziConfig =
+    (lib.findFirst (
+      mount: mount.target == "/run/yazi"
+    ) { } configuredChatGPTShellFileManagerPlan.mounts).source;
+  disabledFileManagerPackage = disabledFileManagerData.desktop.apps.firefox.package;
+  onlyofficeHybrid =
+    (evaluate {
+      desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-ibus";
+    }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
+  onlyofficeXim =
+    (evaluate {
+      desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-xim";
+    }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
+  systemFonts =
+    (evaluate {
+      desktop.apps.onlyoffice.entries.app.fonts = "system";
+    }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
 in
 assert builtins.length (builtins.attrNames plans) == 16;
 assert builtins.deepSeq plans (lib.all lib.id (lib.mapAttrsToList inspect plans));
 assert proxy "v2rayn" && proxy "clash-verge";
 assert plans.steam.steam-run.run.domain != plans.steam.app.run.domain;
-assert plans.steam.steam-run.run.permissions == {};
+assert plans.steam.steam-run.run.permissions == { };
 assert !(steamRunOnly.desktop.apps.steam.package.plans ? app);
 assert steamRunOnly.desktop.apps.steam.package.plans ? steam-run;
-assert !(builtins.elem steamRunOnly.desktop.apps.steam.package steamRunOnly.environment.systemPackages);
+assert
+  !(builtins.elem steamRunOnly.desktop.apps.steam.package steamRunOnly.environment.systemPackages);
 assert lib.any (package: package.name == "steam-run-entry") steamRunOnly.environment.systemPackages;
 assert !(steamRunOnly.hardware.graphics.enable or false);
 assert lib.any (grant: lib.elem "vscode-insiders.app.repo" grant.ids) crossPlan.conflictGrants;
-assert lib.any (grant:
-  lib.elem "syntheticOne.app.repo" grant.ids && lib.elem "syntheticTwo.app.repo" grant.ids
+assert lib.any (
+  grant: lib.elem "syntheticOne.app.repo" grant.ids && lib.elem "syntheticTwo.app.repo" grant.ids
 ) aggregatedConflictPlan.conflictGrants;
 assert vscodeGuiPackage.passthru.desktopLauncher != null;
 assert plans.chatgpt.shell.run.domain == plans.chatgpt.app.run.domain;
 assert plans.chatgpt.shell.bootstrap.generation == plans.chatgpt.app.bootstrap.generation;
 assert plans.chatgpt.shell.bootstrap.roots == plans.chatgpt.app.bootstrap.roots;
-assert plans.chatgpt.app.bootstrap.generation == builtins.hashString "sha256" (builtins.toJSON {
-  formatVersion = 1;
-  roots = plans.chatgpt.app.bootstrap.roots;
-});
-assert plans.chatgpt.app.bootstrap.roots == lib.sort builtins.lessThan (lib.unique plans.chatgpt.app.bootstrap.roots);
+assert
+  plans.chatgpt.app.bootstrap.generation == builtins.hashString "sha256" (
+    builtins.toJSON {
+      formatVersion = 1;
+      roots = plans.chatgpt.app.bootstrap.roots;
+    }
+  );
+assert
+  plans.chatgpt.app.bootstrap.roots
+  == lib.sort builtins.lessThan (lib.unique plans.chatgpt.app.bootstrap.roots);
 assert !(plans.chatgpt ? vm || plans.chatgpt ? container);
-assert plans.chatgpt.shell.run.busProxy == null && plans.chatgpt.shell.run.capabilities == [];
+assert plans.chatgpt.shell.run.busProxy == null && plans.chatgpt.shell.run.capabilities == [ ];
 assert withFile.permissions == plans.v2rayn.app.run.permissions;
 assert lib.filter (m: m.kind != "grant") withFile.mounts == plans.v2rayn.app.run.mounts;
-assert (lib.findFirst (m: m.kind == "grant") {} withFile.mounts).target == "/grants/input";
-assert (lib.findFirst (m: m.kind == "grant") {} homeTarget.mounts).target == "/home/app/Downloads";
+assert (lib.findFirst (m: m.kind == "grant") { } withFile.mounts).target == "/grants/input";
+assert (lib.findFirst (m: m.kind == "grant") { } homeTarget.mounts).target == "/home/app/Downloads";
 assert homeTarget.environment.XDG_DOWNLOAD_DIR == "/home/app/Downloads";
-assert !(lib.any (a: !a.assertion && a.message == "desktop.apps: overlapping grants in different state domains")
-  sharedDataAssertions);
-assert lib.any (a: !a.assertion && a.message == "desktop.apps: overlapping grants in different state domains")
-  invalidShareAssertions;
+assert
+  !(lib.any (
+    a: !a.assertion && a.message == "desktop.apps: overlapping grants in different state domains"
+  ) sharedDataAssertions);
+assert lib.any (
+  a: !a.assertion && a.message == "desktop.apps: overlapping grants in different state domains"
+) invalidShareAssertions;
 assert configuredData.desktop.appPolicy.roots.data == "/data";
+assert configuredData.desktop.appPolicy.active.firefox.app.fileManager == "yazi";
+assert configuredData.desktop.appPolicy.active.chatgpt.app.fileManager == "yazi";
+assert configuredData.desktop.appPolicy.active.chatgpt.shell.fileManager == "yazi";
+assert configuredData.desktop.appPolicy.active.chatgpt.container.fileManager == "yazi";
+assert configuredData.desktop.appPolicy.active.chatgpt.vm.fileManager == "yazi";
+assert !(configuredFirefoxPlan ? fileManager);
+assert !(configuredFirefoxPlan.permissions ? fileManager);
+assert configuredFirefoxFileManagerPlan.command == [ "/run/app-bin/yazi" ];
+assert configuredFirefoxFileManagerPlan.repeatOpen.strategy == "independent";
+assert configuredFirefoxFileManagerPlan.instance == null;
+assert lib.any (
+  mount: mount.kind == "executable" && mount.target == "/run/app-bin/yazi"
+) configuredFirefoxFileManagerPlan.mounts;
+assert lib.any (
+  mount: mount.kind == "link" && mount.target == "/run/yazi"
+) configuredFirefoxFileManagerPlan.mounts;
+assert lib.any (
+  mount: mount.kind == "link" && mount.target == "/run/app-tools"
+) configuredFirefoxFileManagerPlan.mounts;
+assert lib.all (
+  entry: entry.run.repeatOpen.strategy == "independent" && entry.run.instance == null
+) (builtins.attrValues configuredChatGPTFileManagerPlans);
+assert
+  configuredChatGPTFileManagerPlans.app.bootstrap.roots
+  == configuredData.desktop.apps.chatgpt.package.passthru.plans.app.bootstrap.roots;
+assert
+  configuredChatGPTFileManagerPlans.shell.bootstrap.roots
+  == configuredData.desktop.apps.chatgpt.package.passthru.plans.shell.bootstrap.roots;
+assert disabledFileManagerPackage.passthru.fileManagerPlans == { };
+assert
+  !(lib.any (
+    mount: mount.target == "/run/app-bin/yazi"
+  ) disabledFileManagerPackage.passthru.plans.app.run.mounts);
 assert builtins.hasAttr "/data/downloads/firefox" configuredData.desktop.storage.paths;
-assert (lib.findFirst (m: m.kind == "grant" && m.source.purpose == "download") {} configuredFirefoxPlan.mounts).target
-  == "/home/app/Downloads";
-assert (lib.findFirst (m: m.kind == "grant" && m.source.purpose == "shared") {} configuredFirefoxPlan.mounts).access
-  == "ro";
-assert configuredFirefoxPlan.busProxy.policy.talk == [
-  { kind = "namespace"; base = "org.mozilla.firefox"; }
-];
-assert lib.any (rule:
-  rule.name == { kind = "namespace"; base = "org.mozilla.firefox"; }
-  && rule.interface == null && rule.member == null && rule.path == null
+assert
+  (lib.findFirst (
+    m: m.kind == "grant" && m.source.purpose == "download"
+  ) { } configuredFirefoxPlan.mounts).target == "/home/app/Downloads";
+assert
+  (lib.findFirst (
+    m: m.kind == "grant" && m.source.purpose == "shared"
+  ) { } configuredFirefoxPlan.mounts).access == "ro";
+assert
+  configuredFirefoxPlan.busProxy.policy.talk == [
+    {
+      kind = "namespace";
+      base = "org.mozilla.firefox";
+    }
+  ];
+assert lib.any (
+  rule:
+  rule.name == {
+    kind = "namespace";
+    base = "org.mozilla.firefox";
+  }
+  && rule.interface == null
+  && rule.member == null
+  && rule.path == null
 ) configuredFirefoxPlan.busProxy.policy.broadcasts;
-assert configuredFirefoxPlan.busProxy.policy.callbacks == [
-  {
-    sender = { kind = "unique"; };
-    destination = { kind = "unique"; };
-    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
-    interface = "org.mozilla.firefox";
-    member = "OpenURL";
-  }
-  {
-    sender = { kind = "unique"; };
-    destination = { kind = "namespace"; base = "org.mozilla.firefox"; };
-    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
-    interface = "org.mozilla.firefox";
-    member = "OpenURL";
-  }
-];
-assert configuredFirefoxPlan.busProxy.policy.unicast_signals == [];
-assert configuredFirefoxDeveloperPlan.busProxy.policy.talk == [
-  { kind = "namespace"; base = "org.mozilla.firefox_dev"; }
-  { kind = "namespace"; base = "org.mozilla.firefox"; }
-];
-assert lib.all (name:
-  lib.any (rule:
-    rule.name == { kind = "namespace"; base = name; }
-    && rule.interface == null && rule.member == null && rule.path == null
-  ) configuredFirefoxDeveloperPlan.busProxy.policy.broadcasts
-) [ "org.mozilla.firefox_dev" "org.mozilla.firefox" ];
-assert configuredFirefoxDeveloperPlan.busProxy.policy.callbacks == [
-  {
-    sender = { kind = "unique"; };
-    destination = { kind = "unique"; };
-    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
-    interface = "org.mozilla.firefox";
-    member = "OpenURL";
-  }
-  {
-    sender = { kind = "unique"; };
-    destination = { kind = "namespace"; base = "org.mozilla.firefox_dev"; };
-    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
-    interface = "org.mozilla.firefox";
-    member = "OpenURL";
-  }
-  {
-    sender = { kind = "unique"; };
-    destination = { kind = "namespace"; base = "org.mozilla.firefox"; };
-    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
-    interface = "org.mozilla.firefox";
-    member = "OpenURL";
-  }
-];
-assert configuredFirefoxDeveloperPlan.busProxy.policy.unicast_signals == [];
+assert
+  configuredFirefoxPlan.busProxy.policy.callbacks == [
+    {
+      sender = {
+        kind = "unique";
+      };
+      destination = {
+        kind = "unique";
+      };
+      path = {
+        kind = "exact";
+        value = "/org/mozilla/firefox/Remote";
+      };
+      interface = "org.mozilla.firefox";
+      member = "OpenURL";
+    }
+    {
+      sender = {
+        kind = "unique";
+      };
+      destination = {
+        kind = "namespace";
+        base = "org.mozilla.firefox";
+      };
+      path = {
+        kind = "exact";
+        value = "/org/mozilla/firefox/Remote";
+      };
+      interface = "org.mozilla.firefox";
+      member = "OpenURL";
+    }
+  ];
+assert configuredFirefoxPlan.busProxy.policy.unicast_signals == [ ];
+assert
+  configuredFirefoxDeveloperPlan.busProxy.policy.talk == [
+    {
+      kind = "namespace";
+      base = "org.mozilla.firefox_dev";
+    }
+    {
+      kind = "namespace";
+      base = "org.mozilla.firefox";
+    }
+  ];
+assert lib.all
+  (
+    name:
+    lib.any (
+      rule:
+      rule.name == {
+        kind = "namespace";
+        base = name;
+      }
+      && rule.interface == null
+      && rule.member == null
+      && rule.path == null
+    ) configuredFirefoxDeveloperPlan.busProxy.policy.broadcasts
+  )
+  [
+    "org.mozilla.firefox_dev"
+    "org.mozilla.firefox"
+  ];
+assert
+  configuredFirefoxDeveloperPlan.busProxy.policy.callbacks == [
+    {
+      sender = {
+        kind = "unique";
+      };
+      destination = {
+        kind = "unique";
+      };
+      path = {
+        kind = "exact";
+        value = "/org/mozilla/firefox/Remote";
+      };
+      interface = "org.mozilla.firefox";
+      member = "OpenURL";
+    }
+    {
+      sender = {
+        kind = "unique";
+      };
+      destination = {
+        kind = "namespace";
+        base = "org.mozilla.firefox_dev";
+      };
+      path = {
+        kind = "exact";
+        value = "/org/mozilla/firefox/Remote";
+      };
+      interface = "org.mozilla.firefox";
+      member = "OpenURL";
+    }
+    {
+      sender = {
+        kind = "unique";
+      };
+      destination = {
+        kind = "namespace";
+        base = "org.mozilla.firefox";
+      };
+      path = {
+        kind = "exact";
+        value = "/org/mozilla/firefox/Remote";
+      };
+      interface = "org.mozilla.firefox";
+      member = "OpenURL";
+    }
+  ];
+assert configuredFirefoxDeveloperPlan.busProxy.policy.unicast_signals == [ ];
 assert configuredChatGPTApp.grants == configuredChatGPTShell.grants;
 assert configuredChatGPTApp.permissions.tray == "status-notifier";
-assert configuredChatGPTApp.busProxy.policy.talk == [
-  { kind = "exact"; base = "org.kde.StatusNotifierWatcher"; }
-  { kind = "exact"; base = "org.freedesktop.StatusNotifierWatcher"; }
-];
-assert configuredChatGPTApp.busProxy.policy.own == [
-  { kind = "pid_id"; base = "org.kde.StatusNotifierItem"; }
-  { kind = "pid_id"; base = "org.freedesktop.StatusNotifierItem"; }
-];
+assert
+  configuredChatGPTApp.busProxy.policy.talk == [
+    {
+      kind = "exact";
+      base = "org.kde.StatusNotifierWatcher";
+    }
+    {
+      kind = "exact";
+      base = "org.freedesktop.StatusNotifierWatcher";
+    }
+  ];
+assert
+  configuredChatGPTApp.busProxy.policy.own == [
+    {
+      kind = "pid_id";
+      base = "org.kde.StatusNotifierItem";
+    }
+    {
+      kind = "pid_id";
+      base = "org.freedesktop.StatusNotifierItem";
+    }
+  ];
 assert configuredChatGPTShell.busProxy == null;
 assert configuredSteamPlan.permissions.tray == "status-notifier";
 assert configuredQQPlan.permissions.tray == "status-notifier";
@@ -295,39 +551,86 @@ assert configuredWeChatPlan.environment.QT_IM_MODULE == "text-input-unstable-v3"
 assert !(configuredWeChatPlan.environment ? DISPLAY);
 assert !(configuredWeChatPlan.environment ? GTK_IM_MODULE);
 assert !(configuredWeChatPlan.environment ? QT_IM_MODULES);
-assert !(lib.any (rule: rule.name.base == "org.fcitx.Fcitx5" || rule.name.base == "org.freedesktop.IBus") configuredWeChatPlan.busProxy.policy.calls);
+assert
+  !(lib.any (
+    rule: rule.name.base == "org.fcitx.Fcitx5" || rule.name.base == "org.freedesktop.IBus"
+  ) configuredWeChatPlan.busProxy.policy.calls);
 assert configuredV2RayNPlan.permissions.tray == "status-notifier";
 assert configuredTelegramPlan.permissions.tray == "status-notifier";
 assert configuredClashPlan.permissions.tray == "status-notifier";
 assert lib.all (plan: plan.busProxy != null) [
-  configuredSteamPlan configuredQQPlan configuredWeChatPlan configuredV2RayNPlan
-  configuredTelegramPlan configuredClashPlan
+  configuredSteamPlan
+  configuredQQPlan
+  configuredWeChatPlan
+  configuredV2RayNPlan
+  configuredTelegramPlan
+  configuredClashPlan
 ];
 assert lib.hasInfix "/bin/wine-sni-bridge --byte-order native"
   configuredData.systemd.user.services.wine-sni-bridge.serviceConfig.ExecStart;
-assert lib.any (rule: (rule.match._props.app-id or "") == "^(wine-sni-bridge)$")
-  configuredData.desktop.apps.wine.windowRules;
+assert lib.any (
+  rule: (rule.match._props.app-id or "") == "^(wine-sni-bridge)$"
+) configuredData.desktop.apps.wine.windowRules;
 assert niriWineProbe.desktop.windowManager.niri.autostart != [ ];
 assert configuredSteamPlan.grants.library.share == configuredWinePlan.grants.Games.share;
 assert configuredSteamPlan.grants.library.base == "/data";
-assert rejectProxy { extraBwrapArgs = []; };
+assert rejectProxy { extraBwrapArgs = [ ]; };
 assert rejectProxy { route = "bypass"; };
 assert rejectProxy { audio = "pulse"; };
-assert rejectProxy { grants.f = file // { mode = "rw"; }; };
-assert rejectProxy { grants.f = file // { reason = " "; }; };
-assert rejectProxy { grants.f = file // { target.home = "/tmp"; }; };
-assert rejectProxy { grants.f = file // { target.home = "../Downloads"; }; };
-assert rejectProxy { grants.f = file // { share = "shared-file"; }; };
+assert rejectProxy {
+  grants.f = file // {
+    mode = "rw";
+  };
+};
+assert rejectProxy {
+  grants.f = file // {
+    reason = " ";
+  };
+};
+assert rejectProxy {
+  grants.f = file // {
+    target.home = "/tmp";
+  };
+};
+assert rejectProxy {
+  grants.f = file // {
+    target.home = "../Downloads";
+  };
+};
+assert rejectProxy {
+  grants.f = file // {
+    share = "shared-file";
+  };
+};
 assert rejectProxy { grants."../x" = file; };
-assert lib.all (home: rejectProxy { grants.f = file // { source = { inherit home; }; }; })
-  [ "/data" "." "foo/../a" "a//b" ".sandboxes/qq" ".ssh/key" "bad\nname" "$HOME/file" ];
+assert lib.all
+  (
+    home:
+    rejectProxy {
+      grants.f = file // {
+        source = { inherit home; };
+      };
+    }
+  )
+  [
+    "/data"
+    "."
+    "foo/../a"
+    "a//b"
+    ".sandboxes/qq"
+    ".ssh/key"
+    "bad\nname"
+    "$HOME/file"
+  ];
 assert onlyofficeHybrid.permissions.inputMethod == "fcitx-ibus";
 assert onlyofficeHybrid.environment.QT_IM_MODULE == "ibus";
 assert onlyofficeHybrid.environment.GTK_IM_MODULE == "fcitx";
 assert onlyofficeHybrid.environment.XMODIFIERS == "@im=fcitx";
 assert onlyofficeHybrid.environment ? GTK_IM_MODULE_FILE;
 assert lib.any (rule: rule.name.base == "org.fcitx.Fcitx5") onlyofficeHybrid.busProxy.policy.calls;
-assert lib.any (rule: rule.name.base == "org.freedesktop.IBus") onlyofficeHybrid.busProxy.policy.calls;
+assert lib.any (
+  rule: rule.name.base == "org.freedesktop.IBus"
+) onlyofficeHybrid.busProxy.policy.calls;
 assert onlyofficeXim.permissions.inputMethod == "fcitx-xim";
 assert !(onlyofficeXim.environment ? QT_IM_MODULE);
 assert onlyofficeXim.environment.GTK_IM_MODULE == "xim";
@@ -343,14 +646,34 @@ assert reject "onlyoffice" {
 };
 assert lib.hasInfix "glibc-locales" onlyofficeXim.environment.LOCALE_ARCHIVE;
 assert onlyofficeXim.busProxy == null;
-assert reject "vscode" { desktop.apps.vscode.entries.app.grants = {
-  first = project; second = project // { source.home = "Projects"; };
-}; };
-assert reject "vscode" { desktop.appPolicy.roots = { a = "/data/dev"; b = "/data/dev/code"; };
+assert reject "vscode" {
   desktop.apps.vscode.entries.app.grants = {
-    first = project // { source = { root = "a"; relative = "code"; }; };
-    second = project // { source = { root = "b"; relative = "demo"; }; };
-  }; };
+    first = project;
+    second = project // {
+      source.home = "Projects";
+    };
+  };
+};
+assert reject "vscode" {
+  desktop.appPolicy.roots = {
+    a = "/data/dev";
+    b = "/data/dev/code";
+  };
+  desktop.apps.vscode.entries.app.grants = {
+    first = project // {
+      source = {
+        root = "a";
+        relative = "code";
+      };
+    };
+    second = project // {
+      source = {
+        root = "b";
+        relative = "demo";
+      };
+    };
+  };
+};
 assert reject "chatgpt" { desktop.apps.chatgpt.entries.app.grants.repo = project; };
 assert reject "v2rayn" { desktop.apps.v2rayn.entries.shell.enable = true; };
 assert reject "v2rayn" { desktop.appPolicy.deny = [ "network" ]; };
@@ -360,5 +683,8 @@ pkgs.runCommand "sandbox-security-check" { } ''
   test -x ${rustRuntime}/bin/app-launcher
   test -x ${rustRuntime}/bin/app-instance-runner
   test -x ${rustRuntime}/bin/xdg-open-portal
+  grep -F 'xdg-open %s1' ${configuredFirefoxYaziConfig}/yazi.toml
+  ! grep -F 'xdg-open' ${configuredChatGPTShellYaziConfig}/yazi.toml
+  ! grep -F 'shell ' ${configuredChatGPTShellYaziConfig}/keymap.toml
   touch "$out"
 ''

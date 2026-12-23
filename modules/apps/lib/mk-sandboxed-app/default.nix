@@ -1,4 +1,8 @@
-{ pkgs, lib ? pkgs.lib, settings ? {} }:
+{
+  pkgs,
+  lib ? pkgs.lib,
+  settings ? { },
+}:
 
 let
   typesLib = import ./types.nix { inherit lib; };
@@ -12,42 +16,49 @@ let
 
   # 核心装配
   mkCore =
-    { pname
-    , version
-    , src
-    , execPath ? null
-    , desktopExecPath ? null
-    , desktopPreRunHooks ? [ ]
-    , desktopBinaryName ? "${pname}-gui"
-    , winExecPath ? null
-    , wine ? null
-    , binaryName ? pname
-    , fhsBase
-    , extraPkgs ? null
-    , env ? { }
-    , preRunHooks ? [ ]
-    , runInDirectory ? null
-    , fhsExtraCommands ? [ ]
-    , postUnpackHooks ? [ ]
-    , postBuildHooks ? [ ]
-    , icons ? null
-    , desktop ? { }
-    , aliases ? [ ]
-    , windowRules ? [ ]
-    , multiArch ? false
-    , multiPkgs ? null
-    , includeClosures ? false
+    {
+      pname,
+      version,
+      src,
+      execPath ? null,
+      desktopExecPath ? null,
+      desktopPreRunHooks ? [ ],
+      desktopBinaryName ? "${pname}-gui",
+      winExecPath ? null,
+      wine ? null,
+      binaryName ? pname,
+      fhsBase,
+      extraPkgs ? null,
+      env ? { },
+      preRunHooks ? [ ],
+      runInDirectory ? null,
+      fhsExtraCommands ? [ ],
+      postUnpackHooks ? [ ],
+      postBuildHooks ? [ ],
+      icons ? null,
+      desktop ? { },
+      aliases ? [ ],
+      windowRules ? [ ],
+      multiArch ? false,
+      multiPkgs ? null,
+      includeClosures ? false,
     }:
     let
       isWine = winExecPath != null || wine != null;
       _checkExec =
         if !isWine && execPath == null then
           throw "mkSandboxedApp: 必须提供 execPath (若为 wineApp 可省略 winExecPath 以进入通用 Wine 容器模式)"
-        else true;
+        else
+          true;
 
       srcADT = typesLib.normalizeSrc { inherit src; };
       unpacked = unpackedLib.mkUnpacked {
-        inherit pname version srcADT postUnpackHooks;
+        inherit
+          pname
+          version
+          srcADT
+          postUnpackHooks
+          ;
       };
 
       staticEnv = typesLib.normalizeEnv { inherit env; };
@@ -57,7 +68,12 @@ let
           let
             wineCfg = typesLib.normalizeWine (if wine != null then wine else { });
             wineLauncherArgs = {
-              inherit pname unpacked winExecPath wineCfg;
+              inherit
+                pname
+                unpacked
+                winExecPath
+                wineCfg
+                ;
               env = staticEnv;
               inherit preRunHooks runInDirectory;
             };
@@ -71,30 +87,36 @@ let
           };
 
       desktopLauncher =
-        if desktopExecPath == null then null
-        else launcherLib.mkLauncherEnv {
-          pname = "${pname}-desktop";
-          inherit unpacked env;
-          execPath = desktopExecPath;
-          preRunHooks = desktopPreRunHooks;
-          inherit runInDirectory;
-        };
+        if desktopExecPath == null then
+          null
+        else
+          launcherLib.mkLauncherEnv {
+            pname = "${pname}-desktop";
+            inherit unpacked env;
+            execPath = desktopExecPath;
+            preRunHooks = desktopPreRunHooks;
+            inherit runInDirectory;
+          };
 
       extraBuildCommands = typesLib.resolveExtraBuildCommands { inherit fhsExtraCommands; };
 
       appFhsBase =
-        if extraPkgs == null then fhsBase
+        if extraPkgs == null then
+          fhsBase
         else
           let
             extraFn =
-              if lib.isFunction extraPkgs then extraPkgs
-              else if lib.isList extraPkgs then (_: extraPkgs)
-              else throw "mkSandboxedApp: extraPkgs 必须是列表或函数 (pkgs: [ ... ])";
+              if lib.isFunction extraPkgs then
+                extraPkgs
+              else if lib.isList extraPkgs then
+                (_: extraPkgs)
+              else
+                throw "mkSandboxedApp: extraPkgs 必须是列表或函数 (pkgs: [ ... ])";
           in
           fhsBasesLib.extend fhsBase extraFn;
-      hasSystemFonts = lib.any
-        (entry: (lib.attrByPath [ "entries" entry "fonts" ] null settings) == "system")
-        (builtins.attrNames (settings.entries or { }));
+      hasSystemFonts = lib.any (
+        entry: (lib.attrByPath [ "entries" entry "fonts" ] null settings) == "system"
+      ) (builtins.attrNames (settings.entries or { }));
       appFhsBaseWithFonts =
         if hasSystemFonts then
           fhsBasesLib.extend appFhsBase (_: settings.fontPackages or [ ])
@@ -110,14 +132,23 @@ let
         else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "ibus" then
           fhsBasesLib.extend appFhsBaseWithFonts (p: [ p.ibus ])
         else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx-ibus" then
-          fhsBasesLib.extend appFhsBaseWithFonts (p: [ p.fcitx5-gtk p.ibus ])
+          fhsBasesLib.extend appFhsBaseWithFonts (p: [
+            p.fcitx5-gtk
+            p.ibus
+          ])
         else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx-xim" then
           fhsBasesLib.extend appFhsBaseWithFonts (p: [ p.glibcLocales ])
         else
           appFhsBaseWithFonts;
 
       fhs = fhsEnvLib.mkFhsEnv {
-        inherit pname extraBuildCommands multiArch multiPkgs includeClosures;
+        inherit
+          pname
+          extraBuildCommands
+          multiArch
+          multiPkgs
+          includeClosures
+          ;
         fhsBase = effectiveFhsBase;
       };
       init = pkgs.writeShellScript "${pname}-init" ''
@@ -125,95 +156,168 @@ let
         ${launcher.profile}
         exec "${launcher.runScript}" "$@"
       '';
-      desktopInit = if desktopLauncher == null then null else pkgs.writeShellScript "${pname}-desktop-init" ''
-        set -e
-        ${desktopLauncher.profile}
-        exec "${desktopLauncher.runScript}" "$@"
-      '';
+      desktopInit =
+        if desktopLauncher == null then
+          null
+        else
+          pkgs.writeShellScript "${pname}-desktop-init" ''
+            set -e
+            ${desktopLauncher.profile}
+            exec "${desktopLauncher.runScript}" "$@"
+          '';
       managed = import ../managed.nix {
-        inherit pkgs lib settings fhs env;
+        inherit
+          pkgs
+          lib
+          settings
+          fhs
+          env
+          ;
         id = pname;
-        command = entry: if entry == "steam-run" then [
-          "${pkgs.bash}/bin/bash" "-ec" ''test "$#" -gt 0 && exec "$@"'' "steam-run"
-        ] else [ (toString init) ] ++ lib.optional isWine "wine";
-        desktopCommand = if desktopInit == null then null else [ (toString desktopInit) ] ++ lib.optional isWine "wine";
+        command =
+          entry:
+          if entry == "steam-run" then
+            [
+              "${pkgs.bash}/bin/bash"
+              "-ec"
+              ''test "$#" -gt 0 && exec "$@"''
+              "steam-run"
+            ]
+          else
+            [ (toString init) ] ++ lib.optional isWine "wine";
+        desktopCommand =
+          if desktopInit == null then null else [ (toString desktopInit) ] ++ lib.optional isWine "wine";
         wineAliases = lib.optionals isWine aliases;
         cwd = if runInDirectory == null then "/home/app" else "${unpacked}/${runInDirectory}";
       };
       wrapper = managed.launcher;
-      ordinaryAliases = if isWine then [ "wine-box" "wine-sandboxed" ] else aliases;
+      ordinaryAliases =
+        if isWine then
+          [
+            "wine-box"
+            "wine-sandboxed"
+          ]
+        else
+          aliases;
 
       iconsADT = typesLib.normalizeIcons { inherit icons; };
       desktopItem = desktopLib.mkDesktopItem {
         inherit pname desktop;
         binaryName = if desktopExecPath == null then binaryName else desktopBinaryName;
       };
-      iconsDrv = desktopLib.mkIcons { inherit pname unpacked iconsADT aliases; };
-      aliasesDrv = desktopLib.mkAliases { inherit pname binaryName wrapper; aliases = ordinaryAliases; };
+      iconsDrv = desktopLib.mkIcons {
+        inherit
+          pname
+          unpacked
+          iconsADT
+          aliases
+          ;
+      };
+      aliasesDrv = desktopLib.mkAliases {
+        inherit pname binaryName wrapper;
+        aliases = ordinaryAliases;
+      };
     in
     assert _checkExec;
     desktopLib.mkFinalPackage {
-      inherit pname version wrapper desktopItem iconsDrv aliasesDrv postBuildHooks unpacked fhs; inherit (managed) plans desktopLauncher;
+      inherit
+        pname
+        version
+        wrapper
+        desktopItem
+        iconsDrv
+        aliasesDrv
+        postBuildHooks
+        unpacked
+        fhs
+        ;
+      inherit (managed) plans fileManagerPlans desktopLauncher;
       windowRules = lib.unique windowRules;
     };
 
-  withDefaults = defaults: args:
+  withDefaults =
+    defaults: args:
     let
-      mergeExtraPkgs = d: a:
+      mergeExtraPkgs =
+        d: a:
         let
-          toFn = e:
-            if e == null then null
-            else if lib.isFunction e then e
-            else if lib.isList e then (_: e)
-            else throw "mkSandboxedApp: extraPkgs 必须是列表或函数 (pkgs: [ ... ])";
+          toFn =
+            e:
+            if e == null then
+              null
+            else if lib.isFunction e then
+              e
+            else if lib.isList e then
+              (_: e)
+            else
+              throw "mkSandboxedApp: extraPkgs 必须是列表或函数 (pkgs: [ ... ])";
           dFn = toFn d;
           aFn = toFn a;
         in
-        if dFn != null && aFn != null then (p: dFn p ++ aFn p)
-        else if aFn != null then aFn
-        else dFn;
+        if dFn != null && aFn != null then
+          (p: dFn p ++ aFn p)
+        else if aFn != null then
+          aFn
+        else
+          dFn;
     in
-    mkCore (defaults // args // {
-      env = (defaults.env or { }) // (args.env or { });
-      extraPkgs = mergeExtraPkgs (defaults.extraPkgs or null) (args.extraPkgs or null);
-      fhsExtraCommands = (defaults.fhsExtraCommands or [ ]) ++ (args.fhsExtraCommands or [ ]);
-      preRunHooks = (defaults.preRunHooks or [ ]) ++ (args.preRunHooks or [ ]);
-      postUnpackHooks = (defaults.postUnpackHooks or [ ]) ++ (args.postUnpackHooks or [ ]);
-      postBuildHooks = (defaults.postBuildHooks or [ ]) ++ (args.postBuildHooks or [ ]);
-      aliases = (defaults.aliases or [ ]) ++ (args.aliases or [ ]);
-      windowRules = (defaults.windowRules or [ ]) ++ (args.windowRules or [ ]);
-      includeClosures = args.includeClosures or (defaults.includeClosures or false);
-    });
+    mkCore (
+      defaults
+      // args
+      // {
+        env = (defaults.env or { }) // (args.env or { });
+        extraPkgs = mergeExtraPkgs (defaults.extraPkgs or null) (args.extraPkgs or null);
+        fhsExtraCommands = (defaults.fhsExtraCommands or [ ]) ++ (args.fhsExtraCommands or [ ]);
+        preRunHooks = (defaults.preRunHooks or [ ]) ++ (args.preRunHooks or [ ]);
+        postUnpackHooks = (defaults.postUnpackHooks or [ ]) ++ (args.postUnpackHooks or [ ]);
+        postBuildHooks = (defaults.postBuildHooks or [ ]) ++ (args.postBuildHooks or [ ]);
+        aliases = (defaults.aliases or [ ]) ++ (args.aliases or [ ]);
+        windowRules = (defaults.windowRules or [ ]) ++ (args.windowRules or [ ]);
+        includeClosures = args.includeClosures or (defaults.includeClosures or false);
+      }
+    );
 
   base = args: mkCore args;
 
   desktopApp = args: withDefaults { fhsBase = fhsBasesLib.fhsBases.desktop-gui; } args;
 
-  electronApp = args: withDefaults { fhsBase = fhsBasesLib.fhsBases.desktop-gui-electron-media; } args;
+  electronApp =
+    args: withDefaults { fhsBase = fhsBasesLib.fhsBases.desktop-gui-electron-media; } args;
 
-  firefoxApp = args: withDefaults {
-    fhsBase = fhsBasesLib.fhsBases.desktop-gui-media;
-    icons = { firefox = { }; };
-    env = {
-      MOZ_DBUS_REMOTE = "1";
-      MOZ_LEGACY_PROFILES = "1";
-      MOZ_ALLOW_DOWNGRADE = "1";
-    };
-  } args;
+  firefoxApp =
+    args:
+    withDefaults {
+      fhsBase = fhsBasesLib.fhsBases.desktop-gui-media;
+      icons = {
+        firefox = { };
+      };
+      env = {
+        MOZ_DBUS_REMOTE = "1";
+        MOZ_LEGACY_PROFILES = "1";
+        MOZ_ALLOW_DOWNGRADE = "1";
+      };
+    } args;
 
-  qtApp = args: withDefaults {
-    fhsBase = fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt;
-  } args;
+  qtApp =
+    args:
+    withDefaults {
+      fhsBase = fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt;
+    } args;
 
-  webkitApp = args: withDefaults {
-    fhsBase = fhsBasesLib.fhsBases.desktop-gui-webkitgtk;
-  } args;
+  webkitApp =
+    args:
+    withDefaults {
+      fhsBase = fhsBasesLib.fhsBases.desktop-gui-webkitgtk;
+    } args;
 
-  dotnetApp = args: withDefaults {
-    fhsBase = fhsBasesLib.fhsBases.desktop-gui-dotnet;
-  } args;
+  dotnetApp =
+    args:
+    withDefaults {
+      fhsBase = fhsBasesLib.fhsBases.desktop-gui-dotnet;
+    } args;
 
-  wineApp = args:
+  wineApp =
+    args:
     let
       wineNormalized = typesLib.normalizeWine (args.wine or { });
       systemFontPackages =
@@ -228,7 +332,10 @@ let
       };
       customFhs =
         if wineNormalized.dxvk then
-          fhsBasesLib.extend fhsBasesLib.fhsBases.desktop-gui-wine (p: [ p.dxvk.bin (p.dxvk.out or p.dxvk) ])
+          fhsBasesLib.extend fhsBasesLib.fhsBases.desktop-gui-wine (p: [
+            p.dxvk.bin
+            (p.dxvk.out or p.dxvk)
+          ])
         else
           fhsBasesLib.fhsBases.desktop-gui-wine;
       wineExtraCommands = [
@@ -246,6 +353,20 @@ in
 {
   inherit fetchWithRetry;
   fetchDeb = fetchWithRetry;
-  inherit base desktopApp electronApp firefoxApp qtApp webkitApp dotnetApp wineApp;
-  inherit (fhsBasesLib) fhsBases combine extend mkMultiFhsBase;
+  inherit
+    base
+    desktopApp
+    electronApp
+    firefoxApp
+    qtApp
+    webkitApp
+    dotnetApp
+    wineApp
+    ;
+  inherit (fhsBasesLib)
+    fhsBases
+    combine
+    extend
+    mkMultiFhsBase
+    ;
 }

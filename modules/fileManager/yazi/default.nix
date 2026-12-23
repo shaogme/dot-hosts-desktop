@@ -10,143 +10,31 @@ with lib;
 
 let
   cfg = config.desktop.fileManager.yazi;
-  themes = import ./themes.nix;
-
-  tomlFormat = pkgs.formats.toml { };
-
-  hasVideoPlayer = cfg.videoPlayer != null && cfg.videoPlayer != "";
-
-  # 默认基础配置预设 (yazi.toml)
-  defaultSettings = {
-    mgr = {
-      ratio = [ 1 4 3 ];
-      sort_by = "alphabetical";
-      sort_sensitive = false;
-      sort_reverse = false;
-      sort_dir_first = true;
-      show_hidden = false;
-      show_symlink = true;
-      scrolloff = 5;
-    };
-    preview = {
-      tab_size = 2;
-      max_width = 1200;
-      max_height = 1500;
-      image_filter = "triangle";
-      image_quality = 85;
-    };
-    opener = {
-      edit = [
-        { run = "${cfg.editor} %s"; block = true; desc = "Edit"; }
-      ];
-      open = [
-        { run = "xdg-open %s1"; desc = "Open"; }
-      ];
-      reveal = [
-        { run = "xdg-open %d1"; desc = "Reveal"; }
-      ];
-    } // optionalAttrs hasVideoPlayer {
-      play = [
-        { run = ''${cfg.videoPlayer} "$@"''; orphan = true; desc = "Play"; }
-      ];
-    };
-    open = {
-      rules = [
-        { url = "*/"; use = [ "edit" "open" "reveal" ]; }
-        { mime = "text/*"; use = [ "edit" "reveal" ]; }
-        { mime = "image/*"; use = [ "open" "reveal" ]; }
-        { mime = "video/*"; use = if hasVideoPlayer then [ "play" "open" "reveal" ] else [ "open" "reveal" ]; }
-        { mime = "audio/*"; use = if hasVideoPlayer then [ "play" "open" "reveal" ] else [ "open" "reveal" ]; }
-        { url = "*"; use = [ "open" "reveal" ]; }
-      ];
-    };
+  configBuilder = import ./config.nix {
+    inherit pkgs lib;
+    cfg = config.desktop.fileManager.yazi;
   };
-
-  # 终端快捷键有效配置解析
-  effectiveTerminalKeybind =
-    if cfg.terminalKey != null then
-      cfg.terminalKey
-    else
-      cfg.terminalKeybind;
-
-  terminalKeybindKey =
-    if effectiveTerminalKeybind.key != null then
-      effectiveTerminalKeybind.key
-    else
-      effectiveTerminalKeybind.keybind;
-
-  terminalKeybindCommand =
-    if effectiveTerminalKeybind.terminal != null then
-      effectiveTerminalKeybind.terminal
-    else
-      effectiveTerminalKeybind.command;
-
-  # 终端快捷键绑定条目
-  terminalKeybindEntry = optional (effectiveTerminalKeybind.enable && terminalKeybindCommand != "") {
-    on = if isList terminalKeybindKey then terminalKeybindKey else [ terminalKeybindKey ];
-    run = ''shell "${terminalKeybindCommand}" ${optionalString effectiveTerminalKeybind.orphan "--orphan"}'';
-    desc = "在当前工作目录打开终端";
-  };
-
-  # 默认快捷键预设 (keymap.toml)
-  defaultKeymap = {
-    mgr.prepend_keymap = [
-      { on = [ "<C-q>" ]; run = "close"; desc = "关闭当前标签页或退出 Yazi"; }
-    ] ++ terminalKeybindEntry;
-  };
-
-  # 主题方案合并
-  presetTheme = themes.presets.${cfg.themePreset} or { };
-  mergedTheme = recursiveUpdate presetTheme cfg.theme;
-
-  # 深度合并用户配置与预设
-  mergedSettings = recursiveUpdate defaultSettings cfg.settings;
-  baseMergedKeymap = recursiveUpdate defaultKeymap cfg.keymap;
-  mergedKeymap =
-    if cfg.keymap ? mgr && cfg.keymap.mgr ? prepend_keymap then
-      recursiveUpdate baseMergedKeymap {
-        mgr.prepend_keymap = defaultKeymap.mgr.prepend_keymap ++ cfg.keymap.mgr.prepend_keymap;
-      }
-    else
-      baseMergedKeymap;
-
-  # 生成 TOML 配置文件 Derivations
-  baseYaziToml = tomlFormat.generate "yazi-base.toml" mergedSettings;
-  yaziTomlFile =
-    if cfg.extraConfig != "" then
-      pkgs.runCommand "yazi.toml" { } ''
-        cat ${baseYaziToml} > $out
-        echo "" >> $out
-        cat ${pkgs.writeText "yazi-extra.toml" cfg.extraConfig} >> $out
-      ''
-    else
-      baseYaziToml;
-
-  keymapTomlFile = tomlFormat.generate "keymap.toml" mergedKeymap;
-  themeTomlFile = tomlFormat.generate "theme.toml" mergedTheme;
-  vfsTomlFile = tomlFormat.generate "vfs.toml" cfg.vfs;
-
-  # 包装带有扩展 CLI 工具依赖的 Yazi Package
-  finalPackage =
-    if cfg.package ? override && cfg.extraPackages != [ ] then
-      cfg.package.override (old: {
-        extraPackages = (old.extraPackages or [ ]) ++ cfg.extraPackages;
-      })
-    else
-      cfg.package;
+  finalPackage = configBuilder.finalPackage;
+  allEtcFiles = configBuilder.etcFiles;
+  allHmConfigFiles = configBuilder.hmConfigFiles;
 
   # 生成桌面启动项 (yazi.desktop)，赋予更高优先级以在 buildEnv 合并时优先选用
-  yaziDesktopItem = lib.hiPrio (pkgs.makeDesktopItem {
-    name = "yazi";
-    desktopName = "Yazi";
-    comment = "极速现代终端文件管理器";
-    icon = "system-file-manager";
-    exec = "${cfg.terminal} -e yazi %u";
-    terminal = false;
-    type = "Application";
-    categories = [ "Utility" "FileManager" ];
-    mimeTypes = [ "inode/directory" ];
-  });
+  yaziDesktopItem = lib.hiPrio (
+    pkgs.makeDesktopItem {
+      name = "yazi";
+      desktopName = "Yazi";
+      comment = "极速现代终端文件管理器";
+      icon = "system-file-manager";
+      exec = "${cfg.terminal} -e yazi %u";
+      terminal = false;
+      type = "Application";
+      categories = [
+        "Utility"
+        "FileManager"
+      ];
+      mimeTypes = [ "inode/directory" ];
+    }
+  );
 
   # Shell 包装函数脚本 (退出时自动切换当前终端工作路径)
   shellWrapperCode = ''
@@ -210,68 +98,6 @@ let
     fi
   '';
 
-  # 组织所有需要写入 /etc/xdg/yazi 的文件列表
-  baseEtcFiles = {
-    "xdg/yazi/yazi.toml".source = yaziTomlFile;
-    "xdg/yazi/keymap.toml".source = keymapTomlFile;
-    "xdg/yazi/theme.toml".source = themeTomlFile;
-  }
-  // optionalAttrs (cfg.vfs != { }) {
-    "xdg/yazi/vfs.toml".source = vfsTomlFile;
-  }
-  // optionalAttrs (cfg.initLua != null) {
-    "xdg/yazi/init.lua" =
-      if builtins.isPath cfg.initLua then
-        { source = cfg.initLua; }
-      else
-        { text = cfg.initLua; };
-  }
-  // (mapAttrs' (
-    name: pkg:
-    nameValuePair "xdg/yazi/plugins/${name}.yazi" { source = pkg; }
-  ) cfg.plugins)
-  // (mapAttrs' (
-    name: pkg:
-    nameValuePair "xdg/yazi/flavors/${name}.yazi" { source = pkg; }
-  ) cfg.flavors);
-
-  # 归一化 extraConfigFiles
-  normalizedExtraConfigs = mapAttrs' (
-    name: val:
-    nameValuePair "xdg/yazi/${name}" (if isAttrs val && (val ? text || val ? source) then val else { text = val; })
-  ) cfg.extraConfigFiles;
-
-  allEtcFiles = baseEtcFiles // normalizedExtraConfigs;
-
-  # Home Manager 对应的 xdg.configFile 配置
-  baseHmConfigFiles = {
-    "yazi/yazi.toml".source = yaziTomlFile;
-    "yazi/keymap.toml".source = keymapTomlFile;
-    "yazi/theme.toml".source = themeTomlFile;
-  }
-  // optionalAttrs (cfg.vfs != { }) {
-    "yazi/vfs.toml".source = vfsTomlFile;
-  }
-  // optionalAttrs (cfg.initLua != null) {
-    "yazi/init.lua" =
-      if builtins.isPath cfg.initLua then
-        { source = cfg.initLua; }
-      else
-        { text = cfg.initLua; };
-  }
-  // (mapAttrs' (
-    name: pkg:
-    nameValuePair "yazi/plugins/${name}.yazi" { source = pkg; }
-  ) cfg.plugins)
-  // (mapAttrs' (
-    name: pkg:
-    nameValuePair "yazi/flavors/${name}.yazi" { source = pkg; }
-  ) cfg.flavors);
-
-  allHmConfigFiles = baseHmConfigFiles // (mapAttrs' (
-    name: val:
-    nameValuePair "yazi/${name}" (if isAttrs val && (val ? text || val ? source) then val else { text = val; })
-  ) cfg.extraConfigFiles);
 in
 {
   options.desktop.fileManager.yazi = {
@@ -296,99 +122,110 @@ in
     };
 
     terminalKeybind = mkOption {
-      type = types.coercedTo types.str
-        (cmd: {
-          enable = true;
-          command = cmd;
-        })
-        (types.submodule ({ config, ... }: {
-          options = {
-            enable = mkOption {
-              type = types.bool;
-              default = false;
-              description = "是否在 Yazi 中启用通过快捷键打开终端模拟器。";
-            };
+      type =
+        types.coercedTo types.str
+          (cmd: {
+            enable = true;
+            command = cmd;
+          })
+          (
+            types.submodule (
+              { config, ... }: {
+                options = {
+                  enable = mkOption {
+                    type = types.bool;
+                    default = false;
+                    description = "是否在 Yazi 中启用通过快捷键打开终端模拟器。";
+                  };
 
-            keybind = mkOption {
-              type = types.either types.str (types.listOf types.str);
-              default = if config.key != null then config.key else "<C-t>";
-              description = "在 Yazi 中唤起终端的快捷键绑定，默认按键为 <C-t>。";
-            };
+                  keybind = mkOption {
+                    type = types.either types.str (types.listOf types.str);
+                    default = if config.key != null then config.key else "<C-t>";
+                    description = "在 Yazi 中唤起终端的快捷键绑定，默认按键为 <C-t>。";
+                  };
 
-            key = mkOption {
-              type = types.nullOr (types.either types.str (types.listOf types.str));
-              default = null;
-              description = "keybind 的别名。";
-            };
+                  key = mkOption {
+                    type = types.nullOr (types.either types.str (types.listOf types.str));
+                    default = null;
+                    description = "keybind 的别名。";
+                  };
 
-            command = mkOption {
-              type = types.str;
-              default = if config.terminal != null then config.terminal else "";
-              description = "唤起的终端模拟器命令（需用户手动指定）。";
-            };
+                  command = mkOption {
+                    type = types.str;
+                    default = if config.terminal != null then config.terminal else "";
+                    description = "唤起的终端模拟器命令（需用户手动指定）。";
+                  };
 
-            terminal = mkOption {
-              type = types.nullOr types.str;
-              default = null;
-              description = "command 的别名。";
-            };
+                  terminal = mkOption {
+                    type = types.nullOr types.str;
+                    default = null;
+                    description = "command 的别名。";
+                  };
 
-            orphan = mkOption {
-              type = types.bool;
-              default = true;
-              description = "是否以独立进程模式启动终端（--orphan），避免阻塞 Yazi。";
-            };
-          };
-        }));
+                  orphan = mkOption {
+                    type = types.bool;
+                    default = true;
+                    description = "是否以独立进程模式启动终端（--orphan），避免阻塞 Yazi。";
+                  };
+                };
+              }
+            )
+          );
       default = { };
       description = "在 Yazi 中通过快捷键绑定快速调出外部终端模拟器的配置项。";
     };
 
     terminalKey = mkOption {
-      type = types.nullOr (types.coercedTo types.str
-        (cmd: {
-          enable = true;
-          command = cmd;
-        })
-        (types.submodule ({ config, ... }: {
-          options = {
-            enable = mkOption {
-              type = types.bool;
-              default = false;
-              description = "是否启用在当前工作目录唤起终端的快捷键绑定（需手动开启）。";
-            };
+      type = types.nullOr (
+        types.coercedTo types.str
+          (cmd: {
+            enable = true;
+            command = cmd;
+          })
+          (
+            types.submodule (
+              { config, ... }: {
+                options = {
+                  enable = mkOption {
+                    type = types.bool;
+                    default = false;
+                    description = "是否启用在当前工作目录唤起终端的快捷键绑定（需手动开启）。";
+                  };
 
-            keybind = mkOption {
-              type = types.either types.str (types.listOf types.str);
-              default = if config.key != null then config.key else "<C-t>";
-              description = "在 Yazi 中唤起终端的快捷键绑定，默认按键为 <C-t>。";
-            };
+                  keybind = mkOption {
+                    type = types.either types.str (types.listOf types.str);
+                    default = if config.key != null then config.key else "<C-t>";
+                    description = "在 Yazi 中唤起终端的快捷键绑定，默认按键为 <C-t>。";
+                  };
 
-            key = mkOption {
-              type = types.nullOr (types.either types.str (types.listOf types.str));
-              default = null;
-              description = "keybind 的别名。";
-            };
+                  key = mkOption {
+                    type = types.nullOr (types.either types.str (types.listOf types.str));
+                    default = null;
+                    description = "keybind 的别名。";
+                  };
 
-            command = mkOption {
-              type = types.str;
-              default = if config.terminal != null then config.terminal else "";
-              description = "唤起的终端模拟器命令（需用户手动指定）。";
-            };
+                  command = mkOption {
+                    type = types.str;
+                    default = if config.terminal != null then config.terminal else "";
+                    description = "唤起的终端模拟器命令（需用户手动指定）。";
+                  };
 
-            terminal = mkOption {
-              type = types.nullOr types.str;
-              default = null;
-              description = "command 的别名。";
-            };
+                  terminal = mkOption {
+                    type = types.nullOr types.str;
+                    default = null;
+                    description = "command 的别名。";
+                  };
 
-            orphan = mkOption {
-              type = types.bool;
-              default = true;
-              description = "是否以独立进程模式启动终端（--orphan），避免阻塞 Yazi。";
-            };
-          };
-        })));
+                  orphan = mkOption {
+                    type = types.bool;
+                    default = true;
+                    description = "是否以独立进程模式启动终端（--orphan），避免阻塞 Yazi。";
+                  };
+                };
+              }
+            )
+          )
+      );
       default = null;
       description = "terminalKeybind 的兼容性别名配置项。";
     };
@@ -405,7 +242,12 @@ in
     };
 
     themePreset = mkOption {
-      type = types.enum [ "default" "catppuccin-mocha" "tokyo-night" "nord" ];
+      type = types.enum [
+        "default"
+        "catppuccin-mocha"
+        "tokyo-night"
+        "nord"
+      ];
       default = "catppuccin-mocha";
       description = "Yazi 终端文件管理器的开箱即用视觉预设主题配色方案。";
     };
@@ -467,6 +309,13 @@ in
         resvg
       ];
       description = "注入到 Yazi 运行环境中的命令行工具与文档/多媒体预览依赖列表。";
+    };
+
+    sandbox.extraPackages = mkOption {
+      type = types.listOf types.package;
+      default = [ ];
+      example = literalExpression "[ pkgs.neovim ]";
+      description = "加入托管应用 Yazi 沙盒 PATH 与闭包的额外命令；自定义 editor 或 videoPlayer 时在此加入对应包。";
     };
 
     shellIntegration = {
@@ -576,30 +425,59 @@ in
       ++ cfg.extraPackages;
 
       # 2. 系统级配置文件部署 (/etc/xdg/yazi/... 与 termfilechooser 包装脚本)
-      environment.etc = allEtcFiles // (optionalAttrs (config ? desktop && config.desktop ? portal && config.desktop.portal ? termfilechooser && config.desktop.portal.termfilechooser.enable && cfg.termfilechooser.enable) {
-        "xdg/xdg-desktop-portal-termfilechooser/yazi-wrapper.sh" = {
-          source = "${yaziWrapperPkg}/bin/yazi-wrapper.sh";
-          mode = "0755";
-        };
-      });
+      environment.etc =
+        allEtcFiles
+        // (optionalAttrs
+          (
+            config ? desktop
+            && config.desktop ? portal
+            && config.desktop.portal ? termfilechooser
+            && config.desktop.portal.termfilechooser.enable
+            && cfg.termfilechooser.enable
+          )
+          {
+            "xdg/xdg-desktop-portal-termfilechooser/yazi-wrapper.sh" = {
+              source = "${yaziWrapperPkg}/bin/yazi-wrapper.sh";
+              mode = "0755";
+            };
+          }
+        );
 
       # 3. Shell 环境变量与集成函数
       programs.zsh.interactiveShellInit = mkIf cfg.shellIntegration.enableZsh shellWrapperCode;
       programs.bash.interactiveShellInit = mkIf cfg.shellIntegration.enableBash shellWrapperCode;
 
       # 4. 联动向 Niri 注册默认文件管理器启动命令
-      desktop.windowManager.niri = mkIf (config ? desktop && config.desktop ? windowManager && config.desktop.windowManager ? niri && config.desktop.windowManager.niri.enable && cfg.niri.enable) {
-        fileManager = {
-          enable = mkDefault true;
-          command = mkDefault "${cfg.terminal} -e yazi";
-          keybind = mkDefault cfg.niri.keybind;
-        };
-      };
+      desktop.windowManager.niri =
+        mkIf
+          (
+            config ? desktop
+            && config.desktop ? windowManager
+            && config.desktop.windowManager ? niri
+            && config.desktop.windowManager.niri.enable
+            && cfg.niri.enable
+          )
+          {
+            fileManager = {
+              enable = mkDefault true;
+              command = mkDefault "${cfg.terminal} -e yazi";
+              keybind = mkDefault cfg.niri.keybind;
+            };
+          };
 
       # 5. 联动向 termfilechooser 注册 Yazi 文件选择器包装脚本
-      desktop.portal.termfilechooser = mkIf (config ? desktop && config.desktop ? portal && config.desktop.portal ? termfilechooser && config.desktop.portal.termfilechooser.enable && cfg.termfilechooser.enable) {
-        wrapperScript = mkDefault yaziWrapperPkg;
-      };
+      desktop.portal.termfilechooser =
+        mkIf
+          (
+            config ? desktop
+            && config.desktop ? portal
+            && config.desktop.portal ? termfilechooser
+            && config.desktop.portal.termfilechooser.enable
+            && cfg.termfilechooser.enable
+          )
+          {
+            wrapperScript = mkDefault yaziWrapperPkg;
+          };
     }
 
     # 6. Home Manager 自动联动
@@ -612,12 +490,23 @@ in
             ]
             ++ cfg.extraPackages;
 
-            xdg.configFile = allHmConfigFiles // (optionalAttrs (config ? desktop && config.desktop ? portal && config.desktop.portal ? termfilechooser && config.desktop.portal.termfilechooser.enable && cfg.termfilechooser.enable) {
-              "xdg-desktop-portal-termfilechooser/yazi-wrapper.sh" = {
-                source = "${yaziWrapperPkg}/bin/yazi-wrapper.sh";
-                executable = true;
-              };
-            });
+            xdg.configFile =
+              allHmConfigFiles
+              // (optionalAttrs
+                (
+                  config ? desktop
+                  && config.desktop ? portal
+                  && config.desktop.portal ? termfilechooser
+                  && config.desktop.portal.termfilechooser.enable
+                  && cfg.termfilechooser.enable
+                )
+                {
+                  "xdg-desktop-portal-termfilechooser/yazi-wrapper.sh" = {
+                    source = "${yaziWrapperPkg}/bin/yazi-wrapper.sh";
+                    executable = true;
+                  };
+                }
+              );
 
             programs.zsh.initContent = mkIf cfg.shellIntegration.enableZsh shellWrapperCode;
             programs.bash.initExtra = mkIf cfg.shellIntegration.enableBash shellWrapperCode;

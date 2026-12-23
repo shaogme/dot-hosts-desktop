@@ -19,12 +19,41 @@ with lib;
 let
   cfg = config.desktop.apps.${name};
   policy = import ./policy.nix { inherit lib; };
+  fileManagerSettings =
+    if hasAttrByPath [ "desktop" "fileManager" "yazi" ] options then
+      let
+        yazi = config.desktop.fileManager.yazi;
+      in
+      {
+        fileManager.yazi = {
+          package = yazi.finalPackage;
+          runtimePackages =
+            yazi.extraPackages ++ yazi.sandbox.extraPackages ++ optional (yazi.editor == "hx") pkgs.helix;
+          configFor =
+            portalOpen:
+            (import ../../fileManager/yazi/config.nix {
+              inherit pkgs lib;
+              cfg = yazi;
+              inherit portalOpen;
+              terminalKeybinds = false;
+            }).configDirectory;
+        };
+      }
+    else
+      { };
   settings = {
     inherit (cfg) entries;
     niriPackage =
-      if options ? desktop.windowManager.niri.package then config.desktop.windowManager.niri.package
-      else pkgs.niri;
-    inherit (config.desktop.appPolicy) roots devices deny gamepad;
+      if options ? desktop.windowManager.niri.package then
+        config.desktop.windowManager.niri.package
+      else
+        pkgs.niri;
+    inherit (config.desktop.appPolicy)
+      roots
+      devices
+      deny
+      gamepad
+      ;
     fontPackages = config.fonts.packages;
     fontConfig = {
       defaultFonts = config.fonts.fontconfig.defaultFonts;
@@ -33,27 +62,42 @@ let
     };
     bypassGid =
       if config.services.socks-tun.enable or false then config.users.groups.proxy-bypass.gid else null;
-  };
+  }
+  // fileManagerSettings;
   policyAliases = filter (alias: hasAttr alias (policy.load name).entries) aliases;
   packageEntrySettings = settings // {
-    entries = settings.entries // genAttrs policyAliases (alias:
-      (settings.entries.${alias} or { }) // { enable = config.desktop.apps.${alias}.enable; });
+    entries =
+      settings.entries
+      // genAttrs policyAliases (
+        alias: (settings.entries.${alias} or { }) // { enable = config.desktop.apps.${alias}.enable; }
+      );
   };
   activeSettings = packageEntrySettings // {
     entries = packageEntrySettings.entries // {
-      app = (packageEntrySettings.entries.app or { }) // { enable = cfg.enable; };
+      app = (packageEntrySettings.entries.app or { }) // {
+        enable = cfg.enable;
+      };
     };
   };
-  packageSettings = packageEntrySettings // { globalActive = config.desktop.appPolicy.active; };
+  packageSettings = packageEntrySettings // {
+    globalActive = config.desktop.appPolicy.active;
+  };
   resolved = (if isPath package then import package else package) {
     inherit pkgs lib;
     settings = packageSettings;
   };
   enabled = cfg.enable || any (alias: config.desktop.apps.${alias}.enable) aliases;
-  resolvedAliases = genAttrs aliases (alias:
+  resolvedAliases = genAttrs aliases (
+    alias:
     if hasAttr alias aliasPackages then
-      aliasPackages.${alias} { inherit pkgs lib; package = resolved; settings = packageSettings; }
-    else resolved);
+      aliasPackages.${alias} {
+        inherit pkgs lib;
+        package = resolved;
+        settings = packageSettings;
+      }
+    else
+      resolved
+  );
   removed =
     field:
     mkRemovedOptionModule [
@@ -113,8 +157,13 @@ in
       })
       (extraConfig cfg)
     ]))
-    (mkMerge (map (alias: mkIf config.desktop.apps.${alias}.enable {
-      environment.systemPackages = [ resolvedAliases.${alias} ];
-    }) aliases))
+    (mkMerge (
+      map (
+        alias:
+        mkIf config.desktop.apps.${alias}.enable {
+          environment.systemPackages = [ resolvedAliases.${alias} ];
+        }
+      ) aliases
+    ))
   ];
 }

@@ -76,43 +76,63 @@ let
 
   graphics = enabled: lib.mkIf enabled (lib.mkDefault "render");
   systemFonts = enabled: lib.mkIf enabled (lib.mkDefault "system");
-  appEnabled = name: aliases:
+  appEnabled =
+    name: aliases:
     (config.desktop.apps.${name}.enable or false)
     || lib.any (alias: config.desktop.apps.${alias}.enable or false) aliases;
 
   appEntryDefaults = enabled: appEntries: {
     entries.app = (lib.optionalAttrs enabled appEntries) // {
       xdgOpen = lib.mkIf enabled (lib.mkDefault "host");
+      fileManager = lib.mkIf enabled (lib.mkDefault "yazi");
       graphics = graphics enabled;
       fonts = systemFonts enabled;
     };
   };
 
-  defaultApp = enabled: appEntries: (appEntryDefaults enabled appEntries) // {
-    enable = lib.mkDefault true;
-  };
+  defaultApp =
+    enabled: appEntries:
+    (appEntryDefaults enabled appEntries)
+    // {
+      enable = lib.mkDefault true;
+    };
 
-  notificationImeApp = enabled: extraEntries: defaultApp enabled ({
-    notifications = lib.mkDefault "notify";
-    inputMethod = lib.mkDefault "fcitx";
-  } // extraEntries);
+  notificationImeApp =
+    enabled: extraEntries:
+    defaultApp enabled (
+      {
+        notifications = lib.mkDefault "notify";
+        inputMethod = lib.mkDefault "fcitx";
+      }
+      // extraEntries
+    );
 
-  notificationWaylandImeApp = enabled: extraEntries: defaultApp enabled ({
-    notifications = lib.mkDefault "notify";
-    inputMethod = lib.mkDefault "wayland-text-v3";
-  } // extraEntries);
+  notificationWaylandImeApp =
+    enabled: extraEntries:
+    defaultApp enabled (
+      {
+        notifications = lib.mkDefault "notify";
+        inputMethod = lib.mkDefault "wayland-text-v3";
+      }
+      // extraEntries
+    );
 
-  inputMethodApp = enabled: extraEntries: defaultApp enabled ({
-    inputMethod = lib.mkDefault "fcitx";
-  } // extraEntries);
+  inputMethodApp =
+    enabled: extraEntries:
+    defaultApp enabled (
+      {
+        inputMethod = lib.mkDefault "fcitx";
+      }
+      // extraEntries
+    );
 
 in
 {
   desktop.appPolicy.roots.data = lib.mkDefault dataRoot;
 
-  desktop.storage.paths = lib.genAttrs
-    (map (relative: "${dataRoot}/${relative}") dataDirectories)
-    (_: { });
+  desktop.storage.paths = lib.genAttrs (map (relative: "${dataRoot}/${relative}") dataDirectories) (
+    _: { }
+  );
 
   desktop.apps = {
     clash-verge = defaultApp config.desktop.apps.clash-verge.enable {
@@ -125,31 +145,46 @@ in
       route = lib.mkIf config.services.socks-tun.enable (lib.mkDefault "bypass");
     };
 
-    firefox-developer-edition = notificationWaylandImeApp
-      (appEnabled "firefox-developer-edition" [ "firefox-devedition" ])
-      { grants = downloadAndSharedGrants "firefox-developer-edition"; };
-    wechat = notificationImeApp (appEnabled "wechat" [ "wechat-universal" "weixin" ]) {
-      tray = lib.mkDefault "status-notifier";
-      inputMethod = lib.mkDefault "wayland-text-v3";
-      grants = downloadAndSharedGrants "wechat";
-    };
+    firefox-developer-edition = notificationWaylandImeApp (appEnabled "firefox-developer-edition" [
+      "firefox-devedition"
+    ]) { grants = downloadAndSharedGrants "firefox-developer-edition"; };
+    wechat =
+      notificationImeApp
+        (appEnabled "wechat" [
+          "wechat-universal"
+          "weixin"
+        ])
+        {
+          tray = lib.mkDefault "status-notifier";
+          inputMethod = lib.mkDefault "wayland-text-v3";
+          grants = downloadAndSharedGrants "wechat";
+        };
     qq = notificationImeApp (appEnabled "qq" [ "linuxqq" ]) {
       tray = lib.mkDefault "status-notifier";
       grants = downloadAndSharedGrants "qq";
     };
-    vscode-insiders = inputMethodApp
-      (appEnabled "vscode-insiders" [ "code-insiders" "vscode-insider" "code-insider" ])
-      { grants.coding = codingGrant; };
-    microsoft-edge = notificationImeApp
-      (appEnabled "microsoft-edge" [ "edge" "microsoft-edge-stable" ])
-      { grants = downloadAndSharedGrants "microsoft-edge"; };
-    wine = defaultApp (appEnabled "wine" [ "wine-sandboxed" "wine-box" ]) {
-      grants = {
-        Downloads = downloadGrant "wine";
-        Games = wineGamesGrant;
-        Wines = wineFilesGrant;
-      };
-    };
+    vscode-insiders = inputMethodApp (appEnabled "vscode-insiders" [
+      "code-insiders"
+      "vscode-insider"
+      "code-insider"
+    ]) { grants.coding = codingGrant; };
+    microsoft-edge = notificationImeApp (appEnabled "microsoft-edge" [
+      "edge"
+      "microsoft-edge-stable"
+    ]) { grants = downloadAndSharedGrants "microsoft-edge"; };
+    wine =
+      defaultApp
+        (appEnabled "wine" [
+          "wine-sandboxed"
+          "wine-box"
+        ])
+        {
+          grants = {
+            Downloads = downloadGrant "wine";
+            Games = wineGamesGrant;
+            Wines = wineFilesGrant;
+          };
+        };
     telegram-desktop = notificationImeApp (appEnabled "telegram-desktop" [ "telegram" ]) {
       tray = lib.mkDefault "status-notifier";
       grants = downloadAndSharedGrants "telegram-desktop";
@@ -162,13 +197,17 @@ in
       entries = {
         app = {
           xdgOpen = lib.mkIf config.desktop.apps.steam.enable (lib.mkDefault "host");
+          fileManager = lib.mkIf config.desktop.apps.steam.enable (lib.mkDefault "yazi");
           tray = lib.mkDefault "status-notifier";
           fonts = systemFonts config.desktop.apps.steam.enable;
           grants = lib.mkIf config.desktop.apps.steam.enable {
             library = steamGamesGrant;
           };
         };
-        steam-run.fonts = systemFonts config.desktop.apps."steam-run".enable;
+        steam-run = {
+          fileManager = lib.mkIf config.desktop.apps."steam-run".enable (lib.mkDefault "yazi");
+          fonts = systemFonts config.desktop.apps."steam-run".enable;
+        };
       };
     };
     chatgpt = {
@@ -176,6 +215,7 @@ in
       entries = {
         app = {
           xdgOpen = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "host");
+          fileManager = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "yazi");
           notifications = lib.mkDefault "notify";
           tray = lib.mkDefault "status-notifier";
           inputMethod = lib.mkDefault "fcitx";
@@ -185,21 +225,36 @@ in
             shared = sharedFilesGrant;
           };
         };
-        shell.grants = lib.mkIf config.desktop.apps.chatgpt.enable {
-          coding = codingGrant;
-          shared = sharedFilesGrant;
+        shell = {
+          fileManager = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "yazi");
+          grants = lib.mkIf config.desktop.apps.chatgpt.enable {
+            coding = codingGrant;
+            shared = sharedFilesGrant;
+          };
         };
         container.enable = lib.mkDefault true;
         vm.enable = lib.mkDefault true;
+        container.fileManager = lib.mkIf (config.desktop.apps.chatgpt.entries.container.enable == true) (
+          lib.mkDefault "yazi"
+        );
+        vm.fileManager = lib.mkIf (config.desktop.apps.chatgpt.entries.vm.enable == true) (
+          lib.mkDefault "yazi"
+        );
       };
     };
 
     # 这些应用由主机配置启用；这里只为已启用的入口补上常用权限默认值。
-    onlyoffice = appEntryDefaults (appEnabled "onlyoffice" [ "onlyoffice-desktopeditors" "desktopeditors" ]) {
-      # ONLYOFFICE 文档区使用 CEF；通过 GTK XIM 和 Fcitx5 的 XIM 前端接入输入法。
-      inputMethod = lib.mkDefault "fcitx-xim";
-      grants.work = workGrant;
-    };
+    onlyoffice =
+      appEntryDefaults
+        (appEnabled "onlyoffice" [
+          "onlyoffice-desktopeditors"
+          "desktopeditors"
+        ])
+        {
+          # ONLYOFFICE 文档区使用 CEF；通过 GTK XIM 和 Fcitx5 的 XIM 前端接入输入法。
+          inputMethod = lib.mkDefault "fcitx-xim";
+          grants.work = workGrant;
+        };
     firefox = appEntryDefaults config.desktop.apps.firefox.enable {
       notifications = lib.mkDefault "notify";
       inputMethod = lib.mkDefault "fcitx";
@@ -219,13 +274,17 @@ in
   # Only assign defaults for unique application protocols. Browser defaults
   # remain a host preference because several browsers can be installed.
   xdg.mime.defaultApplications = {
-    "x-scheme-handler/codex" = lib.mkIf config.desktop.apps.chatgpt.enable
-      (lib.mkDefault [ "chatgpt.desktop" ]);
-    "x-scheme-handler/steam" = lib.mkIf config.desktop.apps.steam.enable
-      (lib.mkDefault [ "steam.desktop" ]);
-    "x-scheme-handler/steamlink" = lib.mkIf config.desktop.apps.steam.enable
-      (lib.mkDefault [ "steam.desktop" ]);
-    "x-scheme-handler/tg" = lib.mkIf (appEnabled "telegram-desktop" [ "telegram" ])
-      (lib.mkDefault [ "telegram-desktop.desktop" ]);
+    "x-scheme-handler/codex" = lib.mkIf config.desktop.apps.chatgpt.enable (
+      lib.mkDefault [ "chatgpt.desktop" ]
+    );
+    "x-scheme-handler/steam" = lib.mkIf config.desktop.apps.steam.enable (
+      lib.mkDefault [ "steam.desktop" ]
+    );
+    "x-scheme-handler/steamlink" = lib.mkIf config.desktop.apps.steam.enable (
+      lib.mkDefault [ "steam.desktop" ]
+    );
+    "x-scheme-handler/tg" = lib.mkIf (appEnabled "telegram-desktop" [ "telegram" ]) (
+      lib.mkDefault [ "telegram-desktop.desktop" ]
+    );
   };
 }
