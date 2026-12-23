@@ -553,7 +553,7 @@ mod tests {
     use app_instance_protocol::{
         types::Acknowledgement, BridgeFrameReader, InstanceTransport, LocalSocket,
     };
-    use app_plan::PhasePlan;
+    use app_plan::{Nullable, PhasePlan};
     use app_safe_fs::FsRoot;
     use rustix::{
         fd::OwnedFd,
@@ -574,7 +574,7 @@ mod tests {
 
     fn phase() -> PhasePlan {
         from_value(json!({
-            "version": 4,
+            "version": 5,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",
@@ -586,6 +586,7 @@ mod tests {
             "environment": {},
             "cwd": "/",
             "command": ["/usr/bin/echo"],
+            "busProxy": null,
             "instance": {
                 "runner": "/nix/store/runner/bin/app-instance-runner",
                 "key": "111111111111111111111111",
@@ -638,7 +639,7 @@ mod tests {
         .expect("write Nix GC root fixture");
         fs::set_permissions(&nix_store, fs::Permissions::from_mode(0o700))
             .expect("make Nix GC root fixture executable");
-        if let app_plan::Nullable::Value(instance) = &mut phase.instance {
+        if let Nullable::Value(instance) = &mut phase.instance {
             instance.nix_store = nix_store.to_string_lossy().into_owned();
         }
         ClaimRequest {

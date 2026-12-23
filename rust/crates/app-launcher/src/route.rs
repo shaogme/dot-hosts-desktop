@@ -18,7 +18,7 @@ use std::{
 const ROUTE_ARGUMENTS_ENV: &str = "APP_ROUTE_ARGS";
 const ROUTE_ARGUMENTS_PREFIX: &str = "v1!";
 const MAX_ROUTE_ARGUMENTS_BYTES: usize = 8 * 1024 * 1024;
-const ROUTE_ENVIRONMENT: &[&str] = &[
+pub(super) const ROUTE_ENVIRONMENT: &[&str] = &[
     "DISPLAY",
     "XAUTHORITY",
     "WAYLAND_DISPLAY",

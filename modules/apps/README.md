@@ -56,9 +56,9 @@
 | `nested` | `user` | 允许沙箱进程再创建用户命名空间，供 Chromium、容器等使用。 |
 | `portal` | `desktop` | 通过 D-Bus 代理开放桌面 Portal 的设置读取方法。 |
 | `xdgOpen` | `host` | 通过 XDG Desktop Portal 调用宿主默认程序；URL 使用 `OpenURI`，本地文件以文件描述符交给 `OpenFile`。 |
-| `dbus` | `firefox` / `firefox-developer-edition` | 只允许对应 Firefox 版本自身的会话名称，用于把后续链接交给已运行的实例。 |
+| `dbus` | `firefox` / `firefox-developer-edition` | 允许对应 Firefox 版本拥有自己的会话名称；使用精确的 D-Bus callback 规则把后续 `OpenURL` 请求交给已运行的实例。 |
 | `notifications` | `notify` | 通过 D-Bus 代理开放通知发送方法。 |
-| `tray` | `status-notifier` | 通过过滤后的用户会话 D-Bus 代理注册 StatusNotifierItem。为兼容规范中的 PID-ID 服务名，允许应用在 `org.kde.*` 和 `org.freedesktop.*` 名称空间中请求名称；应用因此也能占用这些名称空间中的其他名称。 |
+| `tray` | `status-notifier` | 通过过滤后的用户会话 D-Bus 代理注册 StatusNotifierItem。watcher 只开放两个精确名称；item 只允许以 PID-ID 形式注册 `org.kde.StatusNotifierItem` 或 `org.freedesktop.StatusNotifierItem`，并核对名称中的 PID 与代理观察到的 owner PID。 |
 | `inputMethod` | `fcitx`、`ibus`、`fcitx-ibus`、`fcitx-xim`、`wayland-text-v3` | D-Bus 模式通过代理开放对应输入上下文接口；Fcitx 模式加入 GTK、Qt 5 和 Qt 6 客户端模块，IBus 模式加入 IBus 客户端；GTK 模式会生成并指定含对应模块的 GTK 3 缓存；`fcitx-ibus` 同时开放两种接口，GTK 使用 Fcitx，Qt 使用 IBus；`fcitx-xim` 不开放输入法 D-Bus 接口、不设置 `QT_IM_MODULE`，改用 GTK 的 XIM 模块和 `XMODIFIERS`，并提供 Fcitx XIM 要求的 UTF-8 `LC_CTYPE`；`wayland-text-v3` 设置 `QT_IM_MODULE=text-input-unstable-v3`，由应用通过 Wayland 原生协议接入输入法，不注入 GTK/X11 输入法模块。 |
 | `seccomp` | `development` | 加载开发工具使用的 seccomp 规则。 |
 | `cgroup` | `read` | 只读挂载 cgroup 信息。 |
@@ -105,9 +105,9 @@
 
 `activate-window` 仅对无参数调用查询 Niri。launcher 从入口声明的精确 `app_id` 中选择窗口，优先当前聚焦窗口，再按 `focus_timestamp` 最近者和窗口 ID 排序；聚焦后会验证目标仍存在且已聚焦。查找失败、Niri 不可用或无匹配窗口时启动独立沙箱。URI、文件或其它参数总是启动独立沙箱，确保打开请求不会被丢弃。并发启动通过短期 host lock 协调。
 
-`independent` 每次调用都启动新沙箱。计划 schema 为 v4；v3 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
+`independent` 每次调用都启动新沙箱。计划 schema 为 v5；v4 及更早版本 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
 
-启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"` 和 `fonts = "system"`；字体权限仅对各应用 `policy.nix` 声明了该可选权限的入口生效，可由主机配置覆盖。字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、QQ、Telegram Desktop、Firefox、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；Firefox Developer Edition 默认使用原生 Wayland text-input-v3，避免 GTK 输入模块覆盖 Firefox 的 Wayland 输入路径，也可由主机配置切换为 GTK Fcitx。微信同样默认使用 Wayland text-input-v3 输入协议。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限；这些入口的默认值使用 `lib.mkDefault`，可由主机配置覆盖。托盘权限只在用户会话 D-Bus 代理上开放 StatusNotifier watcher 与托盘项名称，不连接 system bus；为允许规范要求的 PID-ID 名称，应用可以占用 `org.kde.*` 与 `org.freedesktop.*` 下的名称。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"` 和 `fonts = "system"`；字体权限仅对各应用 `policy.nix` 声明了该可选权限的入口生效，可由主机配置覆盖。字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、QQ、Telegram Desktop、Firefox、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；Firefox Developer Edition 默认使用原生 Wayland text-input-v3，避免 GTK 输入模块覆盖 Firefox 的 Wayland 输入路径，也可由主机配置切换为 GTK Fcitx。微信同样默认使用 Wayland text-input-v3 输入协议。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限；这些入口的默认值使用 `lib.mkDefault`，可由主机配置覆盖。托盘权限只在用户会话 D-Bus 代理上开放两个精确 watcher 名称，并允许 `org.kde.StatusNotifierItem` 与 `org.freedesktop.StatusNotifierItem` 的 PID-ID 形式；不开放整个 `org.kde.*` 或 `org.freedesktop.*` 名称空间。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
 
 ### 授予可选权限和文件路径
 
@@ -176,9 +176,9 @@ desktop.apps.vscode.entries.app.grants.repo = {
 
 ### XDG 应用互相调用
 
-图形入口默认获得可选权限 `xdgOpen = "host"`。它只代理 Portal 的 `OpenURI` 和 `OpenFile` 方法，并在沙箱私有目录提供 Portal 版 `xdg-open`，放在 `PATH` 最前端；GIO 应用也会启用 Portal 路径。应用可按宿主机的 XDG 默认 handler 打开 URI，或把自己可读的单个本地文件交给宿主机选择的程序。宿主的 `.desktop` handler 若指向另一个受管应用，该应用仍由自己的沙箱启动器启动，因此 app→app 通过宿主 XDG 路由完成。
+图形入口默认获得可选权限 `xdgOpen = "host"`。它只代理 Portal 的 `OpenURI` 和 `OpenFile` 方法，并在沙箱私有目录提供 Portal 版 `xdg-open`，放在 `PATH` 最前端；GIO 应用也会启用 Portal 路径。D-Bus 权限以类型化计划传给代理，launcher 在 0700 runtime 子目录中独占创建 0600 JSON 配置并使用上游 v1 schema 启动代理。应用可按宿主机的 XDG 默认 handler 打开 URI，或把自己可读的单个本地文件交给宿主机选择的程序。宿主的 `.desktop` handler 若指向另一个受管应用，该应用仍由自己的沙箱启动器启动，因此 app→app 通过宿主 XDG 路由完成。
 
-Firefox 还需要通过 `dbus` 仅代理自身的会话名称，才能在同构建共享沙箱中接收后续链接。稳定版使用 `firefox`，Developer Edition 使用 `firefox-developer-edition`；两者都不开放宿主会话总线的其他服务。
+Firefox 还需要通过 `dbus` 代理自身的会话名称，才能在同构建共享沙箱中接收后续链接。计划使用上游 JSON v1 的 `callbacks` 规则，限定唯一发送方发往客户端 unique name 或 Firefox 自有名称的 `/org/mozilla/firefox/Remote.OpenURL`；`unicast_signals` 也由类型化计划支持，未配置时不增加入站信号权限。稳定版使用 `firefox`，Developer Edition 使用 `firefox-developer-edition`；两者都不开放宿主会话总线的其他服务。
 
 app→app 的本地文件交接要求目标入口声明并启用 `files.import`；启动器会把 Portal 文档中的普通文件复制为沙箱内只读文件。目录授权仍应使用 grant。此权限不会把宿主 XDG 配置目录或完整用户会话总线挂入沙箱。若要关闭某个入口的宿主程序调用，可覆盖：
 
@@ -340,7 +340,7 @@ in
 
 `NPINS_OVERRIDE_<NAME>` 可在本地开发时将 pin 覆盖到本地源码路径。不要通过编辑 `sources.json` 哈希来替换依赖。
 
-`scripts/update-npins.sh` 会扫描 `modules/` 下包含 npins 产物的目录；有 `update.sh` 时先运行该脚本，再执行 `npins upgrade` 和 `npins update`。脚本参数会传给自定义更新脚本和 `npins update`。批量脚本会先执行不带预览参数的 `npins upgrade`，因此 `scripts/update-npins.sh -n` 仍可能更新生成文件。单独预览上游版本检测可运行该应用脚本支持的 `-n` / `--dry-run`；具体支持方式以脚本实现为准。
+`scripts/update-npins.sh` 会扫描 `modules/` 下包含 npins 产物的目录；`modules/apps/lib/npins` 固定公共 Rust runtime 使用的 `shaogme/xdg-dbus-proxy` 源码，与应用目录的 pin 一样由 npins 管理。该包采用上游 `Permissive No-Anthropic License`，构建保留 LICENSE 并将许可证标记为 `LicenseRef-NoAnthropic-1.0`。有应用 `update.sh` 时脚本先运行该脚本，再执行 `npins upgrade` 和 `npins update`。脚本参数会传给自定义更新脚本和 `npins update`。批量脚本会先执行不带预览参数的 `npins upgrade`，因此 `scripts/update-npins.sh -n` 仍可能更新生成文件。单独预览上游版本检测可运行该应用脚本支持的 `-n` / `--dry-run`；具体支持方式以脚本实现为准。
 
 ## 检查与测试
 

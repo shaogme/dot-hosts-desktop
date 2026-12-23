@@ -4,11 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-app-instance-host = { path = "../app-instance-host" }
-app-plan = { path = "../app-plan" }
-app-safe-fs = { path = "../app-safe-fs" }
-app-transfer = { path = "../app-transfer" }
-rustix = { workspace = true, features = ["event", "fs", "pipe", "process", "system"] }
-
-[dev-dependencies]
+app-instance-host.workspace = true
+app-plan.workspace = true
+app-safe-fs.workspace = true
+app-transfer.workspace = true
 serde_json.workspace = true
+
+rustix = { workspace = true, features = ["event", "fs", "pipe", "process", "system"] }

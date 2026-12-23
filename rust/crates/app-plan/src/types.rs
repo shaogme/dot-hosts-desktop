@@ -79,6 +79,104 @@ pub struct ConflictGrant {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum BusBackendAddress {
+    Session,
+    Unix { address: String },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BusBackend {
+    pub name: String,
+    pub address: BusBackendAddress,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct BusNamePattern {
+    pub kind: String,
+    pub base: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BusNameSelector {
+    Exact { base: String },
+    Namespace { base: String },
+    PidId { base: String },
+    Unique {},
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct BusPathPattern {
+    pub kind: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BusRoute {
+    pub name: BusNamePattern,
+    pub backend: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BusAlias {
+    pub backend: String,
+    pub source: String,
+    pub visible: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BusMethodRule {
+    pub name: BusNameSelector,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<BusPathPattern>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interface: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BusInboundRule {
+    pub sender: BusNameSelector,
+    pub destination: BusNameSelector,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<BusPathPattern>,
+    pub interface: String,
+    pub member: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BusProxyPolicy {
+    pub see: Vec<BusNameSelector>,
+    pub talk: Vec<BusNameSelector>,
+    pub own: Vec<BusNamePattern>,
+    pub calls: Vec<BusMethodRule>,
+    pub broadcasts: Vec<BusMethodRule>,
+    pub callbacks: Vec<BusInboundRule>,
+    pub unicast_signals: Vec<BusInboundRule>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BusProxyPlan {
+    pub backends: Vec<BusBackend>,
+    pub default_backend: String,
+    pub routes: Vec<BusRoute>,
+    pub deny: Vec<BusNamePattern>,
+    pub aliases: Vec<BusAlias>,
+    pub policy: BusProxyPolicy,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Gamepad {
     pub event: String,
@@ -183,8 +281,7 @@ pub struct PhasePlan {
     pub bypass_gid: Nullable<u32>,
     #[serde(default)]
     pub home_dirs: Option<Vec<String>>,
-    #[serde(default)]
-    pub services: Option<BTreeMap<String, Vec<String>>>,
+    pub bus_proxy: Nullable<BusProxyPlan>,
     #[serde(default)]
     pub alias_commands: Option<BTreeMap<String, Vec<String>>>,
     #[serde(default)]

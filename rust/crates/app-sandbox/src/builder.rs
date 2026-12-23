@@ -1,14 +1,16 @@
 mod environment;
+mod helpers;
 
 use crate::types::{
     BubblewrapArgs, BubblewrapRequest, DataDescriptor, InstanceDescriptors, OpenMountSource,
 };
 use app_plan::{AccessMode, Mount, MountKind, MountSource, Nullable, PhaseKind, PhasePlan};
 use app_safe_fs::{
-    FileIdentity, FsRoot, GraphicsDevicePath, GraphicsPciLink, ObjectKind, PathExpectation,
-    ResolvedGrantSet, VerifiedPath, VolumeHandle, VolumeRequest, WalkOptions,
+    FileIdentity, FsRoot, GraphicsDevicePath, ObjectKind, PathExpectation, ResolvedGrantSet,
+    VerifiedPath, VolumeHandle, VolumeRequest, WalkOptions,
 };
 use environment::Environment;
+use helpers::BuilderHelpers;
 use rustix::{
     fd::OwnedFd,
     fs::{fstat, major, memfd_create, minor, seek, Dev, MemfdFlags, SeekFrom},
@@ -20,10 +22,9 @@ use std::{
     fs::{read, read_to_string},
     io::{Error, ErrorKind, Result},
     os::fd::AsRawFd,
-    os::unix::ffi::OsStrExt,
 };
 
-struct BuilderState {
+pub(super) struct BuilderState {
     arguments: Vec<OsString>,
     passed_descriptors: Vec<OwnedFd>,
     data_descriptors: Vec<DataDescriptor>,
@@ -136,7 +137,7 @@ impl BubblewrapBuilder {
             Self::add_instance_mounts(&mut state, instance)?;
         }
         state.pair("--chdir", &phase.cwd);
-        let batch = Self::arguments_blob(&state.arguments)?;
+        let batch = BuilderHelpers::arguments_blob(&state.arguments)?;
         let batch_descriptor = state.data(batch, "/proc/self/fd/0", true, None)?;
         let mut final_arguments = vec![OsString::from("--args"), batch_descriptor];
         final_arguments.push(OsString::from("--"));
@@ -276,15 +277,15 @@ impl BubblewrapBuilder {
                     OsString::from(target),
                     OsString::from(target),
                 ]),
-                _ => return Err(Self::invalid_mount_source()),
+                _ => return Err(BuilderHelpers::invalid_mount_source()),
             },
             MountKind::Closure => Self::add_closure(
                 state,
-                source.ok_or_else(Self::invalid_mount_source)?,
+                source.ok_or_else(BuilderHelpers::invalid_mount_source)?,
                 target,
             )?,
             MountKind::Link => {
-                let source = source.ok_or_else(Self::invalid_mount_source)?;
+                let source = source.ok_or_else(BuilderHelpers::invalid_mount_source)?;
                 state.arguments.extend([
                     OsString::from("--symlink"),
                     OsString::from(source),
@@ -292,7 +293,7 @@ impl BubblewrapBuilder {
                 ]);
             }
             MountKind::Executable => {
-                let path = source.ok_or_else(Self::invalid_mount_source)?;
+                let path = source.ok_or_else(BuilderHelpers::invalid_mount_source)?;
                 let file = Self::open_path(path, false, false)?;
                 if file.kind() != &ObjectKind::RegularFile || file.metadata().mode & 0o111 == 0 {
                     return Err(Error::new(
@@ -300,11 +301,11 @@ impl BubblewrapBuilder {
                         "expected executable file",
                     ));
                 }
-                state.pair("--dir", &Self::parent_path(target)?);
+                state.pair("--dir", &BuilderHelpers::parent_path(target)?);
                 state.bind(dup(file.descriptor())?, target, &AccessMode::ReadOnly)?;
             }
             MountKind::Volume => {
-                let source = source.ok_or_else(Self::invalid_mount_source)?;
+                let source = source.ok_or_else(BuilderHelpers::invalid_mount_source)?;
                 let path = format!(".sandboxes/{source}");
                 let volume = VolumeHandle::open(
                     home,
@@ -344,7 +345,7 @@ impl BubblewrapBuilder {
             }
             MountKind::Generated => Self::add_generated(
                 state,
-                source.ok_or_else(Self::invalid_mount_source)?,
+                source.ok_or_else(BuilderHelpers::invalid_mount_source)?,
                 GeneratedContext {
                     phase,
                     target,
@@ -355,7 +356,7 @@ impl BubblewrapBuilder {
             )?,
             MountKind::Socket => Self::add_socket(
                 state,
-                source.ok_or_else(Self::invalid_mount_source)?,
+                source.ok_or_else(BuilderHelpers::invalid_mount_source)?,
                 SocketContext {
                     target,
                     environment,
@@ -365,7 +366,7 @@ impl BubblewrapBuilder {
             )?,
             MountKind::Device => Self::add_device(
                 state,
-                source.ok_or_else(Self::invalid_mount_source)?,
+                source.ok_or_else(BuilderHelpers::invalid_mount_source)?,
                 DeviceContext {
                     phase,
                     mount,
@@ -377,7 +378,7 @@ impl BubblewrapBuilder {
     }
 
     fn add_closure(state: &mut BuilderState, path: &str, target: &str) -> Result<()> {
-        if !Self::is_valid_closure_view(path) {
+        if !BuilderHelpers::is_valid_closure_view(path) {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "invalid closure view path",
@@ -393,7 +394,7 @@ impl BubblewrapBuilder {
         path: &str,
         target: &str,
     ) -> Result<()> {
-        if !Self::is_valid_closure_view(path) {
+        if !BuilderHelpers::is_valid_closure_view(path) {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "invalid closure view path",
@@ -401,7 +402,7 @@ impl BubblewrapBuilder {
         }
         let relative_path = path
             .strip_prefix("/nix/store/")
-            .ok_or_else(Self::invalid_mount_source)?;
+            .ok_or_else(BuilderHelpers::invalid_mount_source)?;
         let closure_view = store_root.walk(
             relative_path,
             WalkOptions {
@@ -420,18 +421,6 @@ impl BubblewrapBuilder {
 
     fn bind_closure_view(state: &mut BuilderState, directory: OwnedFd, target: &str) -> Result<()> {
         state.bind(directory, target, &AccessMode::ReadOnly)
-    }
-
-    fn is_valid_closure_view(path: &str) -> bool {
-        let mut components = path.split('/');
-        matches!(components.next(), Some(""))
-            && matches!(components.next(), Some("nix"))
-            && matches!(components.next(), Some("store"))
-            && components.next().is_some_and(|name| {
-                !name.is_empty() && name != "." && name != ".." && !name.contains('\0')
-            })
-            && matches!(components.next(), Some("store"))
-            && components.next().is_none()
     }
 
     fn add_generated(
@@ -616,7 +605,7 @@ impl BubblewrapBuilder {
             "/sys/fs".to_owned(),
             "/sys/fs/cgroup".to_owned(),
         ]);
-        Self::add_graphics_directories(
+        BuilderHelpers::add_graphics_directories(
             &mut directories,
             device_path.physical_target(),
             device_path.driver_target(),
@@ -634,7 +623,7 @@ impl BubblewrapBuilder {
             device_path.physical_target(),
             &AccessMode::ReadOnly,
         )?;
-        let node_link = Self::relative_path(device_path.node_target(), "/sys/dev/char")?;
+        let node_link = BuilderHelpers::relative_path(device_path.node_target(), "/sys/dev/char")?;
         let node_name = format!(
             "/sys/dev/char/{}:{}",
             device_path.device_number().major,
@@ -653,59 +642,6 @@ impl BubblewrapBuilder {
             ]);
         }
         Ok(())
-    }
-
-    fn add_directory_ancestry(directories: &mut BTreeSet<String>, path: &str) {
-        let mut current = path.to_owned();
-        while current.starts_with("/sys/") {
-            directories.insert(current.clone());
-            let Some((parent, _)) = current.rsplit_once('/') else {
-                break;
-            };
-            current = parent.to_owned();
-        }
-    }
-
-    fn add_graphics_directories(
-        directories: &mut BTreeSet<String>,
-        physical_target: &str,
-        driver_target: Option<&str>,
-        pci_link: Option<&GraphicsPciLink>,
-    ) -> Result<()> {
-        Self::add_directory_ancestry(directories, physical_target);
-        if let Some(driver) = driver_target {
-            Self::add_directory_ancestry(directories, driver);
-        }
-        if let Some(link) = pci_link {
-            let parent = Self::parent_path(&link.destination)?;
-            Self::add_directory_ancestry(directories, &parent);
-        }
-        Ok(())
-    }
-
-    fn relative_path(path: &str, parent: &str) -> Result<String> {
-        let path_parts = path
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>();
-        let parent_parts = parent
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>();
-        if !path.starts_with("/sys/") || !parent.starts_with("/sys/") {
-            return Err(Error::new(
-                ErrorKind::PermissionDenied,
-                "sysfs path escaped /sys",
-            ));
-        }
-        let shared = path_parts
-            .iter()
-            .zip(&parent_parts)
-            .take_while(|(left, right)| left == right)
-            .count();
-        let mut components = vec![".."; parent_parts.len() - shared];
-        components.extend(path_parts.iter().skip(shared).copied());
-        Ok(components.join("/"))
     }
 
     fn add_instance_mounts(state: &mut BuilderState, instance: InstanceDescriptors) -> Result<()> {
@@ -741,32 +677,6 @@ impl BubblewrapBuilder {
                 },
             },
         )
-    }
-
-    fn parent_path(path: &str) -> Result<String> {
-        path.rsplit_once('/')
-            .map(|(parent, _)| if parent.is_empty() { "/" } else { parent }.to_owned())
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "mount target has no parent"))
-    }
-
-    fn arguments_blob(arguments: &[OsString]) -> Result<Vec<u8>> {
-        let mut output = Vec::new();
-        for argument in arguments {
-            let bytes = argument.as_os_str().as_bytes();
-            if bytes.contains(&0) {
-                return Err(Error::new(
-                    ErrorKind::InvalidInput,
-                    "NUL in bubblewrap argument",
-                ));
-            }
-            output.extend_from_slice(bytes);
-            output.push(0);
-        }
-        Ok(output)
-    }
-
-    fn invalid_mount_source() -> Error {
-        Error::new(ErrorKind::InvalidData, "mount has an invalid source")
     }
 }
 
@@ -845,7 +755,7 @@ mod tests {
     use super::{BubblewrapBuilder, BuilderState};
     use crate::{BubblewrapRequest, ImportedDescriptor};
     use app_plan::{Nullable, PhasePlan};
-    use app_safe_fs::{FsRoot, GrantResolver, GraphicsPciLink};
+    use app_safe_fs::{FsRoot, GrantResolver};
     use rustix::{
         fd::{AsRawFd, OwnedFd},
         io::read,
@@ -865,31 +775,6 @@ mod tests {
     };
 
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
-
-    #[test]
-    fn closure_paths_must_be_canonical_store_objects() {
-        assert!(BubblewrapBuilder::is_valid_closure_view(
-            "/nix/store/0123456789abcdefghijklmnopqrstuv-example/store"
-        ));
-
-        for path in [
-            "nix/store/object/store",
-            "/nix/store",
-            "/nix/store/",
-            "/nix/store/..",
-            "/nix/store/../outside",
-            "/nix/store/object/store/..",
-            "/nix/store/object/other",
-            "/nix/store/object/store/child",
-            "/nix//store/object",
-            "/nix/store//object/store",
-            "/nix/store/./object",
-            "/nix/store/object/store/",
-            "/tmp/object/store",
-        ] {
-            assert!(!BubblewrapBuilder::is_valid_closure_view(path), "{path}");
-        }
-    }
 
     #[test]
     fn closure_store_binding_count_does_not_depend_on_view_size() -> Result<()> {
@@ -932,26 +817,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn graphics_pci_link_destination_is_left_for_the_symlink() -> Result<()> {
-        let link = GraphicsPciLink {
-            source: "../../../devices/pci0000:00/0000:03:00.0".to_owned(),
-            destination: "/sys/bus/pci/devices/0000:03:00.0".to_owned(),
-        };
-        let mut directories = BTreeSet::new();
-
-        BubblewrapBuilder::add_graphics_directories(
-            &mut directories,
-            "/sys/devices/pci0000:00/0000:03:00.0",
-            None,
-            Some(&link),
-        )?;
-
-        assert!(directories.contains("/sys/bus/pci/devices"));
-        assert!(!directories.contains(&link.destination));
-        Ok(())
-    }
-
     struct FixtureDirectory(PathBuf);
 
     impl FixtureDirectory {
@@ -977,7 +842,7 @@ mod tests {
 
     fn fixture_phase() -> PhasePlan {
         from_value(json!({
-            "version": 4,
+            "version": 5,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",
@@ -1054,6 +919,7 @@ mod tests {
             },
             "cwd": "/home/app",
             "command": ["/bin/true"],
+            "busProxy": null,
             "permissions": {},
             "conflictGrants": [],
             "seccomp": null,

@@ -46,13 +46,13 @@ let
   plans = lib.mapAttrs (_: app: app.package.passthru.plans) (lib.filterAttrs (_: app: app ? entries) apps);
   proxy = id: let r = plans.${id}.app.run; in
     r.permissions == { display = if id == "v2rayn" then "x11" else "wayland"; network = "host"; }
-    && r.services == {} && r.capabilities == [] && r.grants == {};
+    && r.busProxy == null && r.capabilities == [] && r.grants == {};
   inspect = id: entries: entries ? app && lib.all (entry:
     let
       r = entries.${entry}.run;
       closureMounts = lib.filter (mount: mount.kind == "closure") r.mounts;
     in
-    r.id == id && r.version == 3 && r.entry == entry && r.grants == {}
+    r.id == id && r.version == 5 && r.entry == entry && r.grants == {}
     && builtins.length closureMounts == (if id == "chatgpt" then 0 else 1)
     && (id == "chatgpt" || (
       lib.hasPrefix "/nix/store/" (builtins.head closureMounts).source
@@ -144,6 +144,7 @@ let
   invalidShareAssertions = unsharedData.assertions;
   configuredData = evaluateWithDataDefaults {
     desktop.apps.firefox.enable = true;
+    desktop.apps.firefox-developer-edition.enable = true;
     desktop.apps.vscode.enable = true;
     desktop.apps.vscode-insiders.enable = true;
     desktop.apps.telegram-desktop.enable = true;
@@ -155,6 +156,7 @@ let
     desktop.apps.onlyoffice.enable = true;
   };
   configuredFirefoxPlan = configuredData.desktop.apps.firefox.package.passthru.plans.app.run;
+  configuredFirefoxDeveloperPlan = configuredData.desktop.apps.firefox-developer-edition.package.passthru.plans.app.run;
   configuredTelegramPlan = configuredData.desktop.apps.telegram-desktop.package.passthru.plans.app.run;
   configuredClashPlan = configuredData.desktop.apps.clash-verge.package.passthru.plans.app.run;
   configuredQQPlan = configuredData.desktop.apps.qq.package.passthru.plans.app.run;
@@ -198,7 +200,7 @@ assert plans.chatgpt.app.bootstrap.generation == builtins.hashString "sha256" (b
 });
 assert plans.chatgpt.app.bootstrap.roots == lib.sort builtins.lessThan (lib.unique plans.chatgpt.app.bootstrap.roots);
 assert !(plans.chatgpt ? vm || plans.chatgpt ? container);
-assert plans.chatgpt.shell.run.services == {} && plans.chatgpt.shell.run.capabilities == [];
+assert plans.chatgpt.shell.run.busProxy == null && plans.chatgpt.shell.run.capabilities == [];
 assert withFile.permissions == plans.v2rayn.app.run.permissions;
 assert lib.filter (m: m.kind != "grant") withFile.mounts == plans.v2rayn.app.run.mounts;
 assert (lib.findFirst (m: m.kind == "grant") {} withFile.mounts).target == "/grants/input";
@@ -214,10 +216,75 @@ assert (lib.findFirst (m: m.kind == "grant" && m.source.purpose == "download") {
   == "/home/app/Downloads";
 assert (lib.findFirst (m: m.kind == "grant" && m.source.purpose == "shared") {} configuredFirefoxPlan.mounts).access
   == "ro";
+assert configuredFirefoxPlan.busProxy.policy.talk == [
+  { kind = "namespace"; base = "org.mozilla.firefox"; }
+];
+assert lib.any (rule:
+  rule.name == { kind = "namespace"; base = "org.mozilla.firefox"; }
+  && rule.interface == null && rule.member == null && rule.path == null
+) configuredFirefoxPlan.busProxy.policy.broadcasts;
+assert configuredFirefoxPlan.busProxy.policy.callbacks == [
+  {
+    sender = { kind = "unique"; };
+    destination = { kind = "unique"; };
+    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+    interface = "org.mozilla.firefox";
+    member = "OpenURL";
+  }
+  {
+    sender = { kind = "unique"; };
+    destination = { kind = "namespace"; base = "org.mozilla.firefox"; };
+    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+    interface = "org.mozilla.firefox";
+    member = "OpenURL";
+  }
+];
+assert configuredFirefoxPlan.busProxy.policy.unicast_signals == [];
+assert configuredFirefoxDeveloperPlan.busProxy.policy.talk == [
+  { kind = "namespace"; base = "org.mozilla.firefox_dev"; }
+  { kind = "namespace"; base = "org.mozilla.firefox"; }
+];
+assert lib.all (name:
+  lib.any (rule:
+    rule.name == { kind = "namespace"; base = name; }
+    && rule.interface == null && rule.member == null && rule.path == null
+  ) configuredFirefoxDeveloperPlan.busProxy.policy.broadcasts
+) [ "org.mozilla.firefox_dev" "org.mozilla.firefox" ];
+assert configuredFirefoxDeveloperPlan.busProxy.policy.callbacks == [
+  {
+    sender = { kind = "unique"; };
+    destination = { kind = "unique"; };
+    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+    interface = "org.mozilla.firefox";
+    member = "OpenURL";
+  }
+  {
+    sender = { kind = "unique"; };
+    destination = { kind = "namespace"; base = "org.mozilla.firefox_dev"; };
+    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+    interface = "org.mozilla.firefox";
+    member = "OpenURL";
+  }
+  {
+    sender = { kind = "unique"; };
+    destination = { kind = "namespace"; base = "org.mozilla.firefox"; };
+    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+    interface = "org.mozilla.firefox";
+    member = "OpenURL";
+  }
+];
+assert configuredFirefoxDeveloperPlan.busProxy.policy.unicast_signals == [];
 assert configuredChatGPTApp.grants == configuredChatGPTShell.grants;
 assert configuredChatGPTApp.permissions.tray == "status-notifier";
-assert lib.hasAttr "tray" configuredChatGPTApp.services;
-assert !(configuredChatGPTShell.services ? tray);
+assert configuredChatGPTApp.busProxy.policy.talk == [
+  { kind = "exact"; base = "org.kde.StatusNotifierWatcher"; }
+  { kind = "exact"; base = "org.freedesktop.StatusNotifierWatcher"; }
+];
+assert configuredChatGPTApp.busProxy.policy.own == [
+  { kind = "pid_id"; base = "org.kde.StatusNotifierItem"; }
+  { kind = "pid_id"; base = "org.freedesktop.StatusNotifierItem"; }
+];
+assert configuredChatGPTShell.busProxy == null;
 assert configuredSteamPlan.permissions.tray == "status-notifier";
 assert configuredQQPlan.permissions.tray == "status-notifier";
 assert configuredWeChatPlan.permissions.tray == "status-notifier";
@@ -228,11 +295,11 @@ assert configuredWeChatPlan.environment.QT_IM_MODULE == "text-input-unstable-v3"
 assert !(configuredWeChatPlan.environment ? DISPLAY);
 assert !(configuredWeChatPlan.environment ? GTK_IM_MODULE);
 assert !(configuredWeChatPlan.environment ? QT_IM_MODULES);
-assert !(configuredWeChatPlan.services ? inputMethod);
+assert !(lib.any (rule: rule.name.base == "org.fcitx.Fcitx5" || rule.name.base == "org.freedesktop.IBus") configuredWeChatPlan.busProxy.policy.calls);
 assert configuredV2RayNPlan.permissions.tray == "status-notifier";
 assert configuredTelegramPlan.permissions.tray == "status-notifier";
 assert configuredClashPlan.permissions.tray == "status-notifier";
-assert lib.all (plan: lib.hasAttr "tray" plan.services) [
+assert lib.all (plan: plan.busProxy != null) [
   configuredSteamPlan configuredQQPlan configuredWeChatPlan configuredV2RayNPlan
   configuredTelegramPlan configuredClashPlan
 ];
@@ -259,8 +326,8 @@ assert onlyofficeHybrid.environment.QT_IM_MODULE == "ibus";
 assert onlyofficeHybrid.environment.GTK_IM_MODULE == "fcitx";
 assert onlyofficeHybrid.environment.XMODIFIERS == "@im=fcitx";
 assert onlyofficeHybrid.environment ? GTK_IM_MODULE_FILE;
-assert lib.any (rule: lib.hasInfix "org.fcitx.Fcitx5" rule) onlyofficeHybrid.services.inputMethod;
-assert lib.any (rule: lib.hasInfix "org.freedesktop.IBus" rule) onlyofficeHybrid.services.inputMethod;
+assert lib.any (rule: rule.name.base == "org.fcitx.Fcitx5") onlyofficeHybrid.busProxy.policy.calls;
+assert lib.any (rule: rule.name.base == "org.freedesktop.IBus") onlyofficeHybrid.busProxy.policy.calls;
 assert onlyofficeXim.permissions.inputMethod == "fcitx-xim";
 assert !(onlyofficeXim.environment ? QT_IM_MODULE);
 assert onlyofficeXim.environment.GTK_IM_MODULE == "xim";
@@ -275,7 +342,7 @@ assert reject "onlyoffice" {
   desktop.appPolicy.deny = [ "fonts" ];
 };
 assert lib.hasInfix "glibc-locales" onlyofficeXim.environment.LOCALE_ARCHIVE;
-assert onlyofficeXim.services == { };
+assert onlyofficeXim.busProxy == null;
 assert reject "vscode" { desktop.apps.vscode.entries.app.grants = {
   first = project; second = project // { source.home = "Projects"; };
 }; };

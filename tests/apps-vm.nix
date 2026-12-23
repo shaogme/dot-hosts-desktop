@@ -175,15 +175,21 @@ let
     grep -F '/bin/app-launcher' "$(readlink -f ${v}/bin/v2rayn)"
     cd "$HOME"
     mkdir -p "$HOME/.config"
-    export DISPLAY=:88 XAUTHORITY=$XDG_RUNTIME_DIR/auth WAYLAND_DISPLAY=custom-wl
+    export DISPLAY=:88 XAUTHORITY=$XDG_RUNTIME_DIR/auth WAYLAND_DISPLAY=wayland-0
     export SSH_AUTH_SOCK=/secret HTTP_PROXY=http://127.0.0.1:1
     xauth add :88 . "$(od -An -N16 -tx1 /dev/urandom|tr -d ' \n')"
     Xvfb :88 -auth "$XAUTHORITY" -screen 0 1280x900x24 >x.log 2>&1 &
-    weston -B headless -S custom-wl --idle-time=0 >wl.log 2>&1 &
+    printf '%s\n' 'xwayland enable' 'input * {' '  xkb_layout us' '}' >sway.conf
+    rm -f "$XDG_RUNTIME_DIR/wayland-0" "$XDG_RUNTIME_DIR/wayland-0.lock"
+    SWAY_RUNTIME_DIR="$XDG_RUNTIME_DIR" WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 \
+      WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway --unsupported-gpu -c sway.conf >sway.log 2>&1 &
     for i in {1..100}; do
-      if test -S "$XDG_RUNTIME_DIR/custom-wl" && test -S /tmp/.X11-unix/X88; then break; fi
+      if find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print -quit | grep -q . && test -S /tmp/.X11-unix/X88; then break; fi
       sleep .2
     done
+    wayland_socket="$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print -quit)"
+    test -n "$wayland_socket" || { cat sway.log; ps -u "$(id -u)" -o pid,args; exit 1; }
+    export WAYLAND_DISPLAY="''${wayland_socket##*/}"
     ${wechatWayland}/bin/wechat wayland
     mkdir Downloads 下载 Work Output Overlap
     export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
@@ -248,7 +254,7 @@ let
       if test -e watcher.registered; then break; fi
       sleep .1
     done
-    grep -Fx org.kde.StatusNotifierItem-test-1234 watcher.registered
+    grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
     kill "$watcher_pid"
     wait "$watcher_pid" || true
     trap - EXIT
@@ -314,7 +320,7 @@ else:
     reject ${file}/bin/clash-verge read
     rmdir "单个 文件"
     echo fixture >"单个 文件"
-    WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/custom-wl" ${file}/bin/clash-verge read "file://$HOME/单个%20文件"
+    WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ${file}/bin/clash-verge read "file://$HOME/单个%20文件"
     reject ${file}/bin/clash-verge read "file://remote$HOME/单个%20文件"
     ${file}/bin/clash-verge import "$HOME/Downloads/marker"
     echo fixture >Overlap/first
@@ -386,11 +392,18 @@ else:
       sleep .1
     done
     test -L "$gc_root_dir/root-0000"
+    for i in {1..600}; do
+      if grep -Fxq "/$label-first" /tmp/apps-vm-http-requests; then break; fi
+      sleep .1
+    done
+    grep -Fxq "/$label-first" /tmp/apps-vm-http-requests || {
+      cat "$label-first-open.log" sway.log
+      exit 1
+    }
     if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
       cat "$label-first-open.log"
       exit 1
     fi
-    sleep 10
     if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
       cat "$label-first-open.log"
       exit 1
@@ -404,6 +417,14 @@ else:
       cat "$label-second-open.log"
       exit 1
     fi
+    for i in {1..300}; do
+      if grep -Fxq "/$label-second" /tmp/apps-vm-http-requests; then break; fi
+      sleep .1
+    done
+    grep -Fxq "/$label-second" /tmp/apps-vm-http-requests || {
+      cat "$label-first-open.log" "$label-second-open.log"
+      exit 1
+    }
     sleep 2
     if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
       cat "$label-second-open.log"
@@ -432,7 +453,7 @@ in pkgs.testers.nixosTest {
       firefox = { enable = true; entries.app.xdgOpen = "host"; };
       firefox-developer-edition = { enable = true; entries.app.xdgOpen = "host"; };
     };
-    environment.systemPackages = with pkgs; [ weston xorg-server xauth xwininfo python3 curl xdg-utils socat util-linux ];
+    environment.systemPackages = with pkgs; [ sway xorg-server xauth xwininfo python3 curl xdg-utils socat util-linux ];
     system.extraDependencies = [ v vTray c activation editor portalApp file disk archive office downloads wechatWayland overlapping ];
     xdg.mime.defaultApplications = {
       "x-scheme-handler/http" = [ "firefox.desktop" ];
@@ -443,7 +464,8 @@ in pkgs.testers.nixosTest {
     machine.wait_for_unit("multi-user.target")
     machine.succeed("mkdir -p /tmp/.X11-unix /srv/fixture; chmod 1777 /tmp/.X11-unix; echo fixture >/srv/fixture/subscription")
     machine.succeed("ip address add 192.0.2.44/32 dev lo; mkdir -p /mnt/disk/dev; chmod 777 /mnt/disk/dev")
-    machine.succeed("systemd-run --unit=apps-vm-http python3 -m http.server 18081 --directory /srv/fixture")
+    machine.succeed("touch /tmp/apps-vm-http-requests; chmod 666 /tmp/apps-vm-http-requests")
+    machine.succeed("systemd-run --unit=apps-vm-http python3 ${./apps-vm-http-server.py} /srv/fixture /tmp/apps-vm-http-requests")
     machine.succeed("systemctl start socks-tun; ip rule | grep 0x55")
     machine.succeed("nft 'add chain inet socks_tun_bypass verify { type filter hook output priority -149; }'")
     machine.succeed("nft add rule inet socks_tun_bypass verify ip daddr 192.0.2.44 tcp dport 18081 meta mark 0x55 counter")
@@ -452,10 +474,10 @@ in pkgs.testers.nixosTest {
     machine.succeed("loginctl enable-linger alice; systemctl start user@1234.service")
     machine.fail("su - bob -c '${v}/bin/v2rayn first'")
     machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1234 ${check}'", timeout=360)
-    machine.succeed("journalctl -u apps-vm-http.service --no-pager | grep -F 'GET /firefox-first '")
-    machine.succeed("journalctl -u apps-vm-http.service --no-pager | grep -F 'GET /firefox-second '")
-    machine.succeed("journalctl -u apps-vm-http.service --no-pager | grep -F 'GET /firefox-developer-edition-first '")
-    machine.succeed("journalctl -u apps-vm-http.service --no-pager | grep -F 'GET /firefox-developer-edition-second '")
+    machine.wait_until_succeeds("grep -Fx '/firefox-first' /tmp/apps-vm-http-requests", timeout=30)
+    machine.wait_until_succeeds("grep -Fx '/firefox-second' /tmp/apps-vm-http-requests", timeout=30)
+    machine.wait_until_succeeds("grep -Fx '/firefox-developer-edition-first' /tmp/apps-vm-http-requests", timeout=30)
+    machine.wait_until_succeeds("grep -Fx '/firefox-developer-edition-second' /tmp/apps-vm-http-requests", timeout=30)
     machine.succeed("nft list chain inet socks_tun_bypass verify | grep -E 'counter packets [1-9]'")
     machine.succeed("mkdir -p '/home/alice/开发 工作/nested'; mount -t tmpfs tmpfs '/home/alice/开发 工作/nested'")
     result = machine.succeed("su - alice -c '${editor}/bin/vscode write' 2>&1 || true")

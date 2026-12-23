@@ -6,7 +6,7 @@ use rustix::{
     io::Errno,
     process::getuid,
 };
-use serde_json::Value;
+use serde_json::{from_slice, Value};
 use std::{
     collections::BTreeSet,
     process::{Command, ExitStatus, Output, Stdio},
@@ -19,7 +19,7 @@ const LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 const WINDOW_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct WindowRecord {
+pub(super) struct WindowRecord {
     id: u64,
     app_id: Option<String>,
     focused: bool,
@@ -123,8 +123,8 @@ impl RepeatOpenController {
         if !output.status.success() {
             return Err(Self::status_error("window query", output.status));
         }
-        let json: Value = serde_json::from_slice(&output.stdout)
-            .map_err(|error| format!("invalid window JSON: {error}"))?;
+        let json: Value =
+            from_slice(&output.stdout).map_err(|error| format!("invalid window JSON: {error}"))?;
         let windows = json
             .as_array()
             .ok_or_else(|| "window response is not an array".to_owned())?;
@@ -387,7 +387,7 @@ mod tests {
 
     fn activation_phase() -> PhasePlan {
         from_value(json!({
-            "version": 4,
+            "version": 5,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",
@@ -399,6 +399,7 @@ mod tests {
             "environment": {},
             "cwd": "/",
             "command": ["/bin/true"],
+            "busProxy": null,
             "repeatOpen": {
                 "strategy": "activate-window",
                 "windowAppIds": ["fixture-app"]

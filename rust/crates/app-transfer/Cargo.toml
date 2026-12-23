@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-app-plan = { path = "../app-plan" }
-app-safe-fs = { path = "../app-safe-fs" }
+app-plan.workspace = true
+app-safe-fs.workspace = true
+
 rustix = { workspace = true, features = ["fs", "rand"] }

@@ -16,6 +16,7 @@
 let
   xdgOpenHelper = import ./xdg-open.nix { inherit pkgs; };
   rustRuntime = import ./rust-runtime.nix { inherit pkgs; };
+  busProxyPackage = import ./xdg-dbus-proxy.nix { inherit pkgs; };
   policies = (import ./policy.nix { inherit lib; }).compile id settings;
   globalGrants = lib.concatMap (appId:
     let entries = settings.globalActive.${appId}; in
@@ -136,27 +137,34 @@ let
     in lib.unique (lib.sort builtins.lessThan roots);
   ca = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
   inputMethodMachineId = pkgs.writeText "${id}-input-method-machine-id" "${builtins.substring 0 32 (builtins.hashString "sha256" id)}\n";
-  fcitxInputMethodServices = [
-    "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputMethod1.CreateInputContext@/org/freedesktop/portal/inputmethod"
-    "--call=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputContext1.*"
-    "--broadcast=org.fcitx.Fcitx5=org.fcitx.Fcitx.InputContext1.*"
+  exactName = base: { kind = "exact"; inherit base; };
+  namespaceName = base: { kind = "namespace"; inherit base; };
+  pidIdName = base: { kind = "pid_id"; inherit base; };
+  exactPath = value: { kind = "exact"; inherit value; };
+  namespacePath = value: { kind = "namespace"; inherit value; };
+  call = name: interface: member: path: {
+    inherit name interface member path;
+  };
+  portalName = exactName "org.freedesktop.portal.Desktop";
+  fcitxName = exactName "org.fcitx.Fcitx5";
+  ibusName = exactName "org.freedesktop.IBus";
+  firefoxName = namespaceName "org.mozilla.firefox";
+  firefoxDeveloperName = namespaceName "org.mozilla.firefox_dev";
+  fcitxCalls = [
+    (call fcitxName "org.fcitx.Fcitx.InputMethod1" "CreateInputContext" (exactPath "/org/freedesktop/portal/inputmethod"))
+    (call fcitxName "org.fcitx.Fcitx.InputContext1" null null)
   ];
-  ibusInputMethodServices = [
-    "--call=org.freedesktop.IBus=org.freedesktop.IBus.CreateInputContext@/org/freedesktop/IBus"
-    "--call=org.freedesktop.IBus=org.freedesktop.DBus.Properties.Get@/org/freedesktop/IBus"
-    "--call=org.freedesktop.IBus=org.freedesktop.IBus.InputContext.*@/org/freedesktop/IBus/*"
-    "--broadcast=org.freedesktop.IBus=org.freedesktop.IBus.GlobalEngineChanged@/org/freedesktop/IBus"
-    "--broadcast=org.freedesktop.IBus=org.freedesktop.IBus.InputContext.*@/org/freedesktop/IBus/*"
+  fcitxBroadcasts = [
+    (call fcitxName "org.fcitx.Fcitx.InputContext1" null null)
   ];
-  statusNotifierServices = [
-    "--talk=org.kde.StatusNotifierWatcher"
-    "--talk=org.freedesktop.StatusNotifierWatcher"
-    # StatusNotifierItem service names contain a PID-ID suffix (with a
-    # hyphen), while xdg-dbus-proxy only supports dot-suffix wildcards.
-    # The namespace grants therefore also permit ownership of other names
-    # under these two namespaces.
-    "--own=org.kde.*"
-    "--own=org.freedesktop.*"
+  ibusCalls = [
+    (call ibusName "org.freedesktop.IBus" "CreateInputContext" (exactPath "/org/freedesktop/IBus"))
+    (call ibusName "org.freedesktop.DBus.Properties" "Get" (exactPath "/org/freedesktop/IBus"))
+    (call ibusName "org.freedesktop.IBus.InputContext" null (namespacePath "/org/freedesktop/IBus"))
+  ];
+  ibusBroadcasts = [
+    (call ibusName "org.freedesktop.IBus" "GlobalEngineChanged" (exactPath "/org/freedesktop/IBus"))
+    (call ibusName "org.freedesktop.IBus.InputContext" null (namespacePath "/org/freedesktop/IBus"))
   ];
   record = owner: kind: source: target: access: reason: {
     inherit
@@ -225,40 +233,76 @@ let
           ''
         else
           null;
-      services =
-        lib.optionalAttrs (p ? portal) {
-          portal = [
-            "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.Settings.Read@/org/freedesktop/portal/desktop"
-          ];
-        }
-        // lib.optionalAttrs xdgOpen {
-          xdgOpen = [
-            "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.OpenURI@/org/freedesktop/portal/desktop"
-            "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.OpenFile@/org/freedesktop/portal/desktop"
-          ];
-        }
-        // lib.optionalAttrs ((p.dbus or null) == "firefox") {
-          firefoxRemote = [ "--own=org.mozilla.firefox.*" ];
-        }
-        // lib.optionalAttrs ((p.dbus or null) == "firefox-developer-edition") {
-          firefoxDeveloperEditionRemote = [
-            "--own=org.mozilla.firefox_dev.*"
-            "--own=org.mozilla.firefox.*"
-          ];
-        }
-        // lib.optionalAttrs (p ? notifications) {
-          notifications = [
-            "--call=org.freedesktop.Notifications=org.freedesktop.Notifications.Notify@/org/freedesktop/Notifications"
-          ];
-        }
-        // lib.optionalAttrs ((p.tray or null) == "status-notifier") {
-          tray = statusNotifierServices;
-        }
-        // lib.optionalAttrs (inputMethodEnabled) {
-          inputMethod =
-            (lib.optionals fcitxEnabled fcitxInputMethodServices)
-            ++ (lib.optionals ibusEnabled ibusInputMethodServices);
+      busCalls =
+        (lib.optional (p ? portal) (call portalName "org.freedesktop.portal.Settings" "Read" (exactPath "/org/freedesktop/portal/desktop")))
+        ++ lib.optionals xdgOpen [
+          (call portalName "org.freedesktop.portal.OpenURI" "OpenURI" (exactPath "/org/freedesktop/portal/desktop"))
+          (call portalName "org.freedesktop.portal.OpenURI" "OpenFile" (exactPath "/org/freedesktop/portal/desktop"))
+        ]
+        ++ lib.optional (p ? notifications) (
+          call (exactName "org.freedesktop.Notifications") "org.freedesktop.Notifications" "Notify" (exactPath "/org/freedesktop/Notifications")
+        )
+        ++ lib.optionals fcitxEnabled fcitxCalls
+        ++ lib.optionals ibusEnabled ibusCalls;
+      busBroadcasts = firefoxBroadcasts
+        ++ lib.optionals fcitxEnabled fcitxBroadcasts
+        ++ lib.optionals ibusEnabled ibusBroadcasts;
+      busCallbacks =
+        lib.unique (
+          lib.optionals ((p.dbus or null) == "firefox") (firefoxCallbacksFor firefoxName)
+          ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") (
+            firefoxCallbacksFor firefoxDeveloperName ++ firefoxCallbacksFor firefoxName
+          )
+        );
+      busUnicastSignals = [ ];
+      busTalk =
+        lib.optionals ((p.dbus or null) == "firefox") [ firefoxName ]
+        ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") [ firefoxDeveloperName firefoxName ]
+        ++ lib.optionals ((p.tray or null) == "status-notifier") [
+          (exactName "org.kde.StatusNotifierWatcher")
+          (exactName "org.freedesktop.StatusNotifierWatcher")
+        ];
+      firefoxBroadcasts =
+        lib.optionals ((p.dbus or null) == "firefox") [ (call firefoxName null null null) ]
+        ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") [
+          (call firefoxDeveloperName null null null)
+          (call firefoxName null null null)
+        ];
+      firefoxCallbacksFor = ownedName:
+        map (destination: {
+          sender = { kind = "unique"; };
+          inherit destination;
+          path = exactPath "/org/mozilla/firefox/Remote";
+          interface = "org.mozilla.firefox";
+          member = "OpenURL";
+        }) [ { kind = "unique"; } ownedName ];
+      busOwn =
+        lib.optional ((p.dbus or null) == "firefox") firefoxName
+        ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") [
+          firefoxDeveloperName
+          firefoxName
+        ]
+        ++ lib.optionals ((p.tray or null) == "status-notifier") [
+          (pidIdName "org.kde.StatusNotifierItem")
+          (pidIdName "org.freedesktop.StatusNotifierItem")
+        ];
+      busProxy = if busCalls != [ ] || busBroadcasts != [ ] || busCallbacks != [ ]
+        || busUnicastSignals != [ ] || busTalk != [ ] || busOwn != [ ] then {
+        backends = [ { name = "session"; address.kind = "session"; } ];
+        defaultBackend = "session";
+        routes = [ ];
+        deny = [ ];
+        aliases = [ ];
+        policy = {
+          see = [ ];
+          talk = busTalk;
+          own = busOwn;
+          calls = busCalls;
+          broadcasts = busBroadcasts;
+          callbacks = busCallbacks;
+          unicast_signals = busUnicastSignals;
         };
+      } else null;
       environment = {
         HOME = home;
         USER = if private then "chatgpt" else "app";
@@ -329,7 +373,7 @@ let
       // lib.optionalAttrs (gtkInputMethodCache != null) {
         GTK_IM_MODULE_FILE = toString gtkInputMethodCache;
       }
-      // lib.optionalAttrs (services != { }) { DBUS_SESSION_BUS_ADDRESS = "unix:path=${runtime}/bus"; }
+      // lib.optionalAttrs (busProxy != null) { DBUS_SESSION_BUS_ADDRESS = "unix:path=${runtime}/bus"; }
       // (
         if p ? graphics then
           {
@@ -425,8 +469,8 @@ let
           (resource "display" "generated" "xauth" "${runtime}/Xauthority" "ro")
         ]
         ++ lib.optional (p ? audio) (resource "audio" "socket" "pulse" "${runtime}/pulse/native" "ro")
-        ++ lib.optional (services != { }) (
-          record "services" "socket" "proxy" "${runtime}/bus" "ro" "按方法过滤的会话代理"
+        ++ lib.optional (busProxy != null) (
+          record "busProxy" "socket" "proxy" "${runtime}/bus" "ro" "按方法过滤的会话代理"
         )
         ++ lib.optional xdgOpen (
           resource "xdgOpen" "executable" "${xdgOpenHelper}/bin/xdg-open" "/run/app-bin/xdg-open" "ro"
@@ -441,7 +485,7 @@ let
         ++ lib.optional (p ? tun) (device "tun" "/dev/net/tun")
         ++ lib.optional (p ? cgroup) (resource "cgroup" "kernel" "cgroup" "/sys/fs/cgroup" "ro");
       common = {
-        version = 4;
+        version = 5;
         inherit id entry domain;
         capabilities = [ ];
         descriptors = [
@@ -464,7 +508,7 @@ let
         namespaces = common.namespaces ++ [ "net" ];
         permissions = { };
         grants = { };
-        services = { };
+        busProxy = null;
         generation = bootstrapGeneration;
         roots = bootstrapRoots;
         cwd = "/tmp";
@@ -513,7 +557,7 @@ let
           aliasCommands = lib.genAttrs wineAliases (alias: [ (builtins.head argv) alias ]);
           inherit
             mounts
-            services
+            busProxy
             cwd
             environment
             ;
@@ -567,7 +611,7 @@ let
       exec ${rustRuntime}/bin/app-launcher \
         --manifest ${lib.escapeShellArg (toString manifest)} \
         --bubblewrap ${lib.escapeShellArg "${pkgs.bubblewrap}/bin/bwrap"} \
-        --proxy ${lib.escapeShellArg "${pkgs.xdg-dbus-proxy}/bin/xdg-dbus-proxy"} \
+        --proxy ${lib.escapeShellArg "${busProxyPackage}/bin/xdg-dbus-proxy"} \
         --selector ${lib.escapeShellArg "${selector}/bin/zenity"} \
         --wrapper-root "$wrapper_root" \
         ${niriArgument} \

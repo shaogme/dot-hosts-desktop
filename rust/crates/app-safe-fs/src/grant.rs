@@ -45,20 +45,27 @@ impl GrantTree {
     }
 }
 
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct GrantCacheKey {
+    device: u64,
+    inode: u64,
+    mount_id: u64,
+}
+
 #[derive(Debug, Default)]
 struct GrantScanCache {
-    trees: BTreeMap<(u64, u64, u64), Vec<FileIdentity>>,
+    trees: BTreeMap<GrantCacheKey, Vec<FileIdentity>>,
     scans: usize,
     tree_entry_count: usize,
 }
 
 impl GrantScanCache {
     fn descendants(&mut self, root: &VerifiedPath) -> Result<Vec<FileIdentity>> {
-        let key = (
-            root.identity().device,
-            root.identity().inode,
-            root.mount().id,
-        );
+        let key = GrantCacheKey {
+            device: root.identity().device,
+            inode: root.identity().inode,
+            mount_id: root.mount().id,
+        };
         if let Some(entries) = self.trees.get(&key) {
             return Ok(entries.clone());
         }

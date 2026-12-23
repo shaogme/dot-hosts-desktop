@@ -305,7 +305,7 @@ mod tests {
 
     fn phase() -> PhasePlan {
         from_value(json!({
-            "version": 4,
+            "version": 5,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",
@@ -319,7 +319,7 @@ mod tests {
             "command": ["/bin/true"],
             "permissions": {},
             "grants": {},
-            "services": {},
+            "busProxy": null,
             "generation": "a".repeat(64),
             "roots": ["/nix/store/fixture-root"]
         }))

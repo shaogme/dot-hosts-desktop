@@ -544,7 +544,7 @@ mod tests {
 
     fn phase(transfers: &[&str]) -> PhasePlan {
         PhasePlan {
-            version: 4,
+            version: 5,
             id: "test-app".to_owned(),
             entry: "app".to_owned(),
             domain: "test-domain".to_owned(),
@@ -570,7 +570,7 @@ mod tests {
             transfers: Some(transfers.iter().map(|value| (*value).to_owned()).collect()),
             bypass_gid: Nullable::Null(()),
             home_dirs: None,
-            services: None,
+            bus_proxy: Nullable::Null(()),
             alias_commands: None,
             package_environment: None,
             instance: Nullable::Null(()),

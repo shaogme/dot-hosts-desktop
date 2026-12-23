@@ -1,4 +1,5 @@
 use crate::types::ProxySettings;
+use app_plan::BusBackendAddress;
 use app_safe_fs::{FsRoot, ObjectKind, PathExpectation, WalkOptions};
 use rustix::{
     event::{poll, PollFd, PollFlags, Timespec},
@@ -6,10 +7,12 @@ use rustix::{
     io::{fcntl_setfd, read, FdFlags},
     pipe::pipe,
 };
+use serde_json::{json, to_vec, Value};
 use std::{
-    fs::remove_dir_all,
+    fs::{remove_dir_all, OpenOptions},
+    io::Write,
     io::{Error, ErrorKind, Result},
-    os::unix::process::CommandExt,
+    os::unix::{fs::OpenOptionsExt, process::CommandExt},
     process::{id, Child, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -30,11 +33,14 @@ impl BusProxy {
         runtime_directory: &str,
         owner: u32,
     ) -> Result<Option<Self>> {
-        if settings.service_rules.is_empty() {
-            return Ok(None);
-        }
         let directory = Self::create_directory(runtime_directory, owner)?;
         let socket_path = format!("{directory}/bus");
+        let config_path = format!("{directory}/proxy.json");
+        let config = Self::configuration(&settings, runtime_directory, &socket_path);
+        if let Err(error) = Self::write_config(&config_path, &config) {
+            let _ = remove_dir_all(directory);
+            return Err(error);
+        }
         let (read_descriptor, write_descriptor) = match pipe() {
             Ok(descriptors) => descriptors,
             Err(error) => {
@@ -44,11 +50,8 @@ impl BusProxy {
         };
         let mut command = Command::new(&settings.executable);
         command
+            .arg(format!("--config={config_path}"))
             .arg(format!("--fd={}", write_descriptor.as_raw_fd()))
-            .arg(&settings.bus_address)
-            .arg(&socket_path)
-            .arg("--filter")
-            .args(&settings.service_rules)
             .env_clear()
             .stdin(Stdio::null());
         let raw_write_descriptor = write_descriptor.as_raw_fd();
@@ -103,6 +106,61 @@ impl BusProxy {
             directory,
             socket_path,
         }))
+    }
+
+    fn configuration(
+        settings: &ProxySettings,
+        runtime_directory: &str,
+        socket_path: &str,
+    ) -> Value {
+        let plan = &settings.bus_proxy;
+        let backends = plan
+            .backends
+            .iter()
+            .map(|backend| {
+                let address = match &backend.address {
+                    BusBackendAddress::Session => {
+                        format!("unix:path={runtime_directory}/bus")
+                    }
+                    BusBackendAddress::Unix { address } => address.clone(),
+                };
+                json!({ "name": backend.name, "address": address })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "version": 1,
+            "backends": backends,
+            "proxies": [{
+                "name": "session",
+                "listener": { "kind": "path", "path": socket_path },
+                "mode": "filter",
+                "default_backend": plan.default_backend,
+                "auth_identity": "proxy",
+                "routes": plan.routes,
+                "deny": plan.deny,
+                "aliases": plan.aliases,
+                "policy": {
+                    "see": plan.policy.see,
+                    "talk": plan.policy.talk,
+                    "own": plan.policy.own,
+                    "calls": plan.policy.calls,
+                    "broadcasts": plan.policy.broadcasts,
+                    "callbacks": plan.policy.callbacks,
+                    "unicast_signals": plan.policy.unicast_signals,
+                },
+            }],
+        })
+    }
+
+    fn write_config(config_path: &str, config: &Value) -> Result<()> {
+        let bytes = to_vec(config).map_err(Error::other)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(config_path)?;
+        file.write_all(&bytes)?;
+        file.sync_all()
     }
 
     pub fn socket_path(&self) -> &str {
@@ -178,5 +236,131 @@ impl Drop for BusProxy {
     fn drop(&mut self) {
         let _ = self.stop_child();
         let _ = remove_dir_all(&self.directory);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BusProxy;
+    use crate::types::ProxySettings;
+    use app_plan::BusProxyPlan;
+    use serde_json::{from_value, json};
+
+    #[test]
+    fn serializes_multiple_backends_and_routes_as_upstream_v1() {
+        let bus_proxy: BusProxyPlan = from_value(json!({
+            "backends": [
+                {"name": "session", "address": {"kind": "session"}},
+                {"name": "container", "address": {"kind": "unix", "address": "unix:path=/run/container/bus"}}
+            ],
+            "defaultBackend": "session",
+            "routes": [{
+                "name": {"kind": "namespace", "base": "org.example.Container"},
+                "backend": "container"
+            }],
+            "deny": [],
+            "aliases": [],
+            "policy": {
+                "see": [],
+                "talk": [],
+                "own": [],
+                "calls": [],
+                "broadcasts": [{
+                    "name": {"kind": "namespace", "base": "org.example.Event"}
+                }],
+                "callbacks": [{
+                    "sender": {"kind": "unique"},
+                    "destination": {"kind": "namespace", "base": "org.example.Client"},
+                    "path": {"kind": "exact", "value": "/org/example/Client"},
+                    "interface": "org.example.Client",
+                    "member": "OpenURL"
+                }],
+                "unicast_signals": [{
+                    "sender": {"kind": "exact", "base": "org.example.Service"},
+                    "destination": {"kind": "unique"},
+                    "interface": "org.example.Service",
+                    "member": "Changed"
+                }]
+            }
+        }))
+        .expect("typed bus proxy plan");
+        let settings = ProxySettings {
+            executable: "/nix/store/proxy/bin/xdg-dbus-proxy".to_owned(),
+            bus_proxy,
+            timeout_millis: 10_000,
+        };
+        let config = BusProxy::configuration(
+            &settings,
+            "/run/user/1000",
+            "/run/user/1000/.managed-bus-1-0/bus",
+        );
+
+        assert_eq!(config["version"], 1);
+        assert_eq!(config["proxies"][0]["auth_identity"], "proxy");
+        assert_eq!(
+            config["backends"][0]["address"],
+            "unix:path=/run/user/1000/bus"
+        );
+        assert_eq!(
+            config["backends"][1]["address"],
+            "unix:path=/run/container/bus"
+        );
+        assert_eq!(config["proxies"][0]["default_backend"], "session");
+        assert_eq!(config["proxies"][0]["routes"][0]["backend"], "container");
+        assert_eq!(
+            config["proxies"][0]["routes"][0]["name"]["base"],
+            "org.example.Container"
+        );
+        assert_eq!(
+            config["proxies"][0]["policy"]["callbacks"][0]["sender"],
+            json!({"kind": "unique"})
+        );
+        assert_eq!(
+            config["proxies"][0]["policy"]["callbacks"][0]["destination"]["base"],
+            "org.example.Client"
+        );
+        assert_eq!(
+            config["proxies"][0]["policy"]["unicast_signals"][0]["destination"],
+            json!({"kind": "unique"})
+        );
+        assert!(config["proxies"][0]["policy"]["unicast_signals"][0]
+            .get("path")
+            .is_none());
+        assert!(config["proxies"][0]["policy"]["broadcasts"][0]
+            .get("interface")
+            .is_none());
+    }
+
+    #[test]
+    fn pid_id_policies_keep_proxy_authentication() {
+        let bus_proxy: BusProxyPlan = from_value(json!({
+            "backends": [{"name": "session", "address": {"kind": "session"}}],
+            "defaultBackend": "session",
+            "routes": [],
+            "deny": [],
+            "aliases": [],
+            "policy": {
+                "see": [],
+                "talk": [],
+                "own": [{"kind": "pid_id", "base": "org.kde.StatusNotifierItem"}],
+                "calls": [],
+                "broadcasts": [],
+                "callbacks": [],
+                "unicast_signals": []
+            }
+        }))
+        .expect("typed bus proxy plan");
+        let settings = ProxySettings {
+            executable: "/nix/store/proxy/bin/xdg-dbus-proxy".to_owned(),
+            bus_proxy,
+            timeout_millis: 10_000,
+        };
+        let config = BusProxy::configuration(
+            &settings,
+            "/run/user/1000",
+            "/run/user/1000/.managed-bus-1-0/bus",
+        );
+
+        assert_eq!(config["proxies"][0]["auth_identity"], "proxy");
     }
 }

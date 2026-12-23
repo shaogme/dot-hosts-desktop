@@ -1,8 +1,11 @@
-use crate::types::{
-    ConflictGrant, GrantKind, GrantSource, Mount, MountKind, MountSource, Nullable, PhaseKind,
-    PhasePlan, RawManifest, RepeatOpenStrategy,
+use crate::{
+    bus_proxy::BusProxyValidator,
+    types::{
+        ConflictGrant, GrantKind, GrantSource, Mount, MountKind, MountSource, Nullable, PhaseKind,
+        PhasePlan, RawManifest, RepeatOpenStrategy,
+    },
 };
-use serde_json::{from_str, from_value, Map, Value};
+use serde_json::{from_str, from_value, to_vec, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use thiserror::Error;
@@ -33,7 +36,7 @@ const RUN_FIELDS: &[&str] = &[
     "transfers",
     "bypassGid",
     "homeDirs",
-    "services",
+    "busProxy",
     "aliasCommands",
     "packageEnvironment",
     "instance",
@@ -56,7 +59,7 @@ const BOOTSTRAP_FIELDS: &[&str] = &[
     "command",
     "permissions",
     "grants",
-    "services",
+    "busProxy",
     "generation",
     "roots",
 ];
@@ -171,7 +174,7 @@ impl ManifestValidator {
     }
 
     fn validate_phase(phase: &PhasePlan, expected_kind: PhaseKind) -> Result<(), ManifestError> {
-        if phase.version != 4 {
+        if phase.version != 5 {
             return Err(ManifestError::Invalid(
                 "unsupported plan version".to_owned(),
             ));
@@ -242,7 +245,7 @@ impl ManifestValidator {
     fn validate_bootstrap_fields(phase: &PhasePlan) -> Result<(), ManifestError> {
         if phase.permissions.is_none()
             || phase.grants.is_none()
-            || phase.services.is_none()
+            || !matches!(&phase.bus_proxy, Nullable::Null(()))
             || phase.generation.is_none()
             || phase.roots.is_none()
         {
@@ -278,7 +281,6 @@ impl ManifestValidator {
             || phase.schemes.is_none()
             || phase.transfers.is_none()
             || phase.home_dirs.is_none()
-            || phase.services.is_none()
             || phase.alias_commands.is_none()
             || phase.package_environment.is_none()
             || phase.conflict_grants.is_none()
@@ -286,6 +288,9 @@ impl ManifestValidator {
             return Err(ManifestError::Invalid(
                 "run phase is missing a policy field".to_owned(),
             ));
+        }
+        if let Nullable::Value(proxy) = &phase.bus_proxy {
+            BusProxyValidator::validate(proxy).map_err(ManifestError::Invalid)?;
         }
         Self::validate_run_commands(phase)?;
         for mount in &phase.mounts {
@@ -312,16 +317,22 @@ impl ManifestValidator {
         let repeat_open = phase.repeat_open.as_ref().ok_or_else(|| {
             ManifestError::Invalid("run phase is missing a repeat-open policy".to_owned())
         })?;
-        match (&repeat_open.strategy, &repeat_open.window_app_ids, instance) {
-            (RepeatOpenStrategy::ReuseSandbox, None, Some(_))
-            | (RepeatOpenStrategy::ActivateWindow, Some(_), None)
-            | (RepeatOpenStrategy::Independent, None, None) => {}
-            _ => {
-                return Err(ManifestError::Invalid(
-                    "repeat-open strategy does not match its window IDs or instance configuration"
-                        .to_owned(),
-                ))
+        let valid_repeat_open = match &repeat_open.strategy {
+            RepeatOpenStrategy::ReuseSandbox => {
+                repeat_open.window_app_ids.is_none() && instance.is_some()
             }
+            RepeatOpenStrategy::ActivateWindow => {
+                repeat_open.window_app_ids.is_some() && instance.is_none()
+            }
+            RepeatOpenStrategy::Independent => {
+                repeat_open.window_app_ids.is_none() && instance.is_none()
+            }
+        };
+        if !valid_repeat_open {
+            return Err(ManifestError::Invalid(
+                "repeat-open strategy does not match its window IDs or instance configuration"
+                    .to_owned(),
+            ));
         }
         if let Some(window_app_ids) = &repeat_open.window_app_ids {
             Self::validate_unique_strings(window_app_ids, "window app IDs")?;
@@ -507,8 +518,7 @@ impl ManifestValidator {
             })?,
         );
         let digest = Sha256::digest(
-            serde_json::to_vec(&identity)
-                .map_err(|error| ManifestError::Json(error.to_string()))?,
+            to_vec(&identity).map_err(|error| ManifestError::Json(error.to_string()))?,
         );
         let calculated = digest
             .iter()
@@ -799,14 +809,17 @@ impl ManifestValidator {
 #[cfg(test)]
 mod tests {
     use super::{ManifestError, ManifestValidator};
-    use crate::types::{AccessMode, MountKind, MountSource, PhaseKind};
-    use serde_json::{json, Value};
+    use crate::{
+        types::{AccessMode, MountKind, MountSource, PhaseKind},
+        Nullable,
+    };
+    use serde_json::{from_value, json, to_vec, Value};
     use sha2::{Digest, Sha256};
 
     fn run_manifest() -> Value {
         json!({
             "run": {
-                "version": 4,
+                "version": 5,
                 "id": "fixture-app",
                 "entry": "app",
                 "domain": "fixture-app",
@@ -852,12 +865,53 @@ mod tests {
                 "transfers": [],
                 "bypassGid": null,
                 "homeDirs": [],
-                "services": {},
+                "busProxy": null,
                 "aliasCommands": {},
                 "packageEnvironment": {},
                 "instance": null,
                 "seccomp": null,
                 "conflictGrants": []
+            }
+        })
+    }
+
+    fn multi_backend_proxy() -> Value {
+        json!({
+            "backends": [
+                {"name": "session", "address": {"kind": "session"}},
+                {"name": "container", "address": {"kind": "unix", "address": "unix:path=/run/container/bus"}}
+            ],
+            "defaultBackend": "session",
+            "routes": [{
+                "name": {"kind": "namespace", "base": "org.example.Container"},
+                "backend": "container"
+            }],
+            "deny": [],
+            "aliases": [],
+            "policy": {
+                "see": [],
+                "talk": [],
+                "own": [{"kind": "pid_id", "base": "org.example.StatusNotifierItem"}],
+                "calls": [{
+                    "name": {"kind": "exact", "base": "org.freedesktop.portal.Desktop"},
+                    "path": {"kind": "exact", "value": "/org/freedesktop/portal/desktop"},
+                    "interface": "org.freedesktop.portal.OpenURI",
+                    "member": "OpenURI"
+                }],
+                "broadcasts": [],
+                "callbacks": [{
+                    "sender": {"kind": "unique"},
+                    "destination": {"kind": "namespace", "base": "org.example.Client"},
+                    "path": {"kind": "exact", "value": "/org/example/Client"},
+                    "interface": "org.example.Client",
+                    "member": "OpenURL"
+                }],
+                "unicast_signals": [{
+                    "sender": {"kind": "exact", "base": "org.example.Service"},
+                    "destination": {"kind": "unique"},
+                    "interface": "org.example.Service",
+                    "member": "Changed"
+                }]
             }
         })
     }
@@ -878,7 +932,7 @@ mod tests {
             "repeatOpenRuntimeRoots".to_owned(),
             instance["runtimeRoots"].clone(),
         );
-        let digest = Sha256::digest(serde_json::to_vec(&identity).expect("serialize identity"));
+        let digest = Sha256::digest(to_vec(&identity).expect("serialize identity"));
         let key = digest
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -927,8 +981,51 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pre_v4_plans_and_legacy_closure_file_sources() {
-        for version in [1, 2, 3] {
+    fn validates_typed_bus_proxy_backends_routes_and_pid_id_policy() {
+        let mut input = run_manifest();
+        input["run"]["busProxy"] = multi_backend_proxy();
+        let parsed = ManifestValidator::parse_json(&input.to_string()).expect("valid proxy plan");
+        assert_eq!(
+            parsed.run().bus_proxy,
+            Nullable::Value(from_value(multi_backend_proxy()).expect("typed proxy plan"))
+        );
+
+        let mut missing_backend = input.clone();
+        missing_backend["run"]["busProxy"]["routes"][0]["backend"] = json!("missing");
+        assert!(ManifestValidator::parse_json(&missing_backend.to_string()).is_err());
+
+        let mut unknown_field = input.clone();
+        unknown_field["run"]["busProxy"]["policy"]["extra"] = json!([]);
+        assert!(ManifestValidator::parse_json(&unknown_field.to_string()).is_err());
+
+        let mut malformed_pid_id = input.clone();
+        malformed_pid_id["run"]["busProxy"]["policy"]["own"][0]["base"] = json!("org.example.*");
+        assert!(ManifestValidator::parse_json(&malformed_pid_id.to_string()).is_err());
+
+        let mut invalid_method = input.clone();
+        invalid_method["run"]["busProxy"]["policy"]["calls"][0]["member"] = json!("Bad-Method");
+        assert!(ManifestValidator::parse_json(&invalid_method.to_string()).is_err());
+
+        let mut invalid_path = input;
+        invalid_path["run"]["busProxy"]["policy"]["calls"][0]["path"]["value"] =
+            json!("/bad//path");
+        assert!(ManifestValidator::parse_json(&invalid_path.to_string()).is_err());
+
+        let mut invalid_callback = run_manifest();
+        invalid_callback["run"]["busProxy"] = multi_backend_proxy();
+        invalid_callback["run"]["busProxy"]["policy"]["callbacks"][0]["member"] = json!("Open-URL");
+        assert!(ManifestValidator::parse_json(&invalid_callback.to_string()).is_err());
+
+        let mut invalid_signal_destination = run_manifest();
+        invalid_signal_destination["run"]["busProxy"] = multi_backend_proxy();
+        invalid_signal_destination["run"]["busProxy"]["policy"]["unicast_signals"][0]
+            ["destination"] = json!({"kind": "unique", "base": "org.example.Client"});
+        assert!(ManifestValidator::parse_json(&invalid_signal_destination.to_string()).is_err());
+    }
+
+    #[test]
+    fn rejects_pre_v5_plans_and_legacy_closure_file_sources() {
+        for version in [1, 2, 3, 4] {
             let mut old_version = run_manifest();
             old_version["run"]["version"] = json!(version);
             assert!(ManifestValidator::parse_json(&old_version.to_string()).is_err());

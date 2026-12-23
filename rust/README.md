@@ -40,7 +40,7 @@ flowchart TD
 | [`app-launcher`](crates/app-launcher) | 库 + 二进制 | 宿主侧总入口：协调计划、用户目录、路由组、transfer、重复打开策略、bootstrap、D-Bus proxy 和 bubblewrap 生命周期。 |
 | [`xdg-open-portal`](crates/xdg-open-portal) | 库 + 二进制 | 将 URI 交给桌面 `OpenURI` Portal；将本地常规文件或目录的文件描述符交给 `OpenFile` Portal。 |
 
-主要依赖方向如下：`app-launcher` 组合多个库；`app-sandbox`、`app-instance-host` 和 `app-transfer` 复用 `app-safe-fs` / `app-plan`；runner 只依赖协议库。`xdg-open-portal` 单独依赖 serde 与 zbus。
+主要依赖方向如下：`app-launcher` 组合多个库；`app-sandbox`、`app-instance-host` 和 `app-transfer` 复用 `app-safe-fs` / `app-plan`；runner 只依赖协议库。`xdg-open-portal` 单独依赖 serde 与 zbus。托管 D-Bus 代理由 `modules/apps/lib/xdg-dbus-proxy.nix` 从共享 npins 固定的 shaogme 源码构建。
 
 ## 构建与开发检查
 
@@ -64,7 +64,7 @@ cargo test --workspace
 app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --selector SELECTOR --wrapper-root STORE-PATH [--niri NIRI] -- [ARG ...]
 ```
 
-五个必需路径参数都必须提供且不能重复；`--niri` 只由 `activate-window` wrapper 提供。`--wrapper-root` 是当前 wrapper 的真实 Nix store 对象路径，用于主实例运行时建立 GC root。`--` 之后的参数作为应用 argv 处理。Nix 包装脚本会传入 JSON 计划、bubblewrap、`xdg-dbus-proxy`、文件选择器和实际选定的 Niri 二进制路径；日常使用通常通过生成的应用 launcher，而不是直接调用此命令。
+五个必需路径参数都必须提供且不能重复；`--niri` 只由 `activate-window` wrapper 提供。`--wrapper-root` 是当前 wrapper 的真实 Nix store 对象路径，用于主实例运行时建立 GC root。`--` 之后的参数作为应用 argv 处理。Nix 包装脚本会传入 JSON 计划、bubblewrap、共享 pin 构建的 `xdg-dbus-proxy`、文件选择器和实际选定的 Niri 二进制路径；日常使用通常通过生成的应用 launcher，而不是直接调用此命令。
 
 对于名为 `app` 的入口，单独传入 `--app-import` 会打开文件选择器并导入一个文件；单独传入 `--app-export` 会通过终端提示把私有 HOME 中的一个文件复制到宿主 HOME。其他参数交由计划中的应用命令处理。
 
@@ -86,17 +86,17 @@ xdg-open URI|FILE [URI|FILE ...]
 
 ## 计划 JSON
 
-计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `4`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。v3 及更早版本计划会被当前 validator 拒绝。
+计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `5`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。v4 及更早版本计划会被当前 validator 拒绝。
 
 `run` 还必须提供以下策略字段（即使内容为空，也不能省略）：
 
 ```text
 enabled, repeatOpen, required, selected, permissions, reasons, grants,
-deny, gamepad, schemes, transfers, bypassGid, homeDirs, services,
+deny, gamepad, schemes, transfers, bypassGid, homeDirs, busProxy,
 aliasCommands, packageEnvironment, instance, seccomp, conflictGrants
 ```
 
-`enabled` 必须为 `true`。`repeatOpen.strategy` 是 `reuse-sandbox`、`activate-window` 或 `independent`；仅 `activate-window` 接受非空且去重的 `windowAppIds`。只有 `reuse-sandbox` 的 `instance` 为非空对象，其中包含绝对路径 `runner`、24 位小写 SHA-256 前缀 `key`、完整 `commands` allowlist、当前 key 文件路径、`nix-store` 可执行路径和按字典序排列且去重的 `runtimeRoots`。validator 会从规范化 JSON 重新计算 key，排除单次 `command`、`instance` 本身和诊断计数，并纳入所有允许命令及 runtime roots。桌面启动器和命令别名因此可使用相同构建身份。bootstrap 必须提供 `permissions`、`grants`、`services`、`generation` 与 `roots`，并且不接受 run 专属字段。`generation` 是 64 位小写 SHA-256；`roots` 是按字典序排列且不重复的完整 `/nix/store/<对象>` 路径集合。
+`enabled` 必须为 `true`。`busProxy` 是 `null` 或结构化策略对象，包含具名 `backends`、`defaultBackend`、`routes`、`deny`、`aliases` 和 `policy`；well-known 名称规则使用 `exact`、`namespace` 或 `pid_id`，策略 selector 也可使用 `unique`。调用/广播规则分别包含 name、path、interface 和 member 字段；`callbacks` 和 `unicast_signals` 规则要求 sender、destination、interface 和 member，并可选 path。callbacks 只匹配发往当前客户端拥有名称的方法调用，unicast_signals 只匹配发往该客户端的信号。后端地址是动态 `session`，或固定的 `unix:path=/absolute/socket`。validator 会检查 D-Bus 名称、接口、方法、对象路径、backend 唯一性及 default/route/alias 引用。`busProxy` 的完整值参与 repeat-open identity key。`repeatOpen.strategy` 是 `reuse-sandbox`、`activate-window` 或 `independent`；仅 `activate-window` 接受非空且去重的 `windowAppIds`。只有 `reuse-sandbox` 的 `instance` 为非空对象，其中包含绝对路径 `runner`、24 位小写 SHA-256 前缀 `key`、完整 `commands` allowlist、当前 key 文件路径、`nix-store` 可执行路径和按字典序排列且去重的 `runtimeRoots`。validator 会从规范化 JSON 重新计算 key，排除单次 `command`、`instance` 本身和诊断计数，并纳入所有允许命令及 runtime roots。桌面启动器和命令别名因此可使用相同构建身份。bootstrap 必须提供 `permissions`、`grants`、`busProxy: null`、`generation` 与 `roots`，并且不接受 run 专属字段。`generation` 是 64 位小写 SHA-256；`roots` 是按字典序排列且不重复的完整 `/nix/store/<对象>` 路径集合。
 
 `enabledEntryCount` 是可选的诊断元数据，记录 Nix 评估时启用的入口总数，不参与授权判断。设置 `APP_LAUNCHER_TIMING=1` 会让 launcher 在 stderr 输出单行 `managed-app-timing` 记录，包含单调时钟测得的 transfer/forward、授权解析、bootstrap 和 bubblewrap 构造/启动耗时，以及启用入口数、目录快照数和快照条目数。成功转发的请求也会输出记录，其授权和 bubblewrap 阶段耗时为零。
 
@@ -144,7 +144,7 @@ aliasCommands, packageEnvironment, instance, seccomp, conflictGrants
 - 挂载源通过已验证的文件描述符绑定。文件系统遍历使用 `O_NOFOLLOW` 并检查 mount ID、owner 和文件身份；授权目录还会检查树内端点、子挂载以及不同授权之间的重叠。外部挂载授权需要声明匹配的设备号。
 - 应用环境通过 `--clearenv` 重建。X11 模式会查找当前 display 对应的本地 `MIT-MAGIC-COOKIE-1` 记录，并生成只含所需 cookie 的沙箱 Xauthority 数据。
 - 图形设备挂载会核对字符设备 major/minor 与 `/sys/devices` 下的 sysfs 目标，只构造对应设备及必要 PCI/driver 路径。
-- D-Bus 服务规则非空时，launcher 启动 `xdg-dbus-proxy`，在独立的 0700 runtime 子目录提供代理 socket；沙箱挂载该 socket。
+- `busProxy` 非空时，launcher 在独立的 0700 runtime 子目录写入独占创建、0600 权限的上游 JSON 配置，再以 `--config` 和 readiness `--fd` 启动 `xdg-dbus-proxy`；session backend 指向当前 `$XDG_RUNTIME_DIR/bus`。就绪后只把代理 socket 挂入沙箱。无策略时不写配置、不启动代理，也不挂载代理 socket。
 - transfer 的路径改写只使用计划生成的轻量映射表，不遍历授权目录。`reuse-sandbox` 调用先准备改写参数和导入文件并尝试转发；成功转发不进行完整授权解析。主实例取得锁后完整解析一次，其它策略在启动前解析一次；builder 只消费这轮返回的授权 FD 和身份。
 - 等价冲突源在一次解析中只递归扫描一次目录树，快照缓存不会跨启动保留。主实例授权失败时会释放锁、移除 socket，并清空本次导入 inbox。
 

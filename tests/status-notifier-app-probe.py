@@ -1,11 +1,12 @@
 import asyncio
+import os
 
 from dbus_next import Message, MessageType
 from dbus_next.aio import MessageBus
 
 
 async def main():
-    item_name = "org.kde.StatusNotifierItem-test-1234"
+    item_name = f"org.kde.StatusNotifierItem-{os.getpid()}-1234"
     bus = await MessageBus().connect()
     await bus.request_name(item_name)
     reply = await bus.call(

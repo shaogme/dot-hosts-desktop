@@ -1,5 +1,5 @@
 use app_instance_host::InstancePaths;
-use app_plan::{AccessMode, MountKind, PhasePlan};
+use app_plan::{AccessMode, BusProxyPlan, MountKind, PhasePlan};
 use app_safe_fs::{FileIdentity, MountIdentity, ResolvedGrantSet};
 use app_transfer::ImportedFile;
 use rustix::fd::OwnedFd;
@@ -70,8 +70,7 @@ pub struct BubblewrapArgs {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProxySettings {
     pub executable: String,
-    pub bus_address: String,
-    pub service_rules: Vec<String>,
+    pub bus_proxy: BusProxyPlan,
     pub timeout_millis: u64,
 }
 

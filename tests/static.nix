@@ -380,22 +380,27 @@ let
     (builtins.attrValues managedPackages);
   proxyPolicyOK = lib.all (id:
     let run = cfg.desktop.apps.${id}.package.plans.app.run;
-        expectedServices =
-          (if (run.permissions.tray or null) == "status-notifier" then {
-            tray = [
-              "--talk=org.kde.StatusNotifierWatcher"
-              "--talk=org.freedesktop.StatusNotifierWatcher"
-              "--own=org.kde.*"
-              "--own=org.freedesktop.*"
-            ];
-          } else { })
-          // (if (run.permissions.xdgOpen or null) == "host" then {
-            xdgOpen = [
-              "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.OpenURI@/org/freedesktop/portal/desktop"
-              "--call=org.freedesktop.portal.Desktop=org.freedesktop.portal.OpenURI.OpenFile@/org/freedesktop/portal/desktop"
-            ];
-          } else { });
-    in run.grants == {} && run.services == expectedServices && run.permissions.network == "host"
+        proxy = run.busProxy;
+        exact = base: { kind = "exact"; inherit base; };
+        portalName = exact "org.freedesktop.portal.Desktop";
+        portalPath = { kind = "exact"; value = "/org/freedesktop/portal/desktop"; };
+    in run.grants == {} && proxy != null && proxy.backends == [
+      { name = "session"; address.kind = "session"; }
+    ] && proxy.defaultBackend == "session" && proxy.routes == [] && proxy.deny == [] && proxy.aliases == []
+      && proxy.policy.talk == [
+        (exact "org.kde.StatusNotifierWatcher")
+        (exact "org.freedesktop.StatusNotifierWatcher")
+      ]
+      && proxy.policy.own == [
+        { kind = "pid_id"; base = "org.kde.StatusNotifierItem"; }
+        { kind = "pid_id"; base = "org.freedesktop.StatusNotifierItem"; }
+      ]
+      && proxy.policy.calls == [
+        { name = portalName; interface = "org.freedesktop.portal.OpenURI"; member = "OpenURI"; path = portalPath; }
+        { name = portalName; interface = "org.freedesktop.portal.OpenURI"; member = "OpenFile"; path = portalPath; }
+      ]
+      && proxy.policy.broadcasts == [] && proxy.policy.callbacks == []
+      && proxy.policy.unicast_signals == [] && run.permissions.network == "host"
       && ((run.permissions.xdgOpen or null) != "host" || (
         run.environment.GIO_USE_PORTALS == "1"
         && lib.any (mount:

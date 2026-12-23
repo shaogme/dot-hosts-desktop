@@ -257,7 +257,7 @@ impl Launcher {
                 "offline private Store bootstrap failed",
             ));
         }
-        active_rule = ActiveRule::new("services");
+        active_rule = ActiveRule::new("busProxy");
         let proxy = Self::start_proxy(&parsed.paths, &account, run)
             .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
         active_rule = ActiveRule::new("run");
@@ -320,10 +320,7 @@ impl Launcher {
     }
 
     fn requires_runtime_directory(phase: &PhasePlan) -> bool {
-        phase
-            .services
-            .as_ref()
-            .is_some_and(|services| !services.is_empty())
+        matches!(&phase.bus_proxy, Nullable::Value(_))
             || phase.permissions.as_ref().is_some_and(|permissions| {
                 permissions
                     .get("display")
@@ -520,19 +517,13 @@ impl Launcher {
         account: &AccountContext,
         phase: &PhasePlan,
     ) -> Result<Option<BusProxy>> {
-        let rules = phase
-            .services
-            .as_ref()
-            .into_iter()
-            .flat_map(|services| services.values())
-            .flatten()
-            .cloned()
-            .collect::<Vec<_>>();
+        let Nullable::Value(bus_proxy) = &phase.bus_proxy else {
+            return Ok(None);
+        };
         BusProxy::start(
             ProxySettings {
                 executable: paths.proxy.clone(),
-                bus_address: format!("unix:path={}/bus", account.runtime_directory),
-                service_rules: rules,
+                bus_proxy: bus_proxy.clone(),
                 timeout_millis: 10_000,
             },
             &account.runtime_directory,
@@ -688,7 +679,48 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::Launcher;
+    use crate::types::{AccountContext, WrapperPaths};
+    use app_plan::PhasePlan;
+    use serde_json::{from_value, json};
     use std::{os::unix::process::ExitStatusExt, process::ExitStatus};
+
+    #[test]
+    fn phase_without_bus_proxy_does_not_start_a_process() {
+        let phase: PhasePlan = from_value(json!({
+            "version": 5,
+            "id": "fixture-app",
+            "entry": "app",
+            "domain": "fixture-app",
+            "phase": "run",
+            "capabilities": [],
+            "descriptors": [],
+            "namespaces": [],
+            "mounts": [],
+            "environment": {},
+            "cwd": "/",
+            "command": ["/bin/true"],
+            "busProxy": null
+        }))
+        .expect("phase without D-Bus policy");
+        let paths = WrapperPaths {
+            manifest: String::new(),
+            bubblewrap: String::new(),
+            proxy: "/missing/proxy".to_owned(),
+            selector: String::new(),
+            wrapper_root: String::new(),
+            niri: None,
+        };
+        let account = AccountContext {
+            user_id: 1,
+            group_id: 1,
+            home_path: "/missing/home".to_owned(),
+            runtime_directory: "/missing/runtime".to_owned(),
+        };
+
+        assert!(Launcher::start_proxy(&paths, &account, &phase)
+            .expect("proxy absence is allowed")
+            .is_none());
+    }
 
     #[test]
     fn signaled_application_status_remains_negative_for_sys_exit_compatibility() {
