@@ -254,26 +254,25 @@ desktop.apps.steam.entries.app.gamepad = "joystick";
 
 系统会拒绝不同活动状态域之间重叠的文件授权。ChatGPT 的 `app` 和 `shell` 处于同一状态域，因此二者的授权必须完全一致；这可避免共享可写 HOME 的入口拥有不同文件访问范围。
 
-### 托管应用中的 Yazi
+### 托管应用文件管理器
 
-入口可以通过 `desktop.apps.<app>.entries.<entry>.fileManager` 选择托管文件管理器。目前支持 `null` 和 `"yazi"`。该字段只控制入口闭包、只读配置挂载和额外启动命令，不属于权限策略，也不会写入 v6 run plan。基础配置会用 `lib.mkDefault "yazi"` 为启用的入口打开此功能；主机可按入口关闭：
+入口可通过 `desktop.apps.<app>.entries.<entry>.fileManager` 选择已注册的后端 ID。设置为 `null` 会关闭该入口的文件管理器；未注册的 ID 会在应用求值时报告对应应用、入口和缺失 ID。此字段只控制入口闭包、可选配置挂载和独立启动命令，不属于权限策略，也不会写入 v7 run plan。基础配置会为清单中启用的入口设置默认后端；主机可逐入口覆盖或关闭：
+
+```nix
+desktop.apps.firefox.entries.app.fileManager = "backend-id";
+```
+
+关闭默认值：
 
 ```nix
 desktop.apps.firefox.entries.app.fileManager = lib.mkForce null;
 ```
 
-启用后，入口内可运行 `yazi`。终端中也可用独立命令启动同一入口的 Yazi，例如 `firefox-file-manager`、`chatgpt-file-manager` 和 `chatgpt-shell-file-manager`。独立命令保留交互式终端 I/O，并沿用该入口的 HOME、授权文件、状态域、环境和 Bubblewrap 挂载。传入的文件路径继续由入口的文件授权与导入策略处理。
+选中后，入口内会提供后端声明的命令名。终端也可通过 `<app>-file-manager` 或 `<app>-<entry>-file-manager` 独立启动文件管理器。该命令沿用入口的 HOME、授权、状态域、环境和 Bubblewrap 计划，并保留交互式终端 I/O。传入的文件路径仍由入口的文件授权与导入策略处理。
 
-应用沙盒只挂载自己的 Yazi 可执行文件和只读配置，不挂载宿主 HOME 或宿主 `/etc/xdg/yazi`。配置复用 `desktop.fileManager.yazi` 的主题、按键、插件、flavor、VFS 和额外文件；不会启用默认的外部终端快捷键。只有入口已有 `xdgOpen = "host"` 时，默认 `open` 和 `reveal` 动作才调用宿主 Portal。Yazi 可见的文件范围仍限于入口 HOME 和已有 grants。
+后端在 `desktop.fileManager.backends.<id>` 注册启动 argv、命令名、运行依赖、环境变量、可选配置生成函数、配置挂载目标和额外闭包根。应用沙盒只挂载所选后端声明的文件和配置，不挂载宿主 HOME。配置生成函数可根据入口是否允许宿主 `xdgOpen` 调整 Portal 行为。文件管理器仍只能访问入口 HOME 和已有授权路径；选择后端不会增加文件授权。
 
-默认编辑器 `hx` 会随 Helix 加入入口闭包。若改用其它编辑器或播放器，把对应软件包加入 `desktop.fileManager.yazi.sandbox.extraPackages`：
-
-```nix
-desktop.fileManager.yazi.editor = "nvim";
-desktop.fileManager.yazi.sandbox.extraPackages = [ pkgs.neovim ];
-```
-
-未启用 `fileManager` 的入口不生成这些挂载和启动命令。
+文件管理器后端自己的配置选项、配置内容和运行依赖由对应的 `modules/fileManager` 模块说明。设为 `null` 的入口不会生成文件管理器包装器、专用启动计划、闭包根、PATH 项或挂载。
 
 ## 应用打包结构
 

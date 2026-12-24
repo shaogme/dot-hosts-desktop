@@ -116,14 +116,13 @@ let
       cwd = "/home/app";
       inherit selector;
     }).launcher;
-  yaziProbe = pkgs.writeShellScriptBin "yazi" ''
+  backendProbe = pkgs.writeShellScriptBin "fm-probe" ''
     set -eu
     test -t 0 && test -t 1 && test -t 2
     case ":$PATH:" in *:/run/app-bin:*) ;; *) exit 1 ;; esac
     case ":$PATH:" in *:/run/app-tools:*) ;; *) exit 1 ;; esac
-    test "$XDG_CONFIG_HOME" = /run
-    test -f "$XDG_CONFIG_HOME/yazi/yazi.toml"
-    config_text="$(<"$XDG_CONFIG_HOME/yazi/yazi.toml")"
+    test -f "$FM_PROBE_CONFIG"
+    config_text="$(<"$FM_PROBE_CONFIG")"
     {
       echo tty-stdin
       echo tty-stdout
@@ -138,55 +137,61 @@ let
       fi
       for argument in "$@"; do echo "arg=$argument"; done
       test "$(cat "$1")" = fixture
-    } > "$HOME/yazi-result"
+    } > "$HOME/file-manager-result"
     printf '%s\n' 'managed-app tty stdout probe'
     printf '%s\n' 'managed-app tty stderr probe' >&2
   '';
-  yaziProbeConfig =
+  backendProbeConfig =
     portalOpen:
-    pkgs.runCommand "yazi-vm-config" { } ''
+    pkgs.runCommand "file-manager-vm-config" { } ''
       mkdir -p "$out"
       if ${if portalOpen then "true" else "false"}; then
-        printf '%s\n' 'open = "xdg-open %s1"' > "$out/yazi.toml"
+        printf '%s\n' 'open = "xdg-open %s1"' > "$out/probe.toml"
       else
-        printf '%s\n' 'edit = "hx %s"' > "$out/yazi.toml"
+        printf '%s\n' 'edit = "hx %s"' > "$out/probe.toml"
       fi
     '';
   fileManagerProbe =
     probe "clash-verge"
       {
-        app.fileManager = "yazi";
+        app.fileManager = "probe";
         app.grants.input = {
           purpose = "import";
           mode = "ro";
-          source.home = "Yazi input/document.txt";
-          reason = "Yazi VM test";
+          source.home = "File manager input/document.txt";
+          reason = "File manager VM test";
         };
       }
       {
-        fileManager.yazi = {
-          package = yaziProbe;
+        fileManagers.probe = {
+          command = [ "${backendProbe}/bin/fm-probe" ];
+          executableName = "managed-fm";
           runtimePackages = [ pkgs.coreutils ];
-          configFor = portalOpen: yaziProbeConfig portalOpen;
+          configFor = portalOpen: backendProbeConfig portalOpen;
+          configTarget = "/run/probe-config";
+          environment.FM_PROBE_CONFIG = "/run/probe-config/probe.toml";
         };
       };
   portalFileManagerProbe =
     probe "clash-verge"
       {
-        app.fileManager = "yazi";
+        app.fileManager = "probe";
         app.xdgOpen = "host";
         app.grants.input = {
           purpose = "import";
           mode = "ro";
-          source.home = "Yazi input/document.txt";
-          reason = "Yazi VM test";
+          source.home = "File manager input/document.txt";
+          reason = "File manager VM test";
         };
       }
       {
-        fileManager.yazi = {
-          package = yaziProbe;
+        fileManagers.probe = {
+          command = [ "${backendProbe}/bin/fm-probe" ];
+          executableName = "managed-fm";
           runtimePackages = [ pkgs.coreutils ];
-          configFor = portalOpen: yaziProbeConfig portalOpen;
+          configFor = portalOpen: backendProbeConfig portalOpen;
+          configTarget = "/run/probe-config";
+          environment.FM_PROBE_CONFIG = "/run/probe-config/probe.toml";
         };
       };
   v = probe "v2rayn" { app.route = "bypass"; } { };
@@ -329,8 +334,8 @@ let
         grep -F '/bin/app-launcher' "$(readlink -f ${v}/bin/v2rayn)"
         cd "$HOME"
         mkdir -p "$HOME/.config"
-        mkdir -p 'Yazi input'
-        echo fixture >'Yazi input/document.txt'
+        mkdir -p 'File manager input'
+        echo fixture >'File manager input/document.txt'
         export DISPLAY=:88 XAUTHORITY=$XDG_RUNTIME_DIR/auth WAYLAND_DISPLAY=wayland-0
         export SSH_AUTH_SOCK=/secret HTTP_PROXY=http://127.0.0.1:1
         xauth add :88 . "$(od -An -N16 -tx1 /dev/urandom|tr -d ' \n')"
@@ -366,25 +371,25 @@ let
         grep -F 'message=building bubblewrap arguments' "$HOME/.local/state/managed-apps/clash-verge/app.log"
         mkdir Downloads 下载 Work Output Overlap
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-        if ! script -q -e -c '${fileManagerProbe}/bin/clash-verge-file-manager "$HOME/Yazi input/document.txt"' /dev/null >yazi-launch.log 2>&1; then
-          cat yazi-launch.log
+        if ! script -q -e -c '${fileManagerProbe}/bin/clash-verge-file-manager "$HOME/File manager input/document.txt"' /dev/null >file-manager-launch.log 2>&1; then
+          cat file-manager-launch.log
           exit 1
         fi
-        grep -Fx 'tty-stdin' .sandboxes/clash-verge/yazi-result
-        grep -Fx 'tty-stdout' .sandboxes/clash-verge/yazi-result
-        grep -Fx 'tty-stderr' .sandboxes/clash-verge/yazi-result
-        grep -Fx 'portal=no' .sandboxes/clash-verge/yazi-result
-        grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/yazi-result
-        grep -F 'managed-app tty stdout probe' yazi-launch.log
-        grep -F 'managed-app tty stderr probe' yazi-launch.log
+        grep -Fx 'tty-stdin' .sandboxes/clash-verge/file-manager-result
+        grep -Fx 'tty-stdout' .sandboxes/clash-verge/file-manager-result
+        grep -Fx 'tty-stderr' .sandboxes/clash-verge/file-manager-result
+        grep -Fx 'portal=no' .sandboxes/clash-verge/file-manager-result
+        grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
+        grep -F 'managed-app tty stdout probe' file-manager-launch.log
+        grep -F 'managed-app tty stderr probe' file-manager-launch.log
         grep -F 'managed-app tty stdout probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"
         grep -F 'managed-app tty stderr probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"
-        if ! script -q -e -c '${portalFileManagerProbe}/bin/clash-verge-file-manager "$HOME/Yazi input/document.txt"' /dev/null >yazi-portal-launch.log 2>&1; then
-          cat yazi-portal-launch.log
+        if ! script -q -e -c '${portalFileManagerProbe}/bin/clash-verge-file-manager "$HOME/File manager input/document.txt"' /dev/null >file-manager-portal-launch.log 2>&1; then
+          cat file-manager-portal-launch.log
           exit 1
         fi
-        grep -Fx 'portal=yes' .sandboxes/clash-verge/yazi-result
-        grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/yazi-result
+        grep -Fx 'portal=yes' .sandboxes/clash-verge/file-manager-result
+        grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
         mkdir -p "$HOME/.sandboxes/clash-verge"
         echo 'private app file' >"$HOME/.sandboxes/clash-verge/portal-source"
         mkdir "$HOME/.sandboxes/clash-verge/portal-directory"

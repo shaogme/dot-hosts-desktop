@@ -23,54 +23,61 @@ let
   busProxyPackage = import ./xdg-dbus-proxy.nix { inherit pkgs; };
   policies = (import ./policy.nix { inherit lib; }).compile id settings;
   fileManagerFor =
-    policy:
-    if policy.fileManager == "yazi" then
+    entry: policy:
+    if policy.fileManager == null then
+      null
+    else
       let
-        yazi =
-          if settings ? fileManager && settings.fileManager ? yazi then
-            settings.fileManager.yazi
-          else
-            throw "${id}: fileManager = yazi requires fileManager.yazi package settings";
+        backendId = policy.fileManager;
+        backend =
+          (settings.fileManagers or { }).${backendId}
+            or (throw "${id}.${entry}: fileManager backend '${backendId}' is not registered");
         xdgOpen = (policy.permissions.xdgOpen or null) == "host";
-        configDirectory =
-          if yazi ? configFor then
-            yazi.configFor xdgOpen
-          else
-            throw "${id}: fileManager.yazi.configFor is required";
-        runtimePackages = yazi.runtimePackages or [ ];
-        launcher = pkgs.writeShellScript "${id}-yazi" ''
-          export XDG_CONFIG_HOME=/run
-          exec "${yazi.package}/bin/yazi" "$@"
+        configFor = backend.configFor or null;
+        configDirectory = if configFor == null then null else configFor xdgOpen;
+        configTarget = backend.configTarget or null;
+        runtimePackages = backend.runtimePackages or [ ];
+        command = backend.command or (throw "${id}.${entry}: backend '${backendId}' has no command argv");
+        executableName =
+          backend.executableName
+            or (throw "${id}.${entry}: backend '${backendId}' has no executable name");
+        launcher = pkgs.writeShellScript "${id}-${entry}-${backendId}-file-manager" ''
+          ${lib.concatStringsSep "\n" (
+            lib.mapAttrsToList (
+              name: value: "export ${lib.escapeShellArg "${name}=${value}"}"
+            ) (backend.environment or { })
+          )}
+          exec ${lib.escapeShellArgs command} "$@"
         '';
         tools =
           if runtimePackages == [ ] then
             null
           else
             pkgs.buildEnv {
-              name = "${id}-yazi-tools";
+              name = "${id}-${entry}-${backendId}-file-manager-tools";
               paths = runtimePackages;
               pathsToLink = [ "/bin" ];
             };
       in
+      assert command != [ ];
+      assert lib.hasPrefix "/nix/store/" (builtins.head command);
+      assert configDirectory == null || configTarget != null;
       {
-        package = yazi.package;
         inherit
           configDirectory
+          configTarget
+          executableName
           launcher
           runtimePackages
           tools
           ;
-        rootPaths = [
-          yazi.package
-          launcher
-          configDirectory
-        ]
-        ++ lib.optional (tools != null) tools
-        ++ runtimePackages;
-      }
-    else
-      null;
-  fileManagerRuntimes = lib.mapAttrs (_: policy: fileManagerFor policy) policies;
+        rootPaths = [ (builtins.head command) launcher ]
+          ++ lib.optional (configDirectory != null) configDirectory
+          ++ lib.optional (tools != null) tools
+          ++ runtimePackages
+          ++ (backend.rootPaths or [ ]);
+      };
+  fileManagerRuntimes = lib.mapAttrs (entry: policy: fileManagerFor entry policy) policies;
   globalGrants = lib.concatMap (
     appId:
     let
@@ -676,13 +683,13 @@ let
           resource "xdgOpen" "executable" "${xdgOpenHelper}/bin/xdg-open" "/run/app-bin/xdg-open" "ro"
         )
         ++ lib.optional fileManagerEnabled (
-          record "baseline" "executable" "${fileManager.launcher}" "/run/app-bin/yazi" "ro" "入口专属 Yazi 文件管理器"
+          record "baseline" "executable" "${fileManager.launcher}" "/run/app-bin/${fileManager.executableName}" "ro" "入口专属文件管理器"
         )
         ++ lib.optional (fileManagerEnabled && fileManager.tools != null) (
-          record "baseline" "link" "${fileManager.tools}/bin" "/run/app-tools" "ro" "Yazi 编辑器与预览工具"
+          record "baseline" "link" "${fileManager.tools}/bin" "/run/app-tools" "ro" "文件管理器运行工具"
         )
-        ++ lib.optional fileManagerEnabled (
-          record "baseline" "link" (toString fileManager.configDirectory) "/run/yazi" "ro" "入口专属 Yazi 配置"
+        ++ lib.optional (fileManagerEnabled && fileManager.configDirectory != null) (
+          record "baseline" "link" (toString fileManager.configDirectory) fileManager.configTarget "ro" "入口专属文件管理器配置"
         )
         ++ lib.optional (p ? graphics) (device "graphics" "/dev/dri/renderD128")
         ++ lib.mapAttrsToList (
@@ -846,18 +853,18 @@ let
     plan;
   plans = lib.mapAttrs (entry: policy: lib.mapAttrs (_: checked) (phases entry policy)) policies;
   fileManagerPlans = lib.mapAttrs (
-    entry: _:
+    entry: fileManager:
     {
       run = plans.${entry}.run // {
         repeatOpen = {
           strategy = "independent";
         };
         instance = null;
-        command = [ "/run/app-bin/yazi" ];
+        command = [ "/run/app-bin/${fileManager.executableName}" ];
       };
     }
     // lib.optionalAttrs private { inherit (plans.${entry}) bootstrap; }
-  ) (lib.filterAttrs (_: policy: policy.fileManager == "yazi") policies);
+  ) (lib.filterAttrs (_: fileManager: fileManager != null) fileManagerRuntimes);
   wrapper =
     name: plan:
     let

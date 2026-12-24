@@ -137,7 +137,7 @@ let
     options = selection // {
       enable = nullable types.bool;
       grants = default (types.attrsOf grant) { };
-      fileManager = nullable (types.enum [ "yazi" ]);
+      fileManager = nullable (types.addCheck types.str safeName);
       logging = default logging { };
     };
   };

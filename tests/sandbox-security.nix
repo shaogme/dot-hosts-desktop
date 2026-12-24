@@ -104,7 +104,7 @@ let
         closureMounts = lib.filter (mount: mount.kind == "closure") r.mounts;
       in
       r.id == id
-      && r.version == 5
+      && r.version == 7
       && r.entry == entry
       && r.grants == { }
       && builtins.length closureMounts == (if id == "chatgpt" then 0 else 1)
@@ -248,6 +248,8 @@ let
   };
   invalidShareAssertions = unsharedData.assertions;
   configuredData = evaluateWithDataDefaults {
+    desktop.apps.steam.enable = true;
+    desktop.apps."steam-run".enable = true;
     desktop.apps.firefox.enable = true;
     desktop.apps.firefox-developer-edition.enable = true;
     desktop.apps.vscode.enable = true;
@@ -264,6 +266,14 @@ let
     desktop.apps.firefox.enable = true;
     desktop.apps.firefox.entries.app.fileManager = lib.mkForce null;
   };
+  unknownFileManagerRejected =
+    let
+      data = evaluateWithDataDefaults {
+        desktop.apps.firefox.enable = true;
+        desktop.apps.firefox.entries.app.fileManager = "missing-backend";
+      };
+    in
+    !(builtins.tryEval (builtins.deepSeq data.desktop.apps.firefox.package.passthru.plans true)).success;
   configuredFirefoxPlan = configuredData.desktop.apps.firefox.package.passthru.plans.app.run;
   configuredFirefoxFileManagerPlan =
     configuredData.desktop.apps.firefox.package.passthru.fileManagerPlans.app.run;
@@ -348,10 +358,13 @@ assert lib.any (
 ) invalidShareAssertions;
 assert configuredData.desktop.appPolicy.roots.data == "/data";
 assert configuredData.desktop.appPolicy.active.firefox.app.fileManager == "yazi";
+assert configuredData.desktop.appPolicy.active.steam.app.fileManager == "yazi";
+assert configuredData.desktop.appPolicy.active.steam."steam-run".fileManager == "yazi";
 assert configuredData.desktop.appPolicy.active.chatgpt.app.fileManager == "yazi";
 assert configuredData.desktop.appPolicy.active.chatgpt.shell.fileManager == "yazi";
 assert configuredData.desktop.appPolicy.active.chatgpt.container.fileManager == "yazi";
 assert configuredData.desktop.appPolicy.active.chatgpt.vm.fileManager == "yazi";
+assert unknownFileManagerRejected;
 assert !(configuredFirefoxPlan ? fileManager);
 assert !(configuredFirefoxPlan.permissions ? fileManager);
 assert configuredFirefoxFileManagerPlan.command == [ "/run/app-bin/yazi" ];

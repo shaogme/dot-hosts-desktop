@@ -76,6 +76,7 @@ let
 
   graphics = enabled: lib.mkIf enabled (lib.mkDefault "render");
   systemFonts = enabled: lib.mkIf enabled (lib.mkDefault "system");
+  fileManagerDefault = enabled: lib.mkIf enabled (lib.mkDefault "yazi");
   appEnabled =
     name: aliases:
     (config.desktop.apps.${name}.enable or false)
@@ -84,7 +85,7 @@ let
   appEntryDefaults = enabled: appEntries: {
     entries.app = (lib.optionalAttrs enabled appEntries) // {
       xdgOpen = lib.mkIf enabled (lib.mkDefault "host");
-      fileManager = lib.mkIf enabled (lib.mkDefault "yazi");
+      fileManager = fileManagerDefault enabled;
       graphics = graphics enabled;
       fonts = systemFonts enabled;
     };
@@ -201,7 +202,7 @@ in
       entries = {
         app = {
           xdgOpen = lib.mkIf config.desktop.apps.steam.enable (lib.mkDefault "host");
-          fileManager = lib.mkIf config.desktop.apps.steam.enable (lib.mkDefault "yazi");
+          fileManager = fileManagerDefault config.desktop.apps.steam.enable;
           tray = lib.mkDefault "status-notifier";
           fonts = systemFonts config.desktop.apps.steam.enable;
           grants = lib.mkIf config.desktop.apps.steam.enable {
@@ -209,7 +210,7 @@ in
           };
         };
         steam-run = {
-          fileManager = lib.mkIf config.desktop.apps."steam-run".enable (lib.mkDefault "yazi");
+          fileManager = fileManagerDefault config.desktop.apps."steam-run".enable;
           fonts = systemFonts config.desktop.apps."steam-run".enable;
         };
       };
@@ -219,7 +220,7 @@ in
       entries = {
         app = {
           xdgOpen = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "host");
-          fileManager = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "yazi");
+          fileManager = fileManagerDefault config.desktop.apps.chatgpt.enable;
           notifications = lib.mkDefault "notify";
           tray = lib.mkDefault "status-notifier";
           inputMethod = lib.mkDefault "fcitx";
@@ -230,7 +231,7 @@ in
           };
         };
         shell = {
-          fileManager = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "yazi");
+          fileManager = fileManagerDefault config.desktop.apps.chatgpt.enable;
           grants = lib.mkIf config.desktop.apps.chatgpt.enable {
             coding = codingGrant;
             shared = sharedFilesGrant;
@@ -238,12 +239,8 @@ in
         };
         container.enable = lib.mkDefault true;
         vm.enable = lib.mkDefault true;
-        container.fileManager = lib.mkIf (config.desktop.apps.chatgpt.entries.container.enable == true) (
-          lib.mkDefault "yazi"
-        );
-        vm.fileManager = lib.mkIf (config.desktop.apps.chatgpt.entries.vm.enable == true) (
-          lib.mkDefault "yazi"
-        );
+        container.fileManager = fileManagerDefault (config.desktop.apps.chatgpt.entries.container.enable == true);
+        vm.fileManager = fileManagerDefault (config.desktop.apps.chatgpt.entries.vm.enable == true);
       };
     };
 

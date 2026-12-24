@@ -19,28 +19,9 @@ with lib;
 let
   cfg = config.desktop.apps.${name};
   policy = import ./policy.nix { inherit lib; };
-  fileManagerSettings =
-    if hasAttrByPath [ "desktop" "fileManager" "yazi" ] options then
-      let
-        yazi = config.desktop.fileManager.yazi;
-      in
-      {
-        fileManager.yazi = {
-          package = yazi.finalPackage;
-          runtimePackages =
-            yazi.extraPackages ++ yazi.sandbox.extraPackages ++ optional (yazi.editor == "hx") pkgs.helix;
-          configFor =
-            portalOpen:
-            (import ../../fileManager/yazi/config.nix {
-              inherit pkgs lib;
-              cfg = yazi;
-              inherit portalOpen;
-              terminalKeybinds = false;
-            }).configDirectory;
-        };
-      }
-    else
-      { };
+  fileManagerSettings = optionalAttrs (hasAttrByPath [ "desktop" "fileManager" "backends" ] options) {
+    fileManagers = config.desktop.fileManager.backends;
+  };
   settings = {
     inherit (cfg) entries;
     niriPackage =

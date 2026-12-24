@@ -401,7 +401,27 @@ in
     };
   };
 
-  config = mkIf cfg.enable (mkMerge [
+  config = mkMerge [
+    {
+      desktop.fileManager.backends.yazi = {
+        command = [ "${finalPackage}/bin/yazi" ];
+        executableName = "yazi";
+        runtimePackages =
+          cfg.extraPackages
+          ++ cfg.sandbox.extraPackages
+          ++ optional (cfg.editor == "hx") pkgs.helix;
+        configFor =
+          portalOpen:
+          (import ./config.nix {
+            inherit pkgs lib;
+            inherit cfg portalOpen;
+            terminalKeybinds = false;
+          }).configDirectory;
+        configTarget = "/run/yazi";
+        environment.XDG_CONFIG_HOME = "/run";
+      };
+    }
+    (mkIf cfg.enable (mkMerge [
     {
       assertions = [
         {
@@ -514,5 +534,6 @@ in
         ];
       };
     })
-  ]);
+    ]))
+  ];
 }
