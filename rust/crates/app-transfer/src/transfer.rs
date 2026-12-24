@@ -1,19 +1,21 @@
 use crate::types::{
-    ExportRequest, FileChooserRequest, ImportedFile, PortalDocumentRequest, TransferEnvironment,
-    TransferPurpose,
+    ExportRequest, FileChooserMode, FileChooserRequest, ImportedFile, PortalDocumentRequest,
+    TransferEnvironment, TransferPurpose,
 };
 use app_plan::PhasePlan;
 use app_safe_fs::{FsRoot, ObjectKind, PathExpectation, VerifiedPath, WalkOptions};
 use rustix::{
     fd::OwnedFd,
     fs::{
-        fsync, memfd_create, open, openat, renameat_with, seek, unlinkat, AtFlags, MemfdFlags,
-        Mode, OFlags, RenameFlags, SeekFrom,
+        fstat, fsync, memfd_create, openat, renameat_with, seek, statat, unlinkat, AtFlags,
+        FileType, MemfdFlags, Mode, OFlags, RenameFlags, SeekFrom,
     },
-    io::{dup, read, write},
+    io::{dup, read, write, Errno},
+    process::getuid,
     rand::{getrandom, GetRandomFlags},
 };
 use std::{
+    env::temp_dir,
     io::{Error, ErrorKind, Result},
     process::{Command, Stdio},
 };
@@ -36,33 +38,28 @@ impl PreparedImport {
 }
 
 pub struct TransferService {
-    selector_path: String,
+    chooser_path: String,
 }
 
 impl TransferService {
-    pub fn new(selector_path: String) -> Self {
-        Self { selector_path }
+    pub fn new(chooser_path: String) -> Self {
+        Self { chooser_path }
     }
 
     pub fn chooser_request(
         &self,
         purpose: TransferPurpose,
-        initial_path: Option<String>,
+        mode: FileChooserMode,
+        initial_path: String,
         inherited_environment: &[(String, String)],
     ) -> FileChooserRequest {
-        let title = match purpose {
-            TransferPurpose::Import => "Select a file to import",
-            TransferPurpose::Export => "Select a file to export",
-        };
-        let mut environment = TransferEnvironment::filter(inherited_environment)
-            .approved_values()
-            .to_vec();
-        environment.push(("GTK_USE_PORTAL".to_owned(), "0".to_owned()));
         FileChooserRequest {
             purpose,
-            title: title.to_owned(),
+            mode,
             initial_path,
-            environment,
+            environment: TransferEnvironment::filter(inherited_environment)
+                .approved_values()
+                .to_vec(),
         }
     }
 
@@ -72,13 +69,113 @@ impl TransferService {
         request: &FileChooserRequest,
     ) -> Result<String> {
         Self::require_allowed(phase, &request.purpose)?;
+        let result_file = ChooserResultFile::create()?;
         let environment = TransferEnvironment::filter(&request.environment);
-        let mut command = Command::new(&self.selector_path);
+        let mut command = Command::new(&self.chooser_path);
         command
-            .arg("--file-selection")
-            .arg(format!("--title={}", request.title))
+            .arg("--mode")
+            .arg(match request.mode {
+                FileChooserMode::File => "file",
+                FileChooserMode::Directory => "directory",
+            })
+            .arg("--initial-path")
+            .arg(&request.initial_path)
+            .arg("--result-file")
+            .arg(&result_file.path)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .env_clear()
+            .envs(
+                environment
+                    .approved_values()
+                    .iter()
+                    .map(|(name, value)| (name, value)),
+            );
+        let status = command.status()?;
+        if !status.success() {
+            return Err(Error::new(
+                ErrorKind::Interrupted,
+                "file selection cancelled",
+            ));
+        }
+        let metadata = fstat(&result_file.descriptor)?;
+        let path_metadata = statat(
+            result_file.directory.descriptor(),
+            result_file.name.as_str(),
+            AtFlags::SYMLINK_NOFOLLOW,
+        )?;
+        if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile
+            || metadata.st_uid != getuid().as_raw()
+            || metadata.st_nlink != 1
+            || metadata.st_mode & 0o077 != 0
+            || path_metadata.st_dev != metadata.st_dev
+            || path_metadata.st_ino != metadata.st_ino
+            || FileType::from_raw_mode(path_metadata.st_mode) != FileType::RegularFile
+        {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "chooser result file changed identity",
+            ));
+        }
+        let mut bytes = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        loop {
+            let length = read(&result_file.descriptor, &mut buffer)?;
+            if length == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&buffer[..length]);
+            if bytes.len() > 1024 * 1024 {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "file chooser result is too large",
+                ));
+            }
+        }
+        if bytes.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Interrupted,
+                "file selection cancelled",
+            ));
+        }
+        let selected = String::from_utf8(bytes).map_err(|_| {
+            Error::new(
+                ErrorKind::InvalidData,
+                "file chooser returned invalid UTF-8",
+            )
+        })?;
+        let selected = selected.strip_suffix('\n').unwrap_or(&selected);
+        if !selected.starts_with('/')
+            || selected.is_empty()
+            || selected.contains(['\n', '\r'])
+            || selected.chars().any(char::is_control)
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "file chooser must return exactly one absolute UTF-8 path",
+            ));
+        }
+        Ok(selected.to_owned())
+    }
+
+    fn confirm_export(
+        &self,
+        phase: &PhasePlan,
+        source_path: &str,
+        destination_path: &str,
+        inherited_environment: &[(String, String)],
+    ) -> Result<()> {
+        Self::require_allowed(phase, &TransferPurpose::Export)?;
+        let environment = TransferEnvironment::filter(inherited_environment);
+        let status = Command::new(&self.chooser_path)
+            .arg("--confirm-export")
+            .arg("--source")
+            .arg(source_path)
+            .arg("--destination")
+            .arg(destination_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
             .stderr(Stdio::null())
             .env_clear()
             .envs(
@@ -87,31 +184,12 @@ impl TransferService {
                     .iter()
                     .map(|(name, value)| (name, value)),
             )
-            .env("GTK_USE_PORTAL", "0");
-        if let Some(initial_path) = &request.initial_path {
-            command.arg(format!("--filename={initial_path}"));
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorKind::Interrupted, "export cancelled"))
         }
-        let output = command.output()?;
-        if !output.status.success() {
-            return Err(Error::new(
-                ErrorKind::Interrupted,
-                "file selection cancelled",
-            ));
-        }
-        let selected = String::from_utf8(output.stdout).map_err(|_| {
-            Error::new(
-                ErrorKind::InvalidData,
-                "file chooser returned invalid UTF-8",
-            )
-        })?;
-        let selected = selected.trim_end_matches('\n');
-        if !selected.starts_with('/') {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "file chooser returned a non-local path",
-            ));
-        }
-        Ok(selected.to_owned())
     }
 
     pub fn import_file(
@@ -215,14 +293,10 @@ impl TransferService {
                 "expected a single regular file",
             ));
         }
-        let destination = request
-            .destination_path
-            .as_deref()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "missing export destination"))?;
-        let destination_components = Self::path_components(destination, true)?;
-        let (filename, parent_components) = destination_components
-            .split_last()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "empty export destination"))?;
+        let filename = source_components
+            .last()
+            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "export source has no filename"))?;
+        let parent_components = Self::optional_path_components(&request.destination_directory)?;
         let parent = if parent_components.is_empty() {
             dup(host_home.descriptor())?
         } else {
@@ -268,16 +342,11 @@ impl TransferService {
             let _ = unlinkat(&parent, temporary_name.as_str(), AtFlags::empty());
             return Err(error.into());
         }
-        if parent_components.is_empty() {
-            Ok(format!("{}/{}", host_home.display_path(), filename))
-        } else {
-            Ok(format!(
-                "{}/{}/{}",
-                host_home.display_path(),
-                parent_components.join("/"),
-                filename
-            ))
-        }
+        Ok(Self::join_home_path(
+            host_home.display_path(),
+            &parent_components,
+            filename,
+        ))
     }
 
     pub fn export_interactive(
@@ -285,47 +354,82 @@ impl TransferService {
         phase: &PhasePlan,
         private_home: &FsRoot,
         host_home: &FsRoot,
-        application_id: &str,
+        inherited_environment: &[(String, String)],
     ) -> Result<String> {
         Self::require_allowed(phase, &TransferPurpose::Export)?;
-        let input = open(
-            "/dev/tty",
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-            Mode::empty(),
-        )?;
-        let output = open(
-            "/dev/tty",
-            OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-            Mode::empty(),
-        )?;
-        let source_path = Self::ask(
-            &input,
-            &output,
-            "Export one file relative to the application's private HOME",
-        )?;
-        let destination_path = Self::ask(
-            &input,
-            &output,
-            "New destination relative to your home directory",
-        )?;
-        let confirmation = Self::ask(
-            &input,
-            &output,
-            &format!(
-                "Copy {application_id} file {source_path:?} to {destination_path:?}? Type yes"
+        let source_path = self.run_file_chooser(
+            phase,
+            &self.chooser_request(
+                TransferPurpose::Export,
+                FileChooserMode::File,
+                private_home.display_path().to_owned(),
+                inherited_environment,
             ),
         )?;
-        if confirmation != "yes" {
-            return Err(Error::new(ErrorKind::Interrupted, "cancelled"));
+        let source_relative = Self::relative_to_root(private_home, &source_path, false)?;
+        let source_components = Self::path_components(&source_relative, false)?;
+        let source = private_home.walk(
+            &source_components.join("/"),
+            WalkOptions {
+                allow_mount_crossing: false,
+                create_missing_directories: false,
+                require_directory: false,
+                readable: true,
+                expectation: PathExpectation {
+                    owner: None,
+                    mode: None,
+                },
+            },
+        )?;
+        if source.kind() != &ObjectKind::RegularFile || source.metadata().link_count != 1 {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "expected a single regular file",
+            ));
         }
+        let destination_path = self.run_file_chooser(
+            phase,
+            &self.chooser_request(
+                TransferPurpose::Export,
+                FileChooserMode::Directory,
+                host_home.display_path().to_owned(),
+                inherited_environment,
+            ),
+        )?;
+        let destination_relative = Self::relative_to_root(host_home, &destination_path, true)?;
+        let destination_components = Self::optional_path_components(&destination_relative)?;
+        let destination_directory = if destination_components.is_empty() {
+            host_home.display_path().to_owned()
+        } else {
+            host_home
+                .walk(
+                    &destination_components.join("/"),
+                    WalkOptions {
+                        allow_mount_crossing: false,
+                        create_missing_directories: false,
+                        require_directory: true,
+                        readable: true,
+                        expectation: PathExpectation {
+                            owner: None,
+                            mode: None,
+                        },
+                    },
+                )?
+                .display_path()
+                .to_owned()
+        };
+        let filename = source_components
+            .last()
+            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "export source has no filename"))?;
+        let destination = Self::join_home_path(&destination_directory, &[], filename);
+        self.confirm_export(phase, &source_path, &destination, inherited_environment)?;
         self.export_file(
             phase,
             private_home,
             host_home,
             &ExportRequest {
-                source_path,
-                suggested_name: String::new(),
-                destination_path: Some(destination_path),
+                source_path: source_relative,
+                destination_directory: destination_relative,
             },
         )
     }
@@ -438,45 +542,40 @@ impl TransferService {
         Ok(components.into_iter().map(str::to_owned).collect())
     }
 
-    fn ask(input: &OwnedFd, output: &OwnedFd, question: &str) -> Result<String> {
-        Self::write_all(output, format!("{question}\n").as_bytes())?;
-        let mut line = Vec::new();
-        loop {
-            let mut byte = [0_u8; 1];
-            if read(input, &mut byte[..])? == 0 {
-                return Err(Error::new(ErrorKind::UnexpectedEof, "terminal input ended"));
-            }
-            match byte[0] {
-                b'\n' => break,
-                b'\r' => {}
-                _ => {
-                    if line.len() == 4096 {
-                        return Err(Error::new(
-                            ErrorKind::InvalidInput,
-                            "terminal input is too long",
-                        ));
-                    }
-                    line.push(byte[0]);
-                }
-            }
+    fn optional_path_components(path: &str) -> Result<Vec<String>> {
+        if path.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Self::path_components(path, false)
         }
-        String::from_utf8(line)
-            .map_err(|_| Error::new(ErrorKind::InvalidData, "terminal input is not UTF-8"))
     }
 
-    fn write_all(output: &OwnedFd, bytes: &[u8]) -> Result<()> {
-        let mut written = 0;
-        while written < bytes.len() {
-            let count = write(output, &bytes[written..])?;
-            if count == 0 {
-                return Err(Error::new(
-                    ErrorKind::WriteZero,
-                    "terminal write stopped early",
-                ));
-            }
-            written += count;
+    fn relative_to_root(root: &FsRoot, selected: &str, allow_root: bool) -> Result<String> {
+        if allow_root && selected == root.display_path() {
+            return Ok(String::new());
         }
-        Ok(())
+        let relative = selected
+            .strip_prefix(root.display_path())
+            .and_then(|suffix| suffix.strip_prefix('/'))
+            .ok_or_else(|| {
+                Error::new(ErrorKind::PermissionDenied, "selected path is outside HOME")
+            })?;
+        if relative.is_empty() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "file selection returned a directory",
+            ));
+        }
+        Self::path_components(relative, false)?;
+        Ok(relative.to_owned())
+    }
+
+    fn join_home_path(home: &str, directory: &[String], filename: &str) -> String {
+        if directory.is_empty() {
+            format!("{home}/{filename}")
+        } else {
+            format!("{home}/{}/{filename}", directory.join("/"))
+        }
     }
 
     fn require_allowed(phase: &PhasePlan, purpose: &TransferPurpose) -> Result<()> {
@@ -499,10 +598,61 @@ impl TransferService {
     }
 }
 
+struct ChooserResultFile {
+    directory: FsRoot,
+    name: String,
+    path: String,
+    descriptor: OwnedFd,
+}
+
+impl ChooserResultFile {
+    fn create() -> Result<Self> {
+        let path = temp_dir();
+        let path_text = path.to_str().ok_or_else(|| {
+            Error::new(ErrorKind::InvalidInput, "temporary directory is not UTF-8")
+        })?;
+        let directory = FsRoot::open_absolute(path_text, None)?;
+        loop {
+            let name = format!(".managed-app-chooser-{}", TransferService::random_suffix()?);
+            match openat(
+                directory.descriptor(),
+                name.as_str(),
+                OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+                Mode::from_raw_mode(0o600),
+            ) {
+                Ok(descriptor) => {
+                    let result_path = format!("{}/{name}", directory.display_path());
+                    return Ok(Self {
+                        directory,
+                        name,
+                        path: result_path,
+                        descriptor,
+                    });
+                }
+                Err(Errno::EXIST) => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}
+
+impl Drop for ChooserResultFile {
+    fn drop(&mut self) {
+        let _ = unlinkat(
+            self.directory.descriptor(),
+            self.name.as_str(),
+            AtFlags::empty(),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
-        types::{ExportRequest, FileChooserRequest, PortalDocumentRequest, TransferPurpose},
+        types::{
+            ExportRequest, FileChooserMode, FileChooserRequest, PortalDocumentRequest,
+            TransferPurpose,
+        },
         TransferService,
     };
     use app_plan::{Nullable, PhaseKind, PhasePlan};
@@ -546,7 +696,7 @@ mod tests {
 
     fn phase(transfers: &[&str]) -> PhasePlan {
         PhasePlan {
-            version: 6,
+            version: 8,
             id: "test-app".to_owned(),
             entry: "app".to_owned(),
             domain: "test-domain".to_owned(),
@@ -597,7 +747,8 @@ mod tests {
         let service = TransferService::new("/bin/false".to_owned());
         let request = service.chooser_request(
             TransferPurpose::Import,
-            Some("/home/user/file".to_owned()),
+            FileChooserMode::File,
+            "/home/user".to_owned(),
             &[
                 ("DISPLAY".to_owned(), ":0".to_owned()),
                 ("AWS_SECRET_ACCESS_KEY".to_owned(), "hidden".to_owned()),
@@ -608,7 +759,8 @@ mod tests {
             .contains(&("DISPLAY".to_owned(), ":0".to_owned())));
         assert!(request
             .environment
-            .contains(&("GTK_USE_PORTAL".to_owned(), "0".to_owned())));
+            .iter()
+            .all(|(name, _)| name != "GTK_USE_PORTAL"));
         assert!(request
             .environment
             .iter()
@@ -618,20 +770,19 @@ mod tests {
     #[test]
     fn chooser_execution_filters_caller_environment_again() -> Result<()> {
         let directory = TemporaryDirectory::new()?;
-        let selector = directory.0.join("selector.sh");
+        let chooser = directory.0.join("chooser.sh");
         write(
-            &selector,
-            "#!/bin/sh\n[ \"${DISPLAY-}\" = \":test\" ] || exit 11\n[ \"${GTK_USE_PORTAL-}\" = \"0\" ] || exit 12\n[ -z \"${AWS_SECRET_ACCESS_KEY+x}\" ] || exit 13\nprintf '/tmp/selected\\n'\n",
+            &chooser,
+            "#!/bin/sh\n[ \"${DISPLAY-}\" = \":test\" ] || exit 11\n[ -z \"${AWS_SECRET_ACCESS_KEY+x}\" ] || exit 12\n[ \"$1\" = --mode ] && [ \"$2\" = file ] || exit 13\n[ \"$3\" = --initial-path ] && [ \"$4\" = /tmp ] || exit 14\n[ \"$5\" = --result-file ] || exit 15\nprintf '/tmp/selected\\n' > \"$6\"\n",
         )?;
-        set_permissions(&selector, Permissions::from_mode(0o700))?;
-        let service = TransferService::new(selector.to_string_lossy().into_owned());
+        set_permissions(&chooser, Permissions::from_mode(0o700))?;
+        let service = TransferService::new(chooser.to_string_lossy().into_owned());
         let request = FileChooserRequest {
             purpose: TransferPurpose::Import,
-            title: "Select a file".to_owned(),
-            initial_path: None,
+            mode: FileChooserMode::File,
+            initial_path: "/tmp".to_owned(),
             environment: vec![
                 ("DISPLAY".to_owned(), ":test".to_owned()),
-                ("GTK_USE_PORTAL".to_owned(), "1".to_owned()),
                 ("AWS_SECRET_ACCESS_KEY".to_owned(), "secret".to_owned()),
             ],
         };
@@ -707,31 +858,31 @@ mod tests {
     fn export_is_atomic_non_overwriting_and_rejects_hard_links() -> Result<()> {
         let private = TemporaryDirectory::new()?;
         let host = TemporaryDirectory::new()?;
+        create_dir(host.0.join("Exports"))?;
         write(private.0.join("source"), b"export bytes")?;
         let private_home = FsRoot::open_absolute(private.path(), None)?;
         let host_home = FsRoot::open_absolute(host.path(), None)?;
         let service = TransferService::new("/bin/false".to_owned());
         let request = ExportRequest {
             source_path: "source".to_owned(),
-            suggested_name: "suggested".to_owned(),
-            destination_path: Some("copy".to_owned()),
+            destination_directory: "Exports".to_owned(),
         };
         let exported =
             service.export_file(&phase(&["export"]), &private_home, &host_home, &request)?;
         assert_eq!(read(exported)?, b"export bytes");
-        write(host.0.join("existing"), b"original")?;
+        write(private.0.join("existing"), b"replacement")?;
+        write(host.0.join("Exports/existing"), b"original")?;
         let occupied = ExportRequest {
-            destination_path: Some("existing".to_owned()),
+            source_path: "existing".to_owned(),
             ..request.clone()
         };
         assert!(service
             .export_file(&phase(&["export"]), &private_home, &host_home, &occupied)
             .is_err());
-        assert_eq!(read(host.0.join("existing"))?, b"original");
+        assert_eq!(read(host.0.join("Exports/existing"))?, b"original");
         hard_link(private.0.join("source"), private.0.join("second-link"))?;
         let linked = ExportRequest {
             source_path: "second-link".to_owned(),
-            destination_path: Some("linked-copy".to_owned()),
             ..request
         };
         assert!(service

@@ -6,6 +6,8 @@
     ".cache"
   ];
   entries.app = {
+    optional.fileChooser = [ "desktop" ];
+    reasons.fileChooser = "向桌面文件选择器请求单项文档授权";
     repeatOpen.strategy = "reuse-sandbox";
     optIn = true;
     required.display = "x11";

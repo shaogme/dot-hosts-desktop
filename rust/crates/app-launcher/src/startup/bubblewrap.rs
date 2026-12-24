@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn phase_without_bus_proxy_does_not_start_a_process() {
         let phase: PhasePlan = from_value(json!({
-            "version": 7,
+            "version": 8,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",
@@ -234,7 +234,7 @@ mod tests {
             manifest: String::new(),
             bubblewrap: String::new(),
             proxy: "/missing/proxy".to_owned(),
-            selector: String::new(),
+            chooser: String::new(),
             wrapper_root: String::new(),
             niri: None,
         };

@@ -109,8 +109,8 @@ impl RouteController {
             &paths.bubblewrap,
             "--proxy",
             &paths.proxy,
-            "--selector",
-            &paths.selector,
+            "--chooser",
+            &paths.chooser,
             "--wrapper-root",
             &paths.wrapper_root,
         ];
@@ -207,7 +207,7 @@ mod tests {
             manifest: "/nix/store/plan.json".to_owned(),
             bubblewrap: "/nix/store/bwrap/bin/bwrap".to_owned(),
             proxy: "/nix/store/proxy/bin/xdg-dbus-proxy".to_owned(),
-            selector: "/nix/store/selector/bin/zenity".to_owned(),
+            chooser: "/nix/store/chooser/bin/app-host-chooser".to_owned(),
             wrapper_root: "/nix/store/wrapper".to_owned(),
             niri: Some("/nix/store/niri/bin/niri".to_owned()),
         };

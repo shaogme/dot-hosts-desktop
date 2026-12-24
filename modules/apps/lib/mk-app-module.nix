@@ -22,6 +22,11 @@ let
   fileManagerSettings = optionalAttrs (hasAttrByPath [ "desktop" "fileManager" "backends" ] options) {
     fileManagers = config.desktop.fileManager.backends;
   };
+  hostChooserSettings = optionalAttrs (
+    hasAttrByPath [ "desktop" "fileManager" "yazi" "hostChooser" ] options
+  ) {
+    hostChooser = config.desktop.fileManager.yazi.hostChooser;
+  };
   settings = {
     inherit (cfg) entries;
     niriPackage =
@@ -45,7 +50,8 @@ let
     bypassGid =
       if config.services.socks-tun.enable or false then config.users.groups.proxy-bypass.gid else null;
   }
-  // fileManagerSettings;
+  // fileManagerSettings
+  // hostChooserSettings;
   policyAliases = filter (alias: hasAttr alias (policy.load name).entries) aliases;
   packageEntrySettings = settings // {
     entries =

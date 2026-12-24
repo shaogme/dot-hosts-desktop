@@ -2,6 +2,8 @@
   id = "qq";
   state.homeDirs = [ "Downloads" ".config/QQ" ];
   entries.app = {
+    optional.fileChooser = [ "desktop" ];
+    reasons.fileChooser = "向桌面文件选择器请求单项文档授权";
     repeatOpen.strategy = "reuse-sandbox";
     required.display = "x11";
     required.nested = "user";

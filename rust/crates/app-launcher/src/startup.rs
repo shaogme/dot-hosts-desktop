@@ -246,7 +246,7 @@ impl Launcher {
                 Self::account_context().map_err(|error| Self::failure(run, "account", error))?;
             let inherited_environment = Self::inherited_environment();
             let transfer = TransferController::new(
-                parsed.paths.selector.clone(),
+                parsed.paths.chooser.clone(),
                 account.home_path.clone(),
                 account.runtime_directory.clone(),
                 inherited_environment.clone(),
@@ -411,6 +411,10 @@ impl Launcher {
 
     fn requires_runtime_directory(phase: &PhasePlan) -> bool {
         matches!(&phase.bus_proxy, Nullable::Value(_))
+            || phase
+                .permissions
+                .as_ref()
+                .is_some_and(|permissions| permissions.contains_key("fileChooser"))
             || phase.permissions.as_ref().is_some_and(|permissions| {
                 permissions
                     .get("display")

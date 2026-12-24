@@ -6,7 +6,12 @@
   fhs,
   command,
   cwd,
-  selector ? pkgs.zenity,
+  chooser ? (
+    settings.hostChooser or (pkgs.writeShellScriptBin "app-host-chooser" ''
+      echo "app-host-chooser: enable the host Yazi module to use app import/export" >&2
+      exit 1
+    '')
+  ),
   env ? { },
   filter ? null,
   desktopCommand ? null,
@@ -385,6 +390,7 @@ let
       fileManagerEnabled = fileManager != null;
       display = p.display or null;
       xdgOpen = (p.xdgOpen or null) == "host";
+      fileChooser = (p.fileChooser or null) == "desktop";
       localDefaultOpenEnabled = fileManagerEnabled && fileManager.defaultOpen != null;
       xdgOpenExecutable =
         if !xdgOpen then
@@ -457,6 +463,21 @@ let
           call portalName "org.freedesktop.portal.OpenURI" "OpenFile" (
             exactPath "/org/freedesktop/portal/desktop"
           ))
+        ++ lib.optional fileChooser (
+          call portalName "org.freedesktop.portal.FileChooser" "OpenFile" (
+            exactPath "/org/freedesktop/portal/desktop"
+          )
+        )
+        ++ lib.optional fileChooser (
+          call portalName "org.freedesktop.portal.FileChooser" "SaveFile" (
+            exactPath "/org/freedesktop/portal/desktop"
+          )
+        )
+        ++ lib.optional fileChooser (
+          call portalName "org.freedesktop.portal.Request" "Close" (
+            namespacePath "/org/freedesktop/portal/desktop/request"
+          )
+        )
         ++ lib.optional (p ? notifications) (
           call (exactName "org.freedesktop.Notifications") "org.freedesktop.Notifications" "Notify" (
             exactPath "/org/freedesktop/Notifications"
@@ -474,7 +495,15 @@ let
           firefoxCallbacksFor firefoxDeveloperName ++ firefoxCallbacksFor firefoxName
         )
       );
-      busUnicastSignals = [ ];
+      busUnicastSignals = lib.optional fileChooser {
+        sender = portalName;
+        destination = {
+          kind = "unique";
+        };
+        path = namespacePath "/org/freedesktop/portal/desktop/request";
+        interface = "org.freedesktop.portal.Request";
+        member = "Response";
+      };
       busTalk =
         lib.optionals ((p.dbus or null) == "firefox") [ firefoxName ]
         ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") [
@@ -573,8 +602,11 @@ let
         MANAGED_APP_LOG_LEVEL = policy.logging.level;
         MANAGED_APP_LOG_FORMAT = policy.logging.format;
       }
-      // lib.optionalAttrs (xdgOpen && !localDefaultOpenEnabled) {
+      // lib.optionalAttrs ((xdgOpen && !localDefaultOpenEnabled) || fileChooser) {
         GIO_USE_PORTALS = "1";
+      }
+      // lib.optionalAttrs fileChooser {
+        GTK_USE_PORTAL = "1";
       }
       // lib.optionalAttrs (downloadGrant != null) {
         XDG_DOWNLOAD_DIR = "${home}/${downloadGrant.target.home}";
@@ -753,6 +785,9 @@ let
         ++ lib.optional (busProxy != null) (
           record "busProxy" "socket" "proxy" "${runtime}/bus" "ro" "按方法过滤的会话代理"
         )
+        ++ lib.optional fileChooser (
+          record "fileChooser" "document-portal" "doc" "${runtime}/doc" "rw" "逐项授权的桌面文档视图"
+        )
         ++ lib.optional xdgOpen (
           resource "xdgOpen" "executable" xdgOpenExecutable "/run/app-bin/xdg-open" "ro"
         )
@@ -781,7 +816,7 @@ let
         ++ lib.optional (p ? tun) (device "tun" "/dev/net/tun")
         ++ lib.optional (p ? cgroup) (resource "cgroup" "kernel" "cgroup" "/sys/fs/cgroup" "ro");
       common = {
-        version = 7;
+        version = 8;
         inherit id entry domain;
         capabilities = [ ];
         descriptors = [
@@ -961,7 +996,7 @@ let
         --manifest ${lib.escapeShellArg (toString manifest)} \
         --bubblewrap ${lib.escapeShellArg "${pkgs.bubblewrap}/bin/bwrap"} \
         --proxy ${lib.escapeShellArg "${busProxyPackage}/bin/xdg-dbus-proxy"} \
-        --selector ${lib.escapeShellArg "${selector}/bin/zenity"} \
+        --chooser ${lib.escapeShellArg "${chooser}/bin/app-host-chooser"} \
         --wrapper-root "$wrapper_root" \
         ${niriArgument} \
         -- "$@"

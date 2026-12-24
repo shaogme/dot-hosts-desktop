@@ -105,9 +105,11 @@
 
 `activate-window` 仅对无参数调用查询 Niri。launcher 从入口声明的精确 `app_id` 中选择窗口，优先当前聚焦窗口，再按 `focus_timestamp` 最近者和窗口 ID 排序；聚焦后会验证目标仍存在且已聚焦。查找失败、Niri 不可用或无匹配窗口时启动独立沙箱。URI、文件或其它参数总是启动独立沙箱，确保打开请求不会被丢弃。并发启动通过短期 host lock 协调。
 
-`independent` 每次调用都启动新沙箱。计划 schema 为 v7；v6 及更早版本 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
+`independent` 每次调用都启动新沙箱。计划 schema 为 v8；v7 及更早版本 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
 
 启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"` 和 `fonts = "system"`；字体权限仅对各应用 `policy.nix` 声明了该可选权限的入口生效，可由主机配置覆盖。字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、QQ、Telegram Desktop、Firefox、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；Firefox Developer Edition 默认使用原生 Wayland text-input-v3，避免 GTK 输入模块覆盖 Firefox 的 Wayland 输入路径，也可由主机配置切换为 GTK Fcitx。微信同样默认使用 Wayland text-input-v3 输入协议。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限；这些入口的默认值使用 `lib.mkDefault`，可由主机配置覆盖。托盘权限只在用户会话 D-Bus 代理上开放两个精确 watcher 名称，并允许 `org.kde.StatusNotifierItem` 与 `org.freedesktop.StatusNotifierItem` 的 PID-ID 形式；不开放整个 `org.kde.*` 或 `org.freedesktop.*` 名称空间。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+
+图形 `app` 入口默认还选择独立的 `fileChooser = "desktop"` 能力。它只允许精确的 FileChooser `OpenFile` / `SaveFile`、Request `Close` 和发往当前应用的单播 Request `Response`，并把当前用户的 `${XDG_RUNTIME_DIR}/doc` 以读写方式挂入沙箱；实际文件访问仍由 Document Portal 按文档授权。该能力与 Settings `portal`、`xdgOpen` 及启动器的 `files.import` / `files.export` 分开配置。GTK/GIO 会收到 `GTK_USE_PORTAL=1` 和 `GIO_USE_PORTALS=1`；这不会强制 Qt、Electron 或应用自带对话框改用 Portal。关闭某个入口的 `fileManager` 不会改变 `fileChooser`。
 
 ### 托管应用输出日志
 
@@ -195,7 +197,7 @@ desktop.apps.vscode.entries.app.grants.repo = {
 - `share`：显式标记跨状态域共享的目录；相同来源必须使用相同模式和标识。
 - `files.shared`：持续只读访问一个共享目录；与一次性 `files.import` 不同。
 - `files.import`：入口支持 `--app-import`；也可将命令行传入的未授权文件交由文件选择器导入，文件在沙箱内只读。
-- `files.export`：入口支持 `--app-export`，由用户选择一个应用私有文件和宿主目标路径后复制导出。
+- `files.export`：入口支持 `--app-export`，由宿主 Yazi 依次选择私有 HOME 的源文件和宿主 HOME 的目标目录，再确认沿用源 basename 的最终路径后复制导出；提交不覆盖已存在的目标。
 
 ### XDG 应用互相调用
 
@@ -258,7 +260,7 @@ desktop.apps.steam.entries.app.gamepad = "joystick";
 
 ### 托管应用文件管理器
 
-入口可通过 `desktop.apps.<app>.entries.<entry>.fileManager` 选择已注册的后端 ID。设置为 `null` 会关闭该入口的文件管理器和它声明的默认文件关联；未注册的 ID 会在应用求值时报告对应应用、入口和缺失 ID。此字段控制入口闭包、可选配置挂载、独立启动命令和后端声明的桌面集成，不属于权限策略，也不会写入 v7 run plan。基础配置会为清单中启用的入口设置默认后端；主机可逐入口覆盖或关闭：
+入口可通过 `desktop.apps.<app>.entries.<entry>.fileManager` 选择已注册的后端 ID。设置为 `null` 会关闭该入口的文件管理器和它声明的默认文件关联；未注册的 ID 会在应用求值时报告对应应用、入口和缺失 ID。此字段控制入口闭包、可选配置挂载、独立启动命令和后端声明的桌面集成，不属于权限策略，也不会写入 v8 run plan。基础配置会为清单中启用的入口设置默认后端；主机可逐入口覆盖或关闭：
 
 ```nix
 desktop.apps.firefox.entries.app.fileManager = "backend-id";
@@ -275,6 +277,8 @@ desktop.apps.firefox.entries.app.fileManager = lib.mkForce null;
 后端在 `desktop.fileManager.backends.<id>` 注册启动 argv、命令名、运行依赖、环境变量、可选配置生成函数、配置挂载目标和额外闭包根。后端可选声明默认打开元数据；声明后，模块会为每个应用入口生成独立的 Desktop Entry 和 `mimeapps.list`。该入口将 `inode/directory`、共享 MIME 数据库中的普通文件类型和 `application/octet-stream` 默认交给所选处理器。配置生成函数可根据入口是否允许宿主 `xdgOpen` 调整行为。文件管理器仍只能访问入口 HOME 和已有授权路径；选择后端不会增加文件授权。
 
 后端的默认打开元数据缺省为 `null`，自定义后端不会自动获得 MIME 关联。无 TTY 时使用元数据中的 argv 启动处理器，所需 Store 闭包会随入口保留。沙箱用户配置目录中的 `mimeapps.list` 仍可覆盖这些默认项。当前 Yazi backend 为普通文件和目录声明默认打开能力，因此已知文本、图片、压缩包以及未知类型都会默认交给该入口内的 Yazi。
+
+启动器的 `app-host-chooser` 是独立的宿主 Yazi wrapper，由全局 Yazi 模块提供。`--app-import` 固定为单文件模式；`--app-export` 使用文件选择、目录选择和终端确认。它不依赖沙箱内的 `/run/app-bin/yazi`，也不跟随入口的 `fileManager` 设置。
 
 文件管理器后端自己的配置选项、配置内容和运行依赖由对应的 `modules/fileManager` 模块说明。设为 `null` 的入口不会生成文件管理器包装器、专用启动计划、默认 MIME 关联、闭包根、PATH 项或挂载。
 

@@ -85,6 +85,7 @@ let
   appEntryDefaults = enabled: appEntries: {
     entries.app = (lib.optionalAttrs enabled appEntries) // {
       xdgOpen = lib.mkIf enabled (lib.mkDefault "host");
+      fileChooser = lib.mkIf enabled (lib.mkDefault "desktop");
       fileManager = fileManagerDefault enabled;
       graphics = graphics enabled;
       fonts = systemFonts enabled;
@@ -202,6 +203,7 @@ in
       entries = {
         app = {
           xdgOpen = lib.mkIf config.desktop.apps.steam.enable (lib.mkDefault "host");
+          fileChooser = lib.mkIf config.desktop.apps.steam.enable (lib.mkDefault "desktop");
           fileManager = fileManagerDefault config.desktop.apps.steam.enable;
           tray = lib.mkDefault "status-notifier";
           fonts = systemFonts config.desktop.apps.steam.enable;
@@ -220,6 +222,7 @@ in
       entries = {
         app = {
           xdgOpen = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "host");
+          fileChooser = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "desktop");
           fileManager = fileManagerDefault config.desktop.apps.chatgpt.enable;
           notifications = lib.mkDefault "notify";
           tray = lib.mkDefault "status-notifier";

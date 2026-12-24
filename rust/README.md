@@ -62,12 +62,14 @@ cargo test --workspace
 ### `app-launcher`
 
 ```text
-app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --selector SELECTOR --wrapper-root STORE-PATH [--niri NIRI] -- [ARG ...]
+app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --chooser CHOOSER --wrapper-root STORE-PATH [--niri NIRI] -- [ARG ...]
 ```
 
-五个必需路径参数都必须提供且不能重复；`--niri` 只由 `activate-window` wrapper 提供。`--wrapper-root` 是当前 wrapper 的真实 Nix store 对象路径，用于主实例运行时建立 GC root。`--` 之后的参数作为应用 argv 处理。Nix 包装脚本会传入 JSON 计划、bubblewrap、共享 pin 构建的 `xdg-dbus-proxy`、文件选择器和实际选定的 Niri 二进制路径；日常使用通常通过生成的应用 launcher，而不是直接调用此命令。
+五个必需路径参数都必须提供且不能重复；`--niri` 只由 `activate-window` wrapper 提供。`--wrapper-root` 是当前 wrapper 的真实 Nix store 对象路径，用于主实例运行时建立 GC root。`--` 之后的参数作为应用 argv 处理。Nix 包装脚本会传入 JSON 计划、bubblewrap、共享 pin 构建的 `xdg-dbus-proxy`、宿主 `app-host-chooser` 和实际选定的 Niri 二进制路径；日常使用通常通过生成的应用 launcher，而不是直接调用此命令。
 
-对于名为 `app` 的入口，单独传入 `--app-import` 会打开文件选择器并导入一个文件；单独传入 `--app-export` 会通过终端提示把私有 HOME 中的一个文件复制到宿主 HOME。其他参数交由计划中的应用命令处理。
+对于名为 `app` 的入口，单独传入 `--app-import` 会在宿主 Yazi 中选择一个文件并导入一个文件；单独传入 `--app-export` 会分别在 Yazi 中选择应用私有 HOME 的源文件和宿主 HOME 的目标目录，再在宿主终端确认最终目标路径。导出文件名沿用源 basename，已存在的目标不会被覆盖。其他参数交由计划中的应用命令处理。
+
+`app-host-chooser --mode file|directory --initial-path ABSOLUTE-PATH --result-file ABSOLUTE-PATH` 是启动器使用的宿主接口。正常结果必须是一条绝对 UTF-8 路径；取消写入空结果，多条结果和格式错误会被拒绝。Yazi 结果通过私有临时文件返回，不经过 stdout。确认接口为 `app-host-chooser --confirm-export --source ABSOLUTE-PATH --destination ABSOLUTE-PATH`。
 
 ### `app-instance-runner`
 
@@ -87,7 +89,9 @@ xdg-open [--local-handler PATH] URI|FILE [URI|FILE ...]
 
 ## 计划 JSON
 
-计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `7`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。v6 及更早版本计划会被当前 validator 拒绝。
+计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `8`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。v7 及更早版本计划会被当前 validator 拒绝。
+
+`document-portal` mount 只接受 source `doc`、目标 `/run/user/@uid@/doc` 和读写模式。builder 会从当前 UID 的 runtime directory 安全打开该目录，再将其 bind 到沙箱。该 mount 保留 Document Portal 自身的文档访问控制，不由通用 HOME grant 表达。
 
 `run` 还必须提供以下策略字段（即使内容为空，也不能省略）：
 

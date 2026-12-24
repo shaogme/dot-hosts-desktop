@@ -9,7 +9,7 @@ struct PathOptions {
     manifest: Option<String>,
     bubblewrap: Option<String>,
     proxy: Option<String>,
-    selector: Option<String>,
+    chooser: Option<String>,
     wrapper_root: Option<String>,
     niri: Option<String>,
 }
@@ -25,7 +25,7 @@ impl Cli {
             manifest: None,
             bubblewrap: None,
             proxy: None,
-            selector: None,
+            chooser: None,
             wrapper_root: None,
             niri: None,
         };
@@ -41,7 +41,7 @@ impl Cli {
                 "--manifest" if paths.manifest.is_none() => paths.manifest = Some(value),
                 "--bubblewrap" if paths.bubblewrap.is_none() => paths.bubblewrap = Some(value),
                 "--proxy" if paths.proxy.is_none() => paths.proxy = Some(value),
-                "--selector" if paths.selector.is_none() => paths.selector = Some(value),
+                "--chooser" if paths.chooser.is_none() => paths.chooser = Some(value),
                 "--wrapper-root" if paths.wrapper_root.is_none() => {
                     paths.wrapper_root = Some(value)
                 }
@@ -76,7 +76,7 @@ impl Cli {
                 manifest: paths.manifest.ok_or_else(Self::usage_error)?,
                 bubblewrap: paths.bubblewrap.ok_or_else(Self::usage_error)?,
                 proxy: paths.proxy.ok_or_else(Self::usage_error)?,
-                selector: paths.selector.ok_or_else(Self::usage_error)?,
+                chooser: paths.chooser.ok_or_else(Self::usage_error)?,
                 wrapper_root: paths.wrapper_root.ok_or_else(Self::usage_error)?,
                 niri: paths.niri,
             },
@@ -89,7 +89,7 @@ impl Cli {
     fn usage_error() -> Error {
         Error::new(
             ErrorKind::InvalidInput,
-            "usage: app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --selector SELECTOR --wrapper-root STORE-PATH [--niri NIRI] -- [ARG ...]",
+            "usage: app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --chooser CHOOSER --wrapper-root STORE-PATH [--niri NIRI] -- [ARG ...]",
         )
     }
 }
@@ -108,8 +108,8 @@ mod tests {
             "/nix/store/bwrap/bin/bwrap".into(),
             "--proxy".into(),
             "/nix/store/proxy/bin/xdg-dbus-proxy".into(),
-            "--selector".into(),
-            "/nix/store/selector/bin/zenity".into(),
+            "--chooser".into(),
+            "/nix/store/chooser/bin/app-host-chooser".into(),
             "--wrapper-root".into(),
             "/nix/store/wrapper".into(),
             "--".into(),
@@ -142,8 +142,8 @@ mod tests {
             "/nix/store/bwrap/bin/bwrap".into(),
             "--proxy".into(),
             "/nix/store/proxy/bin/xdg-dbus-proxy".into(),
-            "--selector".into(),
-            "/nix/store/selector/bin/zenity".into(),
+            "--chooser".into(),
+            "/nix/store/chooser/bin/app-host-chooser".into(),
             "--wrapper-root".into(),
             "/nix/store/wrapper".into(),
             "--niri".into(),

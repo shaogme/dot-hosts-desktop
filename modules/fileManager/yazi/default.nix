@@ -18,6 +18,52 @@ let
   allEtcFiles = configBuilder.etcFiles;
   allHmConfigFiles = configBuilder.hmConfigFiles;
 
+  chooserRunner = ''
+    run_yazi_chooser() {
+      terminal_command="$1"
+      multiple="$2"
+      directory="$3"
+      save="$4"
+      path="$5"
+      out="$6"
+
+      cmd="${finalPackage}/bin/yazi"
+      termcmd="''${TERMCMD:-$terminal_command}"
+      if [ "$save" = "1" ]; then
+        set -- --chooser-file="$out" "$path"
+      elif [ "$directory" = "1" ]; then
+        set -- --chooser-file="$out" --cwd-file="$out.1" "$path"
+      elif [ "$multiple" = "1" ]; then
+        set -- --chooser-file="$out" "$path"
+      else
+        set -- --chooser-file="$out" "$path"
+      fi
+
+      command="$termcmd $cmd"
+      for arg in "$@"; do
+        command="$command $(printf '%q' "$arg")"
+      done
+      eval "$command"
+
+      if [ "$directory" = "1" ]; then
+        if [ ! -s "$out" ] && [ -s "$out.1" ]; then
+          ${pkgs.coreutils}/bin/cat "$out.1" > "$out"
+        fi
+        ${pkgs.coreutils}/bin/rm -f "$out.1"
+      fi
+    }
+  '';
+
+  exportConfirmation = pkgs.writeShellScript "app-host-chooser-confirm-export" ''
+    set -eu
+    source_path="$1"
+    destination_path="$2"
+    printf '%s\n' 'Export this file?' "Source: $source_path" "Destination: $destination_path"
+    printf '%s' 'Type yes to confirm: '
+    IFS= read -r answer
+    [ "$answer" = "yes" ]
+  '';
+
   # 生成桌面启动项 (yazi.desktop)，赋予更高优先级以在 buildEnv 合并时优先选用
   yaziDesktopItem = lib.hiPrio (
     pkgs.makeDesktopItem {
@@ -66,41 +112,55 @@ let
     if [ "$debug" = "1" ]; then
         set -x
     fi
+    ${chooserRunner}
+    run_yazi_chooser \
+      "${cfg.terminal} --app-id=termfilechooser --title-placeholder=termfilechooser -e" \
+      "$multiple" "$directory" "$save" "$path" "$out"
+  '';
 
-    cmd="${finalPackage}/bin/yazi"
-    termcmd="''${TERMCMD:-${cfg.terminal} --app-id=termfilechooser --title-placeholder=termfilechooser -e}"
-
-    if [ "$save" = "1" ]; then
-        set -- --chooser-file="$out" "$path"
-    elif [ "$directory" = "1" ]; then
-        set -- --chooser-file="$out" --cwd-file="$out.1" "$path"
-    elif [ "$multiple" = "1" ]; then
-        set -- --chooser-file="$out" "$path"
-    else
-        set -- --chooser-file="$out" "$path"
+  hostChooserPkg = pkgs.writeShellScriptBin "app-host-chooser" ''
+    set -eu
+    ${chooserRunner}
+    if [ "''${1-}" = "--confirm-export" ]; then
+      [ "$#" = 5 ] && [ "$2" = "--source" ] && [ "$4" = "--destination" ] || exit 2
+      case "$3" in /*) ;; *) exit 2 ;; esac
+      case "$5" in /*) ;; *) exit 2 ;; esac
+      command="${cfg.terminal} --app-id=app-host-chooser --title-placeholder=app-host-chooser -e ${pkgs.bashInteractive}/bin/bash ${exportConfirmation}"
+      command="$command $(printf '%q' "$3") $(printf '%q' "$5")"
+      exec ${pkgs.bash}/bin/bash -c "$command"
     fi
 
-    command="$termcmd $cmd"
-    for arg in "$@"; do
-        escaped=$(printf "%s" "$arg" | ${pkgs.gnused}/bin/sed 's/"/\\"/g')
-        command="$command \"$escaped\""
+    mode=""
+    initial_path=""
+    result_file=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --mode) [ "$#" -ge 2 ] || exit 2; mode="$2"; shift 2 ;;
+        --initial-path) [ "$#" -ge 2 ] || exit 2; initial_path="$2"; shift 2 ;;
+        --result-file) [ "$#" -ge 2 ] || exit 2; result_file="$2"; shift 2 ;;
+        *) exit 2 ;;
+      esac
     done
-
-    eval "$command"
-
-    if [ "$directory" = "1" ]; then
-        if [ ! -s "$out" ] && [ -s "$out.1" ]; then
-            ${pkgs.coreutils}/bin/cat "$out.1" > "$out"
-            ${pkgs.coreutils}/bin/rm -f "$out.1"
-        else
-            ${pkgs.coreutils}/bin/rm -f "$out.1"
-        fi
-    fi
+    case "$mode" in file|directory) ;; *) exit 2 ;; esac
+    case "$initial_path" in /*) ;; *) exit 2 ;; esac
+    case "$result_file" in /*) ;; *) exit 2 ;; esac
+    directory=0
+    [ "$mode" = "directory" ] && directory=1
+    run_yazi_chooser \
+      "${cfg.terminal} --app-id=app-host-chooser --title-placeholder=app-host-chooser -e" \
+      0 "$directory" 0 "$initial_path" "$result_file"
   '';
 
 in
 {
   options.desktop.fileManager.yazi = {
+    hostChooser = mkOption {
+      type = types.package;
+      readOnly = true;
+      default = hostChooserPkg;
+      description = "由宿主 Yazi 提供的托管应用文件选择与导出确认入口。";
+    };
+
     enable = mkOption {
       type = types.bool;
       default = true;

@@ -27,6 +27,8 @@ impl<T> Default for Nullable<T> {
 pub enum MountKind {
     Tmpfs,
     Kernel,
+    #[serde(rename = "document-portal")]
+    DocumentPortal,
     Volume,
     Closure,
     Link,

@@ -1,8 +1,11 @@
+mod mounts;
+
+use self::mounts::MountValidator;
 use crate::{
     bus_proxy::BusProxyValidator,
     types::{
-        ConflictGrant, GrantKind, GrantSource, LoggingPlan, Mount, MountKind, MountSource,
-        Nullable, PhaseKind, PhasePlan, RawManifest, RepeatOpenStrategy,
+        ConflictGrant, GrantSource, LoggingPlan, Mount, MountSource, Nullable, PhaseKind,
+        PhasePlan, RawManifest, RepeatOpenStrategy,
     },
 };
 use serde_json::{from_str, from_value, to_vec, Map, Value};
@@ -182,7 +185,7 @@ impl ManifestValidator {
     }
 
     fn validate_phase(phase: &PhasePlan, expected_kind: PhaseKind) -> Result<(), ManifestError> {
-        if phase.version != 7 {
+        if phase.version != 8 {
             return Err(ManifestError::Invalid(
                 "unsupported plan version".to_owned(),
             ));
@@ -556,276 +559,55 @@ impl ManifestValidator {
     }
 
     fn validate_mount(mount: &Mount) -> Result<(), ManifestError> {
-        Self::require_identifier(&mount.id, "mount id")?;
-        Self::require_identifier(&mount.owner, "mount owner")?;
-        Self::require_absolute_path(&mount.target, "mount target")?;
-        if mount.reason.trim().is_empty() || Self::has_control(&mount.reason) {
-            return Err(ManifestError::Invalid("mount reason is invalid".to_owned()));
-        }
-        let valid_source = matches!(
-            (&mount.kind, &mount.source),
-            (MountKind::Tmpfs, MountSource::Null(()))
-                | (MountKind::Grant, MountSource::Grant(_))
-                | (
-                    MountKind::Kernel
-                        | MountKind::Volume
-                        | MountKind::Closure
-                        | MountKind::Link
-                        | MountKind::Generated
-                        | MountKind::Socket
-                        | MountKind::Executable
-                        | MountKind::Device,
-                    MountSource::Text(_)
-                )
-        );
-        if !valid_source {
-            return Err(ManifestError::Invalid(
-                "mount source does not match its mount kind".to_owned(),
-            ));
-        }
-        if let MountSource::Text(source) = &mount.source {
-            if source.is_empty() || source.contains('\0') {
-                return Err(ManifestError::Invalid("mount source is empty".to_owned()));
-            }
-            match mount.kind {
-                MountKind::Kernel => {
-                    if !["cgroup", "dev", "proc", "store"].contains(&source.as_str()) {
-                        return Err(ManifestError::Invalid(
-                            "kernel mount source is unsupported".to_owned(),
-                        ));
-                    }
-                }
-                MountKind::Volume => {
-                    Self::require_relative_path(source, "volume source")?;
-                }
-                MountKind::Link => {
-                    if source.starts_with('/') {
-                        Self::require_absolute_path(source, "mount source")?;
-                    } else {
-                        Self::require_relative_path(source, "mount source")?;
-                    }
-                }
-                MountKind::Closure => Self::require_closure_view_path(source)?,
-                MountKind::Executable | MountKind::Device => {
-                    Self::require_absolute_path(source, "mount source")?;
-                }
-                MountKind::Generated => {
-                    if !["passwd", "group", "xauth", "hosts", "resolv.conf"]
-                        .contains(&source.as_str())
-                    {
-                        return Err(ManifestError::Invalid(
-                            "generated mount source is unsupported".to_owned(),
-                        ));
-                    }
-                }
-                MountKind::Socket => {
-                    if !["wayland", "pulse", "x11", "proxy"].contains(&source.as_str()) {
-                        return Err(ManifestError::Invalid(
-                            "socket mount source is unsupported".to_owned(),
-                        ));
-                    }
-                }
-                MountKind::Tmpfs | MountKind::Grant => {}
-            }
-        }
-        Ok(())
-    }
-
-    fn require_closure_view_path(value: &str) -> Result<(), ManifestError> {
-        Self::require_absolute_path(value, "closure view")?;
-        let mut components = value.split('/');
-        let valid = matches!(components.next(), Some(""))
-            && matches!(components.next(), Some("nix"))
-            && matches!(components.next(), Some("store"))
-            && components
-                .next()
-                .is_some_and(|name| !name.is_empty() && name != "." && name != "..")
-            && matches!(components.next(), Some("store"))
-            && components.next().is_none();
-        if !valid {
-            return Err(ManifestError::Invalid(
-                "closure source must be a store view directory".to_owned(),
-            ));
-        }
-        Ok(())
+        MountValidator::validate_mount(mount)
     }
 
     fn validate_store_roots(roots: &[String], field: &str) -> Result<(), ManifestError> {
-        Self::validate_unique_strings(roots, field)?;
-        if roots.is_empty() || roots.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return Err(ManifestError::Invalid(format!(
-                "{field} must be non-empty and sorted"
-            )));
-        }
-        for root in roots {
-            Self::require_absolute_path(root, field)?;
-            Self::store_object(root)?;
-            if root
-                .strip_prefix("/nix/store/")
-                .is_none_or(|name| name.contains('/'))
-            {
-                return Err(ManifestError::Invalid(format!(
-                    "{field} must name complete store objects"
-                )));
-            }
-        }
-        Ok(())
+        MountValidator::validate_store_roots(roots, field)
     }
 
     fn require_store_executable(value: &str, field: &str) -> Result<(), ManifestError> {
-        Self::require_absolute_path(value, field)?;
-        Self::store_object(value)?;
-        if !value.ends_with("/bin/nix-store") {
-            return Err(ManifestError::Invalid(format!(
-                "{field} must be a Nix store nix-store executable"
-            )));
-        }
-        Ok(())
+        MountValidator::require_store_executable(value, field)
     }
 
     fn store_object(path: &str) -> Result<&str, ManifestError> {
-        let Some(suffix) = path.strip_prefix("/nix/store/") else {
-            return Err(ManifestError::Invalid(
-                "runtime roots must name Nix store objects".to_owned(),
-            ));
-        };
-        let Some(name) = suffix.split('/').next() else {
-            return Err(ManifestError::Invalid(
-                "runtime roots must name complete store objects".to_owned(),
-            ));
-        };
-        if name.is_empty() || name == "." || name == ".." {
-            return Err(ManifestError::Invalid(
-                "runtime roots must name complete store objects".to_owned(),
-            ));
-        }
-        Ok(&path[.."/nix/store/".len() + name.len()])
+        MountValidator::store_object(path)
     }
 
     fn validate_grant(grant: &GrantSource) -> Result<(), ManifestError> {
-        if grant.base != "HOME" {
-            Self::require_absolute_path(&grant.base, "grant base")?;
-        }
-        Self::require_relative_path(&grant.path, "grant path")?;
-        Self::require_safe_name(&grant.purpose, "grant purpose")?;
-        if grant.reason.trim().is_empty() || Self::has_control(&grant.reason) {
-            return Err(ManifestError::Invalid(
-                "grant metadata is incomplete".to_owned(),
-            ));
-        }
-        if let Nullable::Value(home) = &grant.target.home {
-            Self::require_relative_path(home, "grant target")?;
-            if grant.kind != GrantKind::Directory {
-                return Err(ManifestError::Invalid(
-                    "file grants cannot target a home directory".to_owned(),
-                ));
-            }
-        }
-        if let Nullable::Value(device) = &grant.device {
-            let components = device.split_once(':');
-            if components.is_none_or(|(major, minor)| {
-                major.is_empty()
-                    || minor.is_empty()
-                    || !major.bytes().all(|byte| byte.is_ascii_digit())
-                    || !minor.bytes().all(|byte| byte.is_ascii_digit())
-            }) {
-                return Err(ManifestError::Invalid(
-                    "grant device number is invalid".to_owned(),
-                ));
-            }
-        }
-        Ok(())
+        MountValidator::validate_grant(grant)
     }
 
     fn validate_conflict(conflict: &ConflictGrant) -> Result<(), ManifestError> {
-        Self::validate_unique_strings(&conflict.ids, "conflicting grant ids")?;
-        if conflict.ids.is_empty() {
-            return Err(ManifestError::Invalid(
-                "conflicting grant ids must not be empty".to_owned(),
-            ));
-        }
-        for id in &conflict.ids {
-            Self::require_identifier(id, "conflicting grant id")?;
-        }
-        Self::validate_grant(&conflict.source)
+        MountValidator::validate_conflict(conflict)
     }
 
     fn validate_strings(values: &[String], field: &str) -> Result<(), ManifestError> {
-        if values.iter().any(|value| value.contains('\0')) {
-            return Err(ManifestError::Invalid(format!(
-                "{field} contains a NUL byte"
-            )));
-        }
-        Ok(())
+        MountValidator::validate_strings(values, field)
     }
 
     fn validate_unique_strings(values: &[String], field: &str) -> Result<(), ManifestError> {
-        Self::validate_strings(values, field)?;
-        if values.iter().any(String::is_empty)
-            || values.iter().collect::<BTreeSet<_>>().len() != values.len()
-        {
-            return Err(ManifestError::Invalid(format!(
-                "{field} contains empty or duplicate values"
-            )));
-        }
-        Ok(())
+        MountValidator::validate_unique_strings(values, field)
     }
 
     fn require_identifier(value: &str, field: &str) -> Result<(), ManifestError> {
-        if value.is_empty() || Self::has_control(value) {
-            return Err(ManifestError::Invalid(format!("{field} is invalid")));
-        }
-        Ok(())
+        MountValidator::require_identifier(value, field)
     }
 
     fn require_safe_name(value: &str, field: &str) -> Result<(), ManifestError> {
-        let mut bytes = value.bytes();
-        let first = bytes.next();
-        let valid = first.is_some_and(|byte| byte.is_ascii_alphanumeric())
-            && bytes.all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte));
-        if !valid {
-            return Err(ManifestError::Invalid(format!("{field} is invalid")));
-        }
-        Ok(())
+        MountValidator::require_safe_name(value, field)
     }
 
     fn require_absolute_path(value: &str, field: &str) -> Result<(), ManifestError> {
-        if !value.starts_with('/') || !Self::canonical_components(value, true) {
-            return Err(ManifestError::Invalid(format!("{field} is not canonical")));
-        }
-        Ok(())
+        MountValidator::require_absolute_path(value, field)
     }
 
     fn require_relative_path(value: &str, field: &str) -> Result<(), ManifestError> {
-        if value.is_empty() || !Self::canonical_components(value, false) {
-            return Err(ManifestError::Invalid(format!("{field} is not canonical")));
-        }
-        Ok(())
-    }
-
-    fn canonical_components(value: &str, absolute: bool) -> bool {
-        if value.contains('\0') || Self::has_control(value) {
-            return false;
-        }
-        if value == "/" {
-            return absolute;
-        }
-        let body = if absolute {
-            match value.strip_prefix('/') {
-                Some(body) => body,
-                None => return false,
-            }
-        } else {
-            value
-        };
-        !body.is_empty()
-            && body
-                .split('/')
-                .all(|part| !part.is_empty() && part != "." && part != "..")
+        MountValidator::require_relative_path(value, field)
     }
 
     fn has_control(value: &str) -> bool {
-        value.chars().any(char::is_control)
+        MountValidator::has_control(value)
     }
 }
 
@@ -842,7 +624,7 @@ mod tests {
     fn run_manifest() -> Value {
         json!({
             "run": {
-                "version": 7,
+                "version": 8,
                 "id": "fixture-app",
                 "entry": "app",
                 "domain": "fixture-app",
@@ -1048,8 +830,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pre_v7_plans_and_legacy_closure_file_sources() {
-        for version in [1, 2, 3, 4, 5, 6] {
+    fn rejects_pre_v8_plans_and_legacy_closure_file_sources() {
+        for version in [1, 2, 3, 4, 5, 6, 7] {
             let mut old_version = run_manifest();
             old_version["run"]["version"] = json!(version);
             assert!(ManifestValidator::parse_json(&old_version.to_string()).is_err());
@@ -1228,6 +1010,35 @@ mod tests {
         let manifest = ManifestValidator::parse_json(&input.to_string())
             .expect("all supported mount shapes are valid");
         assert_eq!(manifest.run().mounts.len(), cases.len());
+    }
+
+    #[test]
+    fn document_portal_mount_is_limited_to_the_current_runtime_view() {
+        let mut input = run_manifest();
+        input["run"]["mounts"]
+            .as_array_mut()
+            .expect("mount list")
+            .push(json!({
+                "id": "document-portal",
+                "owner": "fileChooser",
+                "kind": "document-portal",
+                "source": "doc",
+                "target": "/run/user/@uid@/doc",
+                "access": "rw",
+                "reason": "document portal test",
+                "presence": "required"
+            }));
+        ManifestValidator::parse_json(&input.to_string()).expect("valid document portal mount");
+
+        for (field, value) in [
+            ("source", json!("/run/user/1000/doc")),
+            ("target", json!("/home/app/doc")),
+            ("access", json!("ro")),
+        ] {
+            let mut invalid = input.clone();
+            invalid["run"]["mounts"][2][field] = value;
+            assert!(ManifestValidator::parse_json(&invalid.to_string()).is_err());
+        }
     }
 
     #[test]

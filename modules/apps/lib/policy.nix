@@ -14,6 +14,7 @@ let
     drivers32 = [ "enabled" ];
     nested = [ "user" ];
     portal = [ "desktop" ];
+    fileChooser = [ "desktop" ];
     xdgOpen = [ "host" ];
     dbus = [
       "firefox"

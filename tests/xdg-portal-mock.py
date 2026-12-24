@@ -6,6 +6,7 @@ import subprocess
 import sys
 from urllib.parse import quote
 
+from dbus_next import Message, MessageType, Variant
 from dbus_next.aio import MessageBus
 from dbus_next.errors import DBusError
 from dbus_next.service import ServiceInterface, method
@@ -54,6 +55,47 @@ async def main():
     bus = await MessageBus(negotiate_unix_fd=True).connect()
     await bus.request_name("org.freedesktop.portal.Desktop")
     bus.export("/org/freedesktop/portal/desktop", OpenURIPortal())
+
+    def handle_file_chooser(message):
+        if (
+            message.message_type != MessageType.METHOD_CALL
+            or message.destination != "org.freedesktop.portal.Desktop"
+        ):
+            return False
+        if (
+            message.path == "/org/freedesktop/portal/desktop"
+            and message.interface == "org.freedesktop.portal.FileChooser"
+            and message.member == "OpenFile"
+        ):
+            request_path = "/org/freedesktop/portal/desktop/request/filechooser"
+            bus.send(Message.new_method_return(message, "o", [request_path]))
+            uri = "file://" + quote(str(document_path), safe="/")
+
+            def send_response():
+                bus.send(
+                    Message(
+                        message_type=MessageType.SIGNAL,
+                        destination=message.sender,
+                        path=request_path,
+                        interface="org.freedesktop.portal.Request",
+                        member="Response",
+                        signature="ua{sv}",
+                        body=[0, {"uris": Variant("as", [uri])}],
+                    )
+                )
+
+            asyncio.get_running_loop().call_later(0.1, send_response)
+            return True
+        if (
+            message.path == "/org/freedesktop/portal/desktop/request/filechooser"
+            and message.interface == "org.freedesktop.portal.Request"
+            and message.member == "Close"
+        ):
+            bus.send(Message.new_method_return(message, "", []))
+            return True
+        return False
+
+    bus.add_message_handler(handle_file_chooser)
     Path(log_path + ".ready").touch()
     await bus.wait_for_disconnect()
 

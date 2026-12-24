@@ -4,13 +4,33 @@
 let
   inherit (pkgs) lib;
   trayProbePython = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.dbus-next ]);
-  selector = pkgs.writeShellScriptBin "zenity" ''
-    for arg in "$@"; do
-      case "$arg" in
-        --filename=*) printf '%s\n' "''${arg#--filename=}"; exit 0 ;;
+  hostChooser = pkgs.writeShellScriptBin "app-host-chooser" ''
+    set -eu
+    state="$XDG_RUNTIME_DIR/app-host-chooser"
+    ${pkgs.coreutils}/bin/mkdir -p "$state"
+    if [ "''${1-}" = "--confirm-export" ]; then
+      [ "$#" = 5 ] && [ "$2" = "--source" ] && [ "$4" = "--destination" ] || exit 2
+      printf '%s' "$3" > "$state/confirmed-source"
+      printf '%s' "$5" > "$state/confirmed-destination"
+      [ "$(<"$state/confirm")" = yes ]
+      exit
+    fi
+    mode=""
+    result_file=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --mode) mode="$2"; shift 2 ;;
+        --initial-path) printf '%s' "$2" > "$state/initial-path"; shift 2 ;;
+        --result-file) result_file="$2"; shift 2 ;;
+        *) exit 2 ;;
       esac
     done
-    exit 1
+    case "$mode" in
+      file) selected="$(<"$state/file")" ;;
+      directory) selected="$(<"$state/directory")" ;;
+      *) exit 2 ;;
+    esac
+    printf '%s\n' "$selected" > "$result_file"
   '';
   niriMock = pkgs.writeShellScriptBin "niri" ''
     test_windows=/tmp/niri-windows.json
@@ -61,6 +81,7 @@ let
         ''}
         ${lib.optionalString (id == "clash-verge") ''
           case "''${1-}" in
+            filechooser) exec ${trayProbePython}/bin/python3 ${./apps-filechooser-probe.py} ;;
             portal-uri) exec xdg-open "mailto:portal-probe@example.invalid" ;;
             portal-file) exec xdg-open "$HOME/portal-source" ;;
             portal-help) exec xdg-open --help ;;
@@ -121,7 +142,7 @@ let
       inherit settings;
       command = _: [ (toString test) ];
       cwd = "/home/app";
-      inherit selector;
+      chooser = hostChooser;
     }).launcher;
   backendProbe = pkgs.writeShellScriptBin "fm-probe" ''
     set -eu
@@ -259,6 +280,7 @@ let
     };
   } { };
   portalApp = probe "clash-verge" { app.xdgOpen = "host"; } { };
+  fileChooserProbe = probe "clash-verge" { app.fileChooser = "desktop"; } { };
   loggingDisabledProbe = probe "clash-verge" { app.logging.enable = false; } { };
   textLoggingProbe = probe "clash-verge" {
     app.logging.level = "debug";
@@ -419,6 +441,13 @@ let
         grep -F 'component=launcher' "$HOME/.local/state/managed-apps/clash-verge/app.log"
         grep -F 'message=building bubblewrap arguments' "$HOME/.local/state/managed-apps/clash-verge/app.log"
         mkdir Downloads 下载 Work Output Overlap
+        mkdir -p "$XDG_RUNTIME_DIR/app-host-chooser" "$HOME/Exports" \
+          "$HOME/.sandboxes/telegram-desktop/Export source"
+        printf '%s\n' "$HOME/Downloads/marker" >"$XDG_RUNTIME_DIR/app-host-chooser/file"
+        printf '%s\n' "$HOME/Exports" >"$XDG_RUNTIME_DIR/app-host-chooser/directory"
+        printf '%s\n' yes >"$XDG_RUNTIME_DIR/app-host-chooser/confirm"
+        printf '%s\n' 'export fixture' > \
+          "$HOME/.sandboxes/telegram-desktop/Export source/Quarterly report.pdf"
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
         if ! script -q -e -c '${fileManagerProbe}/bin/clash-verge-file-manager "$HOME/File manager input/document.txt"' /dev/null >file-manager-launch.log 2>&1; then
           cat file-manager-launch.log
@@ -485,6 +514,15 @@ let
         ${portalApp}/bin/clash-verge portal-file
         grep -Fx 'FILE file:///run/user/1234/doc/xdg-open-test/received.txt' portal.log
         test "$(cat "$HOME/.sandboxes/telegram-desktop/portal-received")" = 'private app file'
+        mkdir -p "$XDG_RUNTIME_DIR/doc/unselected"
+        printf '%s\n' 'unselected document' >"$XDG_RUNTIME_DIR/doc/unselected/secret.txt"
+        chmod 000 "$XDG_RUNTIME_DIR/doc/unselected"
+        if ! ${fileChooserProbe}/bin/clash-verge filechooser >filechooser.log 2>&1; then
+          cat filechooser.log
+          exit 1
+        fi
+        grep -Fx 'Selected portal document: private app file' filechooser.log
+        chmod 700 "$XDG_RUNTIME_DIR/doc/unselected"
         ${portalApp}/bin/clash-verge portal-localhost
         ${portalApp}/bin/clash-verge portal-directory
         grep -Fx 'DIRECTORY' portal.log
@@ -567,9 +605,10 @@ let
           done
           if [ "$bin" = "${c}/bin/clash-verge" ]; then
             echo 'forwarded import' >instance-import-source
+            rm -f .sandboxes/clash-verge/portal-received
             "$bin" "$PWD/instance-import-source"
             for i in {1..50}; do
-              if test -e .sandboxes/clash-verge/portal-received; then break; fi
+              if test "$(cat .sandboxes/clash-verge/portal-received 2>/dev/null || true)" = 'forwarded import'; then break; fi
               sleep .1
             done
             test "$(cat .sandboxes/clash-verge/portal-received)" = 'forwarded import'
@@ -592,6 +631,14 @@ let
         WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ${file}/bin/clash-verge read "file://$HOME/单个%20文件"
         reject ${file}/bin/clash-verge read "file://remote$HOME/单个%20文件"
         ${file}/bin/clash-verge import "$HOME/Downloads/marker"
+        ${file}/bin/clash-verge --app-import
+        test "$(cat .sandboxes/clash-verge/portal-received)" = fixture
+        printf '%s\n' "$HOME/.sandboxes/telegram-desktop/Export source/Quarterly report.pdf" \
+          >"$XDG_RUNTIME_DIR/app-host-chooser/file"
+        ${downloads}/bin/telegram-desktop --app-export
+        test "$(cat "$HOME/Exports/Quarterly report.pdf")" = 'export fixture'
+        test "$(<"$XDG_RUNTIME_DIR/app-host-chooser/confirmed-destination")" = \
+          "$HOME/Exports/Quarterly report.pdf"
         echo fixture >Overlap/first
         ln Overlap/first Overlap/second
         reject ${overlapping}/bin/clash-verge read 2>overlap.log
@@ -787,6 +834,7 @@ pkgs.testers.nixosTest {
       activation
       editor
       portalApp
+      fileChooserProbe
       file
       disk
       archive

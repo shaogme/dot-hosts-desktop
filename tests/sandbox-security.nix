@@ -105,7 +105,7 @@ let
         closureMounts = lib.filter (mount: mount.kind == "closure") r.mounts;
       in
       r.id == id
-      && r.version == 7
+      && r.version == 8
       && r.entry == entry
       && r.grants == { }
       && builtins.length closureMounts == (if id == "chatgpt" then 0 else 1)
@@ -385,6 +385,8 @@ assert configuredData.desktop.appPolicy.active.chatgpt.app.fileManager == "yazi"
 assert configuredData.desktop.appPolicy.active.chatgpt.shell.fileManager == "yazi";
 assert configuredData.desktop.appPolicy.active.chatgpt.container.fileManager == "yazi";
 assert configuredData.desktop.appPolicy.active.chatgpt.vm.fileManager == "yazi";
+assert configuredData.desktop.appPolicy.active.firefox.app.permissions.fileChooser == "desktop";
+assert !(configuredData.desktop.appPolicy.active.steam."steam-run".permissions ? fileChooser);
 assert unknownFileManagerRejected;
 assert !(configuredFirefoxPlan ? fileManager);
 assert !(configuredFirefoxPlan.permissions ? fileManager);
@@ -401,7 +403,52 @@ assert lib.any (
   mount: mount.kind == "link" && mount.target == "/run/app-tools"
 ) configuredFirefoxFileManagerPlan.mounts;
 assert lib.hasPrefix "/run/app-defaults:/usr/share" configuredFirefoxPlan.environment.XDG_DATA_DIRS;
-assert !(configuredFirefoxPlan.environment ? GIO_USE_PORTALS);
+assert configuredFirefoxPlan.environment.GIO_USE_PORTALS == "1";
+assert configuredFirefoxPlan.environment.GTK_USE_PORTAL == "1";
+assert lib.any (
+  mount:
+  mount.kind == "document-portal"
+  && mount.source == "doc"
+  && mount.target == "/run/user/@uid@/doc"
+  && mount.access == "rw"
+) configuredFirefoxPlan.mounts;
+assert lib.any (
+  rule:
+  rule.interface == "org.freedesktop.portal.FileChooser"
+  && rule.member == "OpenFile"
+  && rule.path.kind == "exact"
+  && rule.path.value == "/org/freedesktop/portal/desktop"
+) configuredFirefoxPlan.busProxy.policy.calls;
+assert lib.any (
+  rule:
+  rule.interface == "org.freedesktop.portal.FileChooser"
+  && rule.member == "SaveFile"
+  && rule.path.kind == "exact"
+  && rule.path.value == "/org/freedesktop/portal/desktop"
+) configuredFirefoxPlan.busProxy.policy.calls;
+assert lib.any (
+  rule:
+  rule.interface == "org.freedesktop.portal.Request"
+  && rule.member == "Close"
+  && rule.path.kind == "namespace"
+  && rule.path.value == "/org/freedesktop/portal/desktop/request"
+) configuredFirefoxPlan.busProxy.policy.calls;
+assert !(lib.any (rule: rule.member == "OpenDirectory") configuredFirefoxPlan.busProxy.policy.calls);
+assert lib.any (
+  rule:
+  rule.sender == {
+    kind = "exact";
+    base = "org.freedesktop.portal.Desktop";
+  }
+  && rule.destination == { kind = "unique"; }
+  && rule.path.kind == "namespace"
+  && rule.path.value == "/org/freedesktop/portal/desktop/request"
+  && rule.interface == "org.freedesktop.portal.Request"
+  && rule.member == "Response"
+) configuredFirefoxPlan.busProxy.policy.unicast_signals;
+assert
+  disabledFileManagerData.desktop.apps.firefox.package.passthru.plans.app.run.environment.GIO_USE_PORTALS
+  == "1";
 assert lib.any (
   mount: mount.kind == "executable" && mount.target == "/run/app-bin/yazi-default-open"
 ) configuredFirefoxPlan.mounts;
@@ -494,7 +541,7 @@ assert
       member = "OpenURL";
     }
   ];
-assert configuredFirefoxPlan.busProxy.policy.unicast_signals == [ ];
+assert builtins.length configuredFirefoxPlan.busProxy.policy.unicast_signals == 1;
 assert
   configuredFirefoxDeveloperPlan.busProxy.policy.talk == [
     {
@@ -571,7 +618,7 @@ assert
       member = "OpenURL";
     }
   ];
-assert configuredFirefoxDeveloperPlan.busProxy.policy.unicast_signals == [ ];
+assert builtins.length configuredFirefoxDeveloperPlan.busProxy.policy.unicast_signals == 1;
 assert configuredChatGPTApp.grants == configuredChatGPTShell.grants;
 assert configuredChatGPTApp.permissions.tray == "status-notifier";
 assert

@@ -302,6 +302,34 @@ impl BubblewrapBuilder {
                 ]),
                 _ => return Err(BuilderHelpers::invalid_mount_source()),
             },
+            MountKind::DocumentPortal => {
+                let runtime_directory = environment.runtime_directory();
+                if source != Some("doc")
+                    || runtime_directory != format!("/run/user/{user_id}")
+                    || target != format!("{runtime_directory}/doc")
+                    || mount.access != AccessMode::ReadWrite
+                {
+                    return Err(Error::new(
+                        ErrorKind::PermissionDenied,
+                        "document portal mount is outside the current runtime directory",
+                    ));
+                }
+                let runtime = FsRoot::open_absolute(runtime_directory, Some(user_id))?;
+                let document_portal = runtime.walk(
+                    "doc",
+                    WalkOptions {
+                        allow_mount_crossing: true,
+                        create_missing_directories: false,
+                        require_directory: true,
+                        readable: true,
+                        expectation: PathExpectation {
+                            owner: Some(user_id),
+                            mode: None,
+                        },
+                    },
+                )?;
+                state.bind(dup(document_portal.descriptor())?, target, &mount.access)?;
+            }
             MountKind::Closure => Self::add_closure(
                 state,
                 source.ok_or_else(BuilderHelpers::invalid_mount_source)?,
@@ -865,7 +893,7 @@ mod tests {
 
     fn fixture_phase() -> PhasePlan {
         from_value(json!({
-            "version": 7,
+            "version": 8,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",

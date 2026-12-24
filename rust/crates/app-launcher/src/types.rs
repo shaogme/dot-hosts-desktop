@@ -6,7 +6,7 @@ pub(super) struct WrapperPaths {
     pub(super) manifest: String,
     pub(super) bubblewrap: String,
     pub(super) proxy: String,
-    pub(super) selector: String,
+    pub(super) chooser: String,
     pub(super) wrapper_root: String,
     pub(super) niri: Option<String>,
 }

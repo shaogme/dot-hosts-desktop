@@ -2,8 +2,8 @@ use crate::types::PreparedArguments;
 use app_plan::{GrantKind, MountKind, MountSource, PhasePlan};
 use app_safe_fs::{FsRoot, VolumeHandle, VolumeRequest};
 use app_transfer::{
-    ImportedFile, PortalDocumentRequest, PreparedImport, RewriteEngine, RewriteGrant,
-    RewriteOutcome, RewriteRequest, TransferPurpose, TransferService, UriClass,
+    FileChooserMode, ImportedFile, PortalDocumentRequest, PreparedImport, RewriteEngine,
+    RewriteGrant, RewriteOutcome, RewriteRequest, TransferPurpose, TransferService, UriClass,
 };
 use rustix::process::getuid;
 use std::{
@@ -36,13 +36,13 @@ enum NonUtf8Rewrite {
 
 impl TransferController {
     pub(super) fn new(
-        selector_path: String,
+        chooser_path: String,
         home_path: String,
         runtime_directory: String,
         inherited_environment: Vec<(String, String)>,
     ) -> Self {
         Self {
-            service: TransferService::new(selector_path),
+            service: TransferService::new(chooser_path),
             home_path,
             runtime_directory,
             inherited_environment,
@@ -165,7 +165,8 @@ impl TransferController {
     ) -> Result<PreparedImport> {
         let request = self.service.chooser_request(
             TransferPurpose::Import,
-            None,
+            FileChooserMode::File,
+            self.home_path.clone(),
             &self.inherited_environment,
         );
         let selected = self.service.run_file_chooser(phase, &request)?;
@@ -177,8 +178,12 @@ impl TransferController {
         let owner = getuid().as_raw();
         let host_home = FsRoot::open_absolute(&self.home_path, Some(owner))?;
         let private_home = Self::private_home(&host_home, phase, owner)?;
-        self.service
-            .export_interactive(phase, &private_home, &host_home, &phase.id)
+        self.service.export_interactive(
+            phase,
+            &private_home,
+            &host_home,
+            &self.inherited_environment,
+        )
     }
 
     fn rewrite_grants(phase: &PhasePlan, home_path: &str) -> Result<Vec<RewriteGrant>> {
@@ -352,9 +357,16 @@ impl TransferController {
                 context.index,
             );
         }
+        if let Some(path) = path {
+            let name = Self::target_import_name(context.index, &path, singleton)?;
+            return self
+                .service
+                .import_file(context.phase, &path, &name, context.index);
+        }
         let request = self.service.chooser_request(
             TransferPurpose::Import,
-            path,
+            FileChooserMode::File,
+            self.home_path.clone(),
             &self.inherited_environment,
         );
         let selected = self.service.run_file_chooser(context.phase, &request)?;
@@ -468,7 +480,7 @@ mod tests {
 
     fn phase() -> PhasePlan {
         PhasePlan {
-            version: 6,
+            version: 8,
             id: "test-app".to_owned(),
             entry: "app".to_owned(),
             domain: "test-domain".to_owned(),
@@ -511,22 +523,22 @@ mod tests {
         let directory = TemporaryDirectory::new()?;
         let selected = directory.0.join("selected.txt");
         write(&selected, b"selected by chooser")?;
-        let selector = directory.0.join("selector.sh");
+        let chooser = directory.0.join("chooser.sh");
         let selected_path = selected.to_string_lossy();
         write(
-            &selector,
+            &chooser,
             format!(
-                "#!/bin/sh\nfor argument do\n  case \"$argument\" in --filename=*) exit 13 ;; esac\ndone\nprintf '%s\\n' '{}'\n",
+                "#!/bin/sh\n[ \"$1\" = --mode ] && [ \"$2\" = file ] || exit 11\n[ \"$3\" = --initial-path ] || exit 12\n[ \"$5\" = --result-file ] || exit 13\nprintf '%s\\n' '{}' > \"$6\"\n",
                 selected_path
             ),
         )?;
-        set_permissions(&selector, Permissions::from_mode(0o700))?;
+        set_permissions(&chooser, Permissions::from_mode(0o700))?;
         let non_utf8_path = directory
             .0
             .join(OsString::from_vec(b"source-\xff.txt".to_vec()));
         write(&non_utf8_path, b"ungranted non-UTF-8 source")?;
         let controller = TransferController::new(
-            selector.to_string_lossy().into_owned(),
+            chooser.to_string_lossy().into_owned(),
             directory.0.to_string_lossy().into_owned(),
             directory.0.to_string_lossy().into_owned(),
             Vec::new(),

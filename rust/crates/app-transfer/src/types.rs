@@ -1,6 +1,8 @@
 use app_safe_fs::FileIdentity;
 
 const CHOOSER_ENVIRONMENT: &[&str] = &[
+    "HOME",
+    "USER",
     "DISPLAY",
     "WAYLAND_DISPLAY",
     "XAUTHORITY",
@@ -59,10 +61,16 @@ pub enum RewriteOutcome {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FileChooserMode {
+    File,
+    Directory,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileChooserRequest {
     pub purpose: TransferPurpose,
-    pub title: String,
-    pub initial_path: Option<String>,
+    pub mode: FileChooserMode,
+    pub initial_path: String,
     pub environment: Vec<(String, String)>,
 }
 
@@ -78,8 +86,7 @@ pub struct ImportedFile {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExportRequest {
     pub source_path: String,
-    pub suggested_name: String,
-    pub destination_path: Option<String>,
+    pub destination_directory: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
