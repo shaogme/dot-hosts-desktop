@@ -4,6 +4,7 @@
   id,
   settings,
   fhs,
+  qtMajor ? null,
   command,
   cwd,
   chooser ? (
@@ -664,8 +665,11 @@ let
           else
             p.inputMethod;
       }
-      // lib.optionalAttrs ((p.inputMethod or null) == "fcitx") {
+      // lib.optionalAttrs ((p.inputMethod or null) == "fcitx" && qtMajor == 5) {
         QT_PLUGIN_PATH = "/usr/${pkgs.qt5.qtbase.qtPluginPrefix}";
+      }
+      // lib.optionalAttrs ((p.inputMethod or null) == "fcitx" && qtMajor == 6) {
+        QT_PLUGIN_PATH = "/usr/${pkgs.qt6.qtbase.qtPluginPrefix}";
       }
       // lib.optionalAttrs (gtkInputMethodCache != null) {
         GTK_IM_MODULE_FILE = toString gtkInputMethodCache;

@@ -64,6 +64,24 @@ let
       test = pkgs.writeShellScript "${id}-probe" ''
         set -eu
         export FC_LIST=${pkgs.fontconfig}/bin/fc-list
+        ${lib.optionalString (id == "onlyoffice" || id == "peazip" || id == "vscode") ''
+          if [ "''${1-}" = fcitx-runtime ]; then
+            test "''${GTK_IM_MODULE-}" = fcitx
+            test -f "$GTK_IM_MODULE_FILE"
+            grep -F 'im-fcitx5.so' "$GTK_IM_MODULE_FILE"
+            ${if id == "onlyoffice" then ''
+              test "$QT_PLUGIN_PATH" = "/usr/${pkgs.qt5.qtbase.qtPluginPrefix}"
+              test -f "$QT_PLUGIN_PATH/platforminputcontexts/libfcitx5platforminputcontextplugin.so"
+            '' else if id == "peazip" then ''
+              test "$QT_PLUGIN_PATH" = "/usr/${pkgs.qt6.qtbase.qtPluginPrefix}"
+              test -f "$QT_PLUGIN_PATH/platforminputcontexts/libfcitx5platforminputcontextplugin.so"
+            '' else ''
+              test -z "''${QT_PLUGIN_PATH-}"
+            ''}
+            printf '%s\n' '${id}: fcitx runtime paths are correct'
+            exit 0
+          fi
+        ''}
         ${lib.optionalString (id == "v2rayn") ''
           if [ "''${1-}" = tray ]; then
             ${trayProbePython}/bin/python3 ${./status-notifier-app-probe.py}
@@ -131,6 +149,7 @@ let
       inherit pkgs lib id;
       inherit (package) fhs;
       inherit settings;
+      qtMajor = package.passthru.qtMajor;
       command = _: [ (toString test) ];
       cwd = "/home/app";
       chooser = hostChooser;
@@ -331,6 +350,9 @@ let
       reason = "save";
     };
   } { fontPackages = [ pkgs.noto-fonts-cjk-serif ]; };
+  onlyofficeFcitx = probe "onlyoffice" { app.inputMethod = "fcitx"; } { };
+  peazipFcitx = probe "peazip" { app.inputMethod = "fcitx"; } { };
+  vscodeFcitx = probe "vscode" { app.inputMethod = "fcitx"; } { };
   downloads =
     probe "telegram-desktop"
       {
@@ -589,6 +611,9 @@ let
         trap - EXIT
         ${archive}/bin/peazip archive
         grep compressed Output/sample
+        ${onlyofficeFcitx}/bin/onlyoffice fcitx-runtime
+        ${peazipFcitx}/bin/peazip fcitx-runtime
+        ${vscodeFcitx}/bin/vscode fcitx-runtime
         ${office}/bin/onlyoffice office
         grep saved Work/document
         for ns in user mnt pid ipc uts net; do readlink /proc/self/ns/$ns; done > host-ns
@@ -861,6 +886,9 @@ pkgs.testers.nixosTest {
       disk
       archive
       office
+      onlyofficeFcitx
+      peazipFcitx
+      vscodeFcitx
       downloads
       wechatWayland
       qqWaylandX11

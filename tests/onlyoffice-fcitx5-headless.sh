@@ -208,7 +208,10 @@ PY
   # wtype sends virtual-keyboard events through Sway, which mirrors a real
   # keyboard on this headless Wayland/Xwayland session.
   XDG_RUNTIME_DIR="$SWAY_RUNTIME_DIR" wtype -s 500 -d 100 "nihao "
-  xdotool key --clearmodifiers ctrl+s
+  # Close the active composition before saving so Fcitx does not consume
+  # subsequent keyboard input in this headless Xwayland session.
+  fcitx5-remote -c
+  xdotool mousemove --sync 20 74 click 1
   swaymsg -t get_seats >"$TEST_TMP/sway-seats-after-keyboard.json" 2>&1 || true
   sleep 1
   XDG_RUNTIME_DIR="$SWAY_RUNTIME_DIR" grim "$TEST_TMP/sway-$TEST_CASE-during-input.png" || true

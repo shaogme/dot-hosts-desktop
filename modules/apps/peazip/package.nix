@@ -13,7 +13,7 @@ let
     in
     if match != null then builtins.head match else "11.3.0";
 in
-mkSandboxedApp.qtApp {
+mkSandboxedApp.qt6App {
   pname = "peazip";
   inherit version;
   src = { deb = mkSandboxedApp.fetchWithRetry sources.peazip; };
@@ -30,7 +30,7 @@ mkSandboxedApp.qtApp {
   #    - libQt6Pas.so.6 (由 pkgs.qt6Packages.libqtpas 及安装包内置动态库提供):
   #      * libQt6PrintSupport.so.6, libQt6Widgets.so.6, libQt6Gui.so.6, libQt6Core.so.6
   #      * libstdc++.so.6, libm.so.6, libgcc_s.so.1, libc.so.6
-  #    -> 由 qtApp 基底 (desktop-gui + electron + media + xcb + qt) 与 libqtpas 全量覆盖。
+  #    -> 由 qt6App 基底 (desktop-gui + electron + media + xcb + Qt 6) 与 libqtpas 全量覆盖。
   #
   # 2. Qt6 运行时平台插件 (QPA) 与图形渲染支持:
   #    - Wayland 原生支持: libQt6WaylandClient.so.6, libwayland-client.so.0 (pkgs.qt6.qtwayland)
@@ -52,7 +52,7 @@ mkSandboxedApp.qtApp {
   #    - 注入系统级高兼容度现代归档工具集，替代 32 位老旧二进制并提供 200+ 种格式全覆盖:
   #      * p7zip, _7zz, zstd, brotli, zpaq, upx, gnutar, gzip, bzip2, xz, lzip, lzop, lz4, cpio, cabextract
   # ──────────────────────────────────────────────────────────────────────────
-  fhsBase = mkSandboxedApp.extend mkSandboxedApp.fhsBases.desktop-gui-electron-media-xcb-qt (pkgs: [
+  fhsBase = mkSandboxedApp.extend mkSandboxedApp.fhsBases.desktop-gui-electron-media-xcb-qt6 (pkgs: [
     pkgs.qt6Packages.libqtpas
     pkgs.xkeyboard_config
     # 统一 7-Zip 引擎

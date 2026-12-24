@@ -43,12 +43,21 @@ let
       multiArch ? false,
       multiPkgs ? null,
       includeClosures ? false,
+      _expectedQtMajor ? null,
     }:
     let
       isWine = winExecPath != null || wine != null;
+      baseQtMajor = fhsBase.qtMajor or null;
       _checkExec =
         if !isWine && execPath == null then
           throw "mkSandboxedApp: 必须提供 execPath (若为 wineApp 可省略 winExecPath 以进入通用 Wine 容器模式)"
+        else
+          true;
+      _checkQtMajor =
+        if !(builtins.elem _expectedQtMajor [ null 5 6 ]) then
+          throw "mkSandboxedApp: Qt 主版本必须为 null、5 或 6"
+        else if baseQtMajor != _expectedQtMajor then
+          throw "mkSandboxedApp: '${pname}' expects Qt ${if _expectedQtMajor == null then "none" else toString _expectedQtMajor}, but FHS base '${fhsBase.label}' has Qt ${if baseQtMajor == null then "none" else toString baseQtMajor}"
         else
           true;
 
@@ -129,11 +138,10 @@ let
           appFhsBase;
       effectiveFhsBase =
         if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx" then
-          fhsBasesLib.extend appFhsBaseWithFonts (p: [
-            p.fcitx5-gtk
-            p.libsForQt5.fcitx5-qt
-            p.qt6Packages.fcitx5-qt
-          ])
+          fhsBasesLib.extend appFhsBaseWithFonts (p: [ p.fcitx5-gtk ]
+            ++ (if _expectedQtMajor == 5 then [ p.libsForQt5.fcitx5-qt ] else [ ])
+            ++ (if _expectedQtMajor == 6 then [ p.qt6Packages.fcitx5-qt ] else [ ])
+          )
         else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "ibus" then
           fhsBasesLib.extend appFhsBaseWithFonts (p: [ p.ibus ])
         else if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx-ibus" then
@@ -179,6 +187,7 @@ let
           ;
         env = staticEnv;
         id = pname;
+        qtMajor = _expectedQtMajor;
         command =
           entry:
           if entry == "steam-run" then
@@ -224,6 +233,7 @@ let
       };
     in
     assert _checkExec;
+    assert _checkQtMajor;
     desktopLib.mkFinalPackage {
       inherit
         pname
@@ -236,6 +246,8 @@ let
         unpacked
         fhs
         ;
+      fhsBase = effectiveFhsBase;
+      qtMajor = _expectedQtMajor;
       inherit (managed) plans fileManagerPlans desktopLauncher;
       windowRules = lib.unique windowRules;
     };
@@ -304,11 +316,16 @@ let
       };
     } args;
 
-  qtApp =
-    args:
+  qtAppFor =
+    qtMajor: defaultFhsBase: args:
     withDefaults {
-      fhsBase = fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt;
-    } args;
+      fhsBase = defaultFhsBase;
+      _expectedQtMajor = qtMajor;
+    } (args // { _expectedQtMajor = qtMajor; });
+
+  qt5App = args: qtAppFor 5 fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt5 args;
+
+  qt6App = args: qtAppFor 6 fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt6 args;
 
   webkitApp =
     args:
@@ -364,7 +381,8 @@ in
     desktopApp
     electronApp
     firefoxApp
-    qtApp
+    qt5App
+    qt6App
     webkitApp
     dotnetApp
     wineApp

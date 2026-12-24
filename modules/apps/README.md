@@ -14,15 +14,15 @@
 | `firefox-developer-edition` | Firefox Developer Edition | `firefox-devedition` | 默认使用原生 Wayland text-input-v3 输入法前端；支持 `http`、`https` URI。 |
 | `microsoft-edge` | Microsoft Edge 稳定版 | `edge`、`microsoft-edge-stable` | Electron 应用。 |
 | `microsoft-edge-dev` | Microsoft Edge Dev | `edge-dev` | Electron 应用。 |
-| `onlyoffice` | ONLYOFFICE Desktop Editors | `onlyoffice-desktopeditors`、`desktopeditors` | Qt 应用。 |
-| `peazip` | PeaZip | `PeaZip` | Qt 应用；可配置 7-Zip 引擎。 |
+| `onlyoffice` | ONLYOFFICE Desktop Editors | `onlyoffice-desktopeditors`、`desktopeditors` | Qt 5 应用。 |
+| `peazip` | PeaZip | `PeaZip` | Qt 6 应用；可配置 7-Zip 引擎。 |
 | `qq` | Linux QQ | `linuxqq` | 支持 x86_64 与 aarch64 安装包。 |
 | `steam` | Steam | `steam-run` | Steam 与 `steam-run` 是独立沙箱入口；游戏入口默认关闭。 |
 | `telegram-desktop` | Telegram Desktop | `telegram` | 支持 `tg` URI。 |
 | `v2rayn` | v2rayN | — | .NET 桌面应用。 |
 | `vscode` | Visual Studio Code | `code` | Electron 应用。 |
 | `vscode-insiders` | Visual Studio Code Insiders | `code-insiders`、`vscode-insider`、`code-insider` | Electron 应用。 |
-| `wechat` | 微信 Universal | `wechat-universal`、`weixin` | 支持 x86_64 与 aarch64 安装包。 |
+| `wechat` | 微信 Universal | `wechat-universal`、`weixin` | 固定的 x86_64 包内嵌 Qt 5；支持 x86_64 与 aarch64 安装包。 |
 | `wine` | Wine 通用 Windows 兼容环境 | `wine-sandboxed`、`wine-box` | Wine 容器入口，不绑定某一个 Windows 程序。 |
 
 启用应用：
@@ -59,7 +59,7 @@
 | `dbus` | `firefox` / `firefox-developer-edition` | 允许对应 Firefox 版本拥有自己的会话名称；使用精确的 D-Bus callback 规则把后续 `OpenURL` 请求交给已运行的实例。 |
 | `notifications` | `notify` | 通过 D-Bus 代理开放通知发送方法。 |
 | `tray` | `status-notifier` | 通过过滤后的用户会话 D-Bus 代理注册 StatusNotifierItem。watcher 只开放两个精确名称；item 只允许以 PID-ID 形式注册 `org.kde.StatusNotifierItem` 或 `org.freedesktop.StatusNotifierItem`，并核对名称中的 PID 与代理观察到的 owner PID。 |
-| `inputMethod` | `fcitx`、`ibus`、`fcitx-ibus`、`fcitx-xim`、`wayland-text-v3` | D-Bus 模式通过代理开放对应输入上下文接口；Fcitx 模式加入 GTK、Qt 5 和 Qt 6 客户端模块，IBus 模式加入 IBus 客户端；GTK 模式会生成并指定含对应模块的 GTK 3 缓存；`fcitx-ibus` 同时开放两种接口，GTK 使用 Fcitx，Qt 使用 IBus；`fcitx-xim` 不开放输入法 D-Bus 接口、不设置 `QT_IM_MODULE`，改用 GTK 的 XIM 模块和 `XMODIFIERS`，并提供 Fcitx XIM 要求的 UTF-8 `LC_CTYPE`；`wayland-text-v3` 设置 `QT_IM_MODULE=text-input-unstable-v3`，由应用通过 Wayland 原生协议接入输入法，不注入 GTK/X11 输入法模块。 |
+| `inputMethod` | `fcitx`、`ibus`、`fcitx-ibus`、`fcitx-xim`、`wayland-text-v3` | `fcitx` 始终加入 GTK 客户端模块；Qt 5 / Qt 6 应用只加入匹配主版本的 Fcitx Qt 模块，并设置对应版本的 `QT_PLUGIN_PATH`；非 Qt 应用不加入 Qt Fcitx 模块，也不设置 `QT_PLUGIN_PATH`。`ibus` 加入 IBus 客户端；`fcitx-ibus` 加入 GTK Fcitx 和 IBus 客户端，GTK 使用 Fcitx，Qt 使用 IBus；`fcitx-xim` 不开放输入法 D-Bus 接口、不设置 `QT_IM_MODULE`，改用 GTK 的 XIM 模块和 `XMODIFIERS`，并提供 Fcitx XIM 要求的 UTF-8 `LC_CTYPE`；`wayland-text-v3` 设置 `QT_IM_MODULE=text-input-unstable-v3`，由应用通过 Wayland 原生协议接入输入法，不注入 GTK/X11 输入法模块。 |
 | `seccomp` | `development` | 加载开发工具使用的 seccomp 规则。 |
 | `cgroup` | `read` | 只读挂载 cgroup 信息。 |
 | `kvm` | `device` | 挂载 `/dev/kvm`。 |
@@ -81,7 +81,7 @@
 | `firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Wayland text-input-v3；也可选 GTK Fcitx 模块；`files.download`：rw 目录，`files.shared`：ro 目录 |
 | `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录，`files.shared`：ro 目录 |
 | `onlyoffice.app` | X11 | 默认选择 GPU 渲染与 Fcitx XIM；`files.import`：只读文件；`files.work`：ro/rw 目录 |
-| `peazip.app` | X11 | GPU 渲染；`files.import`：只读文件；`files.output`：rw 目录 |
+| `peazip.app` | X11 | GPU 渲染；可选 Fcitx、IBus 或 XIM 输入法；`files.import`：只读文件；`files.output`：rw 目录 |
 | `qq.app` | Wayland + XWayland、宿主网络、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Wayland text-input-v3；Pulse 音频；X11 `CLIPBOARD` 由应用专用 Rust preload bridge 接入 Wayland data-control；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
 | `steam.app`（opt-in） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 默认选择 StatusNotifier 托盘；游戏手柄；`files.library`：rw 目录 |
 | `steam.steam-run`（opt-in） | 无 | 无 |
@@ -345,12 +345,13 @@ mkSandboxedApp.electronApp {
 | `desktopApp` | `desktop-gui` |
 | `electronApp` | `desktop-gui-electron-media` |
 | `firefoxApp` | `desktop-gui-media`，并设置 Firefox 默认环境和图标处理。 |
-| `qtApp` | `desktop-gui-electron-media-xcb-qt` |
+| `qt5App` | `desktop-gui-electron-media-xcb-qt5` |
+| `qt6App` | `desktop-gui-electron-media-xcb-qt6` |
 | `webkitApp` | `desktop-gui-webkitgtk` |
 | `dotnetApp` | `desktop-gui-dotnet` |
 | `wineApp` | `desktop-gui-wine`；开启 `wine.dxvk` 时扩展 DXVK 依赖。 |
 
-`fhsBase` 可用 `mkSandboxedApp.extend` 增加包；`base` 还可用 `mkMultiFhsBase` 声明 32/64 位双架构依赖。源码格式是带类型键的 attrset：`{ deb = ...; }`、`{ tarball = ...; }`、`{ zip = ...; }`、`{ nsis = ...; }`、`{ inno = ...; }`、`{ msi = ...; }` 或 `{ custom = ...; }`。Windows 安装包会在构建期无头解包。
+`fhsBase` 可用 `mkSandboxedApp.extend` 增加包；`base` 还可用 `mkMultiFhsBase` 声明 32/64 位双架构依赖。`combine` 会传播 Qt 主版本，并拒绝把 Qt 5 与 Qt 6 基底合并；Qt 应用的自定义 `fhsBase` 必须从匹配版本的基底组合或扩展。旧的 `qtApp` 和双版本 `fhsBases.qt` / `desktop-gui-electron-media-xcb-qt` 已移除，调用方必须迁移到 `qt5App` 或 `qt6App`，以便评估时检查版本错配。源码格式是带类型键的 attrset：`{ deb = ...; }`、`{ tarball = ...; }`、`{ zip = ...; }`、`{ nsis = ...; }`、`{ inno = ...; }`、`{ msi = ...; }` 或 `{ custom = ...; }`。Windows 安装包会在构建期无头解包。
 
 常用声明字段包括：
 

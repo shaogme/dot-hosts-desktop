@@ -6,6 +6,36 @@ let
   };
   rustRuntime = import ../modules/apps/lib/rust-runtime.nix { inherit pkgs; };
   inherit (pkgs) lib;
+  fhsBasesLib = import ../modules/apps/lib/mk-sandboxed-app/fhs-bases.nix { inherit lib; };
+  mkSandboxedApp = import ../modules/apps/lib/mk-sandboxed-app { inherit pkgs; };
+  hasPkg = expected: packages: lib.any (package: toString package == toString expected) packages;
+  mixedQtBasesRejected =
+    !(builtins.tryEval (
+      builtins.deepSeq (fhsBasesLib.combine [ fhsBasesLib.fhsBases.qt5 fhsBasesLib.fhsBases.qt6 ]) true
+    )).success;
+  extendedQt5Base = fhsBasesLib.extend fhsBasesLib.fhsBases.qt5 (_: [ ]);
+  multiQt5Base = fhsBasesLib.mkMultiFhsBase {
+    label = "qt5-multi";
+    pkgsList = _: [ ];
+    multiPkgsList = _: [ ];
+    qtMajor = 5;
+  };
+  extendedMultiQt5Base = fhsBasesLib.extend multiQt5Base (_: [ ]);
+  mismatchedQtBaseRejected =
+    let
+      app = mkSandboxedApp.qt5App {
+        pname = "mismatched-qt-base";
+        version = "1.0";
+        src = {
+          custom = pkgs.hello;
+          stripRoot = false;
+        };
+        execPath = "bin/hello";
+        icons.none = true;
+        fhsBase = fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt6;
+      };
+    in
+    !(builtins.tryEval app.passthru.qtMajor).success;
   evaluate =
     settings:
     (import (pkgs.path + "/nixos/lib/eval-config.nix") {
@@ -286,7 +316,8 @@ let
     configuredData.desktop.apps.telegram-desktop.package.passthru.plans.app.run;
   configuredClashPlan = configuredData.desktop.apps.clash-verge.package.passthru.plans.app.run;
   configuredQQPlan = configuredData.desktop.apps.qq.package.passthru.plans.app.run;
-  configuredWeChatPlan = configuredData.desktop.apps.wechat.package.passthru.plans.app.run;
+  configuredWeChatPackage = configuredData.desktop.apps.wechat.package;
+  configuredWeChatPlan = configuredWeChatPackage.passthru.plans.app.run;
   configuredV2RayNPlan = configuredData.desktop.apps.v2rayn.package.passthru.plans.app.run;
   configuredSteamPlan = configuredData.desktop.apps.steam.package.passthru.plans.app.run;
   configuredWinePlan = configuredData.desktop.apps.wine.package.passthru.plans.app.run;
@@ -312,19 +343,43 @@ let
         executableName = "custom-opener";
       };
     }).desktop.apps.firefox.package.passthru.plans.app.run;
-  onlyofficeHybrid =
-    (evaluate {
+  onlyofficeHybridPackage = (evaluate {
       desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-ibus";
-    }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
-  onlyofficeXim =
-    (evaluate {
+    }).desktop.apps.onlyoffice.package;
+  onlyofficeHybrid = onlyofficeHybridPackage.passthru.plans.app.run;
+  onlyofficeIbusPackage = (evaluate {
+    desktop.apps.onlyoffice.entries.app.inputMethod = "ibus";
+  }).desktop.apps.onlyoffice.package;
+  onlyofficeIbus = onlyofficeIbusPackage.passthru.plans.app.run;
+  onlyofficeXimPackage = (evaluate {
       desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-xim";
-    }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
+    }).desktop.apps.onlyoffice.package;
+  onlyofficeXim = onlyofficeXimPackage.passthru.plans.app.run;
+  onlyofficeFcitxPackage = (evaluate {
+    desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx";
+  }).desktop.apps.onlyoffice.package;
+  peazipFcitxPackage = (evaluate {
+    desktop.apps.peazip.entries.app.inputMethod = "fcitx";
+  }).desktop.apps.peazip.package;
+  firefoxFcitxPackage = (evaluate {
+    desktop.apps.firefox.entries.app.inputMethod = "fcitx";
+  }).desktop.apps.firefox.package;
+  onlyofficeFcitx = onlyofficeFcitxPackage.passthru.plans.app.run;
+  peazipFcitx = peazipFcitxPackage.passthru.plans.app.run;
+  firefoxFcitx = firefoxFcitxPackage.passthru.plans.app.run;
   systemFonts =
     (evaluate {
       desktop.apps.onlyoffice.entries.app.fonts = "system";
     }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
 in
+assert mixedQtBasesRejected;
+assert mismatchedQtBaseRejected;
+assert extendedQt5Base.qtMajor == 5;
+assert extendedMultiQt5Base.qtMajor == 5;
+assert fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt5.qtMajor == 5;
+assert fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt6.qtMajor == 6;
+assert !(fhsBasesLib.fhsBases ? qt);
+assert !(fhsBasesLib.fhsBases ? desktop-gui-electron-media-xcb-qt);
 assert builtins.length (builtins.attrNames plans) == 16;
 assert builtins.deepSeq plans (lib.all lib.id (lib.mapAttrsToList inspect plans));
 assert proxy "v2rayn" && proxy "clash-verge";
@@ -649,6 +704,8 @@ assert configuredQQPlan.permissions.tray == "status-notifier";
 assert configuredWeChatPlan.permissions.tray == "status-notifier";
 assert configuredWeChatPlan.permissions.display == "wayland";
 assert configuredWeChatPlan.permissions.inputMethod == "wayland-text-v3";
+assert configuredWeChatPackage.passthru.qtMajor == 5;
+assert !(hasPkg pkgs.fcitx5-gtk (configuredWeChatPackage.passthru.fhsBase.pkgsList pkgs));
 assert configuredWeChatPlan.environment.QT_QPA_PLATFORM == "wayland";
 assert configuredWeChatPlan.environment.QT_IM_MODULE == "text-input-unstable-v3";
 assert !(configuredWeChatPlan.environment ? DISPLAY);
@@ -725,7 +782,31 @@ assert lib.all
     "bad\nname"
     "$HOME/file"
   ];
+assert onlyofficeFcitxPackage.passthru.qtMajor == 5;
+assert hasPkg pkgs.fcitx5-gtk (onlyofficeFcitxPackage.passthru.fhsBase.pkgsList pkgs);
+assert hasPkg pkgs.libsForQt5.fcitx5-qt (onlyofficeFcitxPackage.passthru.fhsBase.pkgsList pkgs);
+assert !(hasPkg pkgs.qt6Packages.fcitx5-qt (onlyofficeFcitxPackage.passthru.fhsBase.pkgsList pkgs));
+assert onlyofficeFcitx.environment.GTK_IM_MODULE == "fcitx";
+assert onlyofficeFcitx.environment.QT_IM_MODULE == "fcitx";
+assert onlyofficeFcitx.environment.QT_PLUGIN_PATH == "/usr/${pkgs.qt5.qtbase.qtPluginPrefix}";
+assert peazipFcitxPackage.passthru.qtMajor == 6;
+assert hasPkg pkgs.fcitx5-gtk (peazipFcitxPackage.passthru.fhsBase.pkgsList pkgs);
+assert hasPkg pkgs.qt6Packages.fcitx5-qt (peazipFcitxPackage.passthru.fhsBase.pkgsList pkgs);
+assert !(hasPkg pkgs.libsForQt5.fcitx5-qt (peazipFcitxPackage.passthru.fhsBase.pkgsList pkgs));
+assert peazipFcitx.environment.GTK_IM_MODULE == "fcitx";
+assert peazipFcitx.environment.QT_IM_MODULE == "fcitx";
+assert peazipFcitx.environment.QT_PLUGIN_PATH == "/usr/${pkgs.qt6.qtbase.qtPluginPrefix}";
+assert firefoxFcitxPackage.passthru.qtMajor == null;
+assert hasPkg pkgs.fcitx5-gtk (firefoxFcitxPackage.passthru.fhsBase.pkgsList pkgs);
+assert !(hasPkg pkgs.libsForQt5.fcitx5-qt (firefoxFcitxPackage.passthru.fhsBase.pkgsList pkgs));
+assert !(hasPkg pkgs.qt6Packages.fcitx5-qt (firefoxFcitxPackage.passthru.fhsBase.pkgsList pkgs));
+assert !(firefoxFcitx.environment ? QT_PLUGIN_PATH);
 assert onlyofficeHybrid.permissions.inputMethod == "fcitx-ibus";
+assert onlyofficeHybridPackage.passthru.qtMajor == 5;
+assert hasPkg pkgs.fcitx5-gtk (onlyofficeHybridPackage.passthru.fhsBase.pkgsList pkgs);
+assert hasPkg pkgs.ibus (onlyofficeHybridPackage.passthru.fhsBase.pkgsList pkgs);
+assert !(hasPkg pkgs.libsForQt5.fcitx5-qt (onlyofficeHybridPackage.passthru.fhsBase.pkgsList pkgs));
+assert !(hasPkg pkgs.qt6Packages.fcitx5-qt (onlyofficeHybridPackage.passthru.fhsBase.pkgsList pkgs));
 assert onlyofficeHybrid.environment.QT_IM_MODULE == "ibus";
 assert onlyofficeHybrid.environment.GTK_IM_MODULE == "fcitx";
 assert onlyofficeHybrid.environment.XMODIFIERS == "@im=fcitx";
@@ -734,7 +815,19 @@ assert lib.any (rule: rule.name.base == "org.fcitx.Fcitx5") onlyofficeHybrid.bus
 assert lib.any (
   rule: rule.name.base == "org.freedesktop.IBus"
 ) onlyofficeHybrid.busProxy.policy.calls;
+assert onlyofficeIbus.permissions.inputMethod == "ibus";
+assert hasPkg pkgs.ibus (onlyofficeIbusPackage.passthru.fhsBase.pkgsList pkgs);
+assert !(hasPkg pkgs.fcitx5-gtk (onlyofficeIbusPackage.passthru.fhsBase.pkgsList pkgs));
+assert !(hasPkg pkgs.libsForQt5.fcitx5-qt (onlyofficeIbusPackage.passthru.fhsBase.pkgsList pkgs));
+assert !(hasPkg pkgs.qt6Packages.fcitx5-qt (onlyofficeIbusPackage.passthru.fhsBase.pkgsList pkgs));
+assert onlyofficeIbus.environment.GTK_IM_MODULE == "ibus";
+assert onlyofficeIbus.environment.QT_IM_MODULE == "ibus";
+assert onlyofficeIbus.environment ? GTK_IM_MODULE_FILE;
+assert !(onlyofficeIbus.environment ? QT_PLUGIN_PATH);
 assert onlyofficeXim.permissions.inputMethod == "fcitx-xim";
+assert !(hasPkg pkgs.fcitx5-gtk (onlyofficeXimPackage.passthru.fhsBase.pkgsList pkgs));
+assert !(hasPkg pkgs.libsForQt5.fcitx5-qt (onlyofficeXimPackage.passthru.fhsBase.pkgsList pkgs));
+assert !(hasPkg pkgs.qt6Packages.fcitx5-qt (onlyofficeXimPackage.passthru.fhsBase.pkgsList pkgs));
 assert !(onlyofficeXim.environment ? QT_IM_MODULE);
 assert onlyofficeXim.environment.GTK_IM_MODULE == "xim";
 assert !(onlyofficeXim.environment ? GTK_IM_MODULE_FILE);

@@ -17,16 +17,25 @@ let
             { name = key; value = p; })
           list));
 
-  mkFhsBase = { label, pkgsList }: {
-    inherit label pkgsList;
-    _isFhsBase = true;
-  };
+  mkFhsBase = { label, pkgsList, qtMajor ? null }:
+    assert builtins.elem qtMajor [ null 5 6 ];
+    {
+      inherit label pkgsList qtMajor;
+      _isFhsBase = true;
+    };
 
   combine = bases:
-    mkFhsBase {
-      label = lib.concatStringsSep "+" (map (b: b.label) bases);
-      pkgsList = p: lib.concatMap (b: b.pkgsList p) bases;
-    };
+    let
+      qtMajors = lib.unique (lib.filter (major: major != null) (map (b: b.qtMajor or null) bases));
+    in
+    if builtins.length qtMajors > 1 then
+      throw "mkSandboxedApp: cannot combine FHS bases with different Qt major versions (${lib.concatStringsSep ", " (map toString qtMajors)})"
+    else
+      mkFhsBase {
+        label = lib.concatStringsSep "+" (map (b: b.label) bases);
+        pkgsList = p: lib.concatMap (b: b.pkgsList p) bases;
+        qtMajor = if qtMajors == [ ] then null else builtins.head qtMajors;
+      };
 
   # 增量扩展: fhsBase.extend (pkgs: [ ... ])
   extend = base: extraFn:
@@ -36,11 +45,13 @@ let
         label = "${base.label}+extra";
         pkgsList = p: base.pkgsList p ++ extraFn p;
         multiPkgsList = base.multiPkgsList;
+        qtMajor = base.qtMajor or null;
       }
     else
       mkFhsBase {
         label = "${base.label}+extra";
         pkgsList = p: base.pkgsList p ++ extraFn p;
+        qtMajor = base.qtMajor or null;
       };
 
   resolveTargetPkgs = base: p: dedupePkgs (base.pkgsList p);
@@ -140,8 +151,6 @@ let
       pkgs.qt6.qtsvg
       pkgs.qt6.qtdeclarative
     ];
-
-    qt = pkgs: qt5 pkgs ++ qt6 pkgs;
 
     webkitgtk = pkgs: [
       pkgs.webkitgtk_4_1
@@ -254,11 +263,13 @@ let
 
   b = name: pkgsList: mkFhsBase { label = name; inherit pkgsList; };
 
-  mkMultiFhsBase = { label, pkgsList, multiPkgsList }: {
-    inherit label pkgsList multiPkgsList;
-    _isFhsBase = true;
-    _isMulti = true;
-  };
+  mkMultiFhsBase = { label, pkgsList, multiPkgsList, qtMajor ? null }:
+    assert builtins.elem qtMajor [ null 5 6 ];
+    {
+      inherit label pkgsList multiPkgsList qtMajor;
+      _isFhsBase = true;
+      _isMulti = true;
+    };
 
   resolveMultiPkgs = base:
     if base ? multiPkgsList && base.multiPkgsList != null then
@@ -274,9 +285,8 @@ let
     audio = b "audio" P.audio;
     fonts = b "fonts" P.fonts;
     gtk3 = b "gtk3" P.gtk3;
-    qt5 = b "qt5" P.qt5;
-    qt6 = b "qt6" P.qt6;
-    qt = b "qt" P.qt;
+    qt5 = mkFhsBase { label = "qt5"; pkgsList = P.qt5; qtMajor = 5; };
+    qt6 = mkFhsBase { label = "qt6"; pkgsList = P.qt6; qtMajor = 6; };
     webkitgtk = b "webkitgtk" P.webkitgtk;
     dotnet = b "dotnet" P.dotnet;
     media = b "media" P.media;
@@ -289,7 +299,8 @@ let
     desktop-gui-media = combine [ desktop-gui media ];
     desktop-gui-electron = combine [ desktop-gui electron ];
     desktop-gui-electron-media = combine [ desktop-gui electron media ];
-    desktop-gui-electron-media-xcb-qt = combine [ desktop-gui electron media xcb qt ];
+    desktop-gui-electron-media-xcb-qt5 = combine [ desktop-gui electron media xcb qt5 ];
+    desktop-gui-electron-media-xcb-qt6 = combine [ desktop-gui electron media xcb qt6 ];
     desktop-gui-webkitgtk = combine [ desktop-gui webkitgtk ];
     desktop-gui-dotnet = combine [ desktop-gui dotnet ];
     desktop-gui-wine = combine [ desktop-gui wine media ];

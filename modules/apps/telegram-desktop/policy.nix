@@ -16,7 +16,7 @@
     optional.notifications = [ "notify" ];
     optional.xdgOpen = [ "host" ];
     optional.tray = [ "status-notifier" ];
-    optional.inputMethod = [ "fcitx" ];
+    optional.inputMethod = [ "fcitx" "wayland-text-v3" ];
     optional.files.download = {
       kind = "directory";
       modes = [ "rw" ];

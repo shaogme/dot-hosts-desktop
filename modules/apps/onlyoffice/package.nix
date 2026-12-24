@@ -33,7 +33,7 @@ let
     '') officeFontPackages}
   '';
 in
-mkSandboxedApp.qtApp {
+mkSandboxedApp.qt5App {
   pname = "onlyoffice";
   inherit version;
   src = { deb = mkSandboxedApp.fetchWithRetry pin; };
@@ -41,7 +41,7 @@ mkSandboxedApp.qtApp {
   runInDirectory = "opt/onlyoffice/desktopeditors";
 
   # 扩展 Qt 基底，补充多媒体编解码（GStreamer全套插件、x265、libva）、辅助功能（speechd）、XKB 配置与 udev shim
-  fhsBase = mkSandboxedApp.extend mkSandboxedApp.fhsBases.desktop-gui-electron-media-xcb-qt (pkgs: [
+  fhsBase = mkSandboxedApp.extend mkSandboxedApp.fhsBases.desktop-gui-electron-media-xcb-qt5 (pkgs: [
     pkgs.gst_all_1.gstreamer
     pkgs.gst_all_1.gst-plugins-base
     pkgs.gst_all_1.gst-plugins-good

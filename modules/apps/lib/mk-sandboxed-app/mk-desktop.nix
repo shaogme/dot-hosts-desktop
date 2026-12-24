@@ -229,6 +229,8 @@ rec {
       windowRules ? [ ],
       unpacked,
       fhs,
+      fhsBase ? null,
+      qtMajor ? null,
       plans,
     }:
     pkgs.symlinkJoin {
@@ -245,6 +247,8 @@ rec {
         inherit
           unpacked
           fhs
+          fhsBase
+          qtMajor
           windowRules
           plans
           fileManagerPlans

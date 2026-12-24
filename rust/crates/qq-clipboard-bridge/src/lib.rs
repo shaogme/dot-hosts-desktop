@@ -172,9 +172,9 @@ fn is_clipboard(display: *mut Display, selection: Atom) -> bool {
     atom != 0 && atom == selection
 }
 
-#[no_mangle]
 /// # Safety
 /// `display` must be a live Xlib display pointer supplied by the caller.
+#[no_mangle]
 pub unsafe extern "C" fn XSetSelectionOwner(
     display: *mut Display,
     selection: Atom,
@@ -196,9 +196,9 @@ pub unsafe extern "C" fn XSetSelectionOwner(
     .unwrap_or(0)
 }
 
-#[no_mangle]
 /// # Safety
 /// `display` must be a live Xlib display pointer supplied by the caller.
+#[no_mangle]
 pub unsafe extern "C" fn XGetSelectionOwner(display: *mut Display, selection: Atom) -> Window {
     catch_unwind(AssertUnwindSafe(|| {
         let Some(originals) = originals() else {
@@ -222,9 +222,9 @@ pub unsafe extern "C" fn XGetSelectionOwner(display: *mut Display, selection: At
     .unwrap_or(0)
 }
 
-#[no_mangle]
 /// # Safety
 /// `display` must be a live Xlib display pointer supplied by the caller.
+#[no_mangle]
 pub unsafe extern "C" fn XConvertSelection(
     display: *mut Display,
     selection: Atom,

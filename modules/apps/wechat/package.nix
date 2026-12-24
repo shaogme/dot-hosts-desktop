@@ -16,15 +16,17 @@ let
     userAgent = "debian APT-HTTP/1.3 (1.6.11)";
   };
 in
-mkSandboxedApp.qtApp {
+mkSandboxedApp.qt5App {
   pname = "wechat";
   inherit version;
   src = { deb = src; };
   execPath = "opt/apps/com.tencent.wechat/files/wechat";
   runInDirectory = "opt/apps/com.tencent.wechat/files";
 
-  # 扩展 Qt 基底，确保 XKB 键盘配置可用
-  fhsBase = mkSandboxedApp.extend mkSandboxedApp.fhsBases.desktop-gui-electron-media-xcb-qt (pkgs: [
+  # 固定 deb 的 wechat ELF 静态包含 Qt 5（可见 Qt5Core、QApplication、QWidget 和
+  # QT_QPA_PLATFORM 字符串），所以 DT_NEEDED 中没有动态 libQt 依赖；FHS 仍需 Qt 5
+  # 平台插件。扩展 Qt 5 基底以确保 XKB 键盘配置可用。
+  fhsBase = mkSandboxedApp.extend mkSandboxedApp.fhsBases.desktop-gui-electron-media-xcb-qt5 (pkgs: [
     pkgs.xkeyboard_config
   ]);
 

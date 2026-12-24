@@ -193,6 +193,7 @@ in
         };
     telegram-desktop = notificationImeApp (appEnabled "telegram-desktop" [ "telegram" ]) {
       tray = lib.mkDefault "status-notifier";
+      inputMethod = lib.mkDefault "wayland-text-v3";
       grants = downloadAndSharedGrants "telegram-desktop";
     };
     peazip = defaultApp (appEnabled "peazip" [ "PeaZip" ]) { };
