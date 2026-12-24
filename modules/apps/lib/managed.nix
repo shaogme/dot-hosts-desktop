@@ -487,6 +487,10 @@ let
           [ "/usr/share" ] ++ map (d: "${d}/share") (builtins.attrNames drivers)
         );
         SSL_CERT_FILE = ca;
+        MANAGED_APP_ID = id;
+        MANAGED_APP_ENTRY = entry;
+        MANAGED_APP_LOG_LEVEL = policy.logging.level;
+        MANAGED_APP_LOG_FORMAT = policy.logging.format;
       }
       // lib.optionalAttrs xdgOpen {
         GIO_USE_PORTALS = "1";
@@ -690,7 +694,7 @@ let
         ++ lib.optional (p ? tun) (device "tun" "/dev/net/tun")
         ++ lib.optional (p ? cgroup) (resource "cgroup" "kernel" "cgroup" "/sys/fs/cgroup" "ro");
       common = {
-        version = 6;
+        version = 7;
         inherit id entry domain;
         capabilities = [ ];
         descriptors = [

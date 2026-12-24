@@ -5,9 +5,11 @@ edition.workspace = true
 
 [dependencies]
 app-instance-protocol.workspace = true
+app-logging.workspace = true
 
 rustix = { workspace = true, features = ["process"] }
 thiserror.workspace = true
+tracing.workspace = true
 
 [[bin]]
 name = "app-instance-runner"

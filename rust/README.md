@@ -31,6 +31,7 @@ flowchart TD
 | Crate | 类型 | 职责 |
 | --- | --- | --- |
 | [`app-plan`](crates/app-plan) | 库 | 定义计划、挂载、授权和重复打开策略类型；解析 JSON 并检查版本、字段、路径、命令及挂载来源。 |
+| [`app-logging`](crates/app-logging) | 库 | 为 Rust 运行时提供统一 tracing subscriber、JSON Lines/text 格式、级别过滤及事件 writer。 |
 | [`app-safe-fs`](crates/app-safe-fs) | 库 | 以目录文件描述符逐段打开路径，拒绝符号链接和非规范路径；检查文件身份、owner、mode 和 mount ID；在一次授权解析中缓存等价目录树快照；解析授权目录、图形设备 sysfs 路径和 Xauthority。 |
 | [`app-transfer`](crates/app-transfer) | 库 | 将 argv 中的路径和 URI 映射到授权路径；通过文件选择器导入文件，或把私有 HOME 中的单文件显式导出到宿主 HOME。 |
 | [`app-instance-protocol`](crates/app-instance-protocol) | 库 | 定义单实例请求与 runner bridge 协议、长度前缀帧、Unix socket 和文件描述符传递。 |
@@ -40,7 +41,7 @@ flowchart TD
 | [`app-launcher`](crates/app-launcher) | 库 + 二进制 | 宿主侧总入口：协调计划、用户目录、路由组、transfer、重复打开策略、bootstrap、D-Bus proxy 和 bubblewrap 生命周期。 |
 | [`xdg-open-portal`](crates/xdg-open-portal) | 库 + 二进制 | 将 URI 交给桌面 `OpenURI` Portal；将本地常规文件或目录的文件描述符交给 `OpenFile` Portal。 |
 
-主要依赖方向如下：`app-launcher` 组合多个库；`app-sandbox`、`app-instance-host` 和 `app-transfer` 复用 `app-safe-fs` / `app-plan`；runner 只依赖协议库。`xdg-open-portal` 单独依赖 serde 与 zbus。托管 D-Bus 代理由 `modules/apps/lib/xdg-dbus-proxy.nix` 从共享 npins 固定的 shaogme 源码构建。
+主要依赖方向如下：`app-launcher` 组合多个库并以既有安全日志 writer 提供事件 sink；各库只通过 tracing 产生事件，不初始化 subscriber。`app-sandbox`、`app-instance-host` 和 `app-transfer` 复用 `app-safe-fs` / `app-plan`；runner 依赖协议库和共享日志 crate。`xdg-open-portal` 使用共享日志 crate、serde 与 zbus。托管 D-Bus 代理由 `modules/apps/lib/xdg-dbus-proxy.nix` 从共享 npins 固定的 shaogme 源码构建。
 
 ## 构建与开发检查
 
@@ -86,7 +87,7 @@ xdg-open URI|FILE [URI|FILE ...]
 
 ## 计划 JSON
 
-计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `6`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。v5 及更早版本计划会被当前 validator 拒绝。
+计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `7`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。v6 及更早版本计划会被当前 validator 拒绝。
 
 `run` 还必须提供以下策略字段（即使内容为空，也不能省略）：
 
@@ -100,7 +101,7 @@ aliasCommands, packageEnvironment, instance, seccomp, conflictGrants, logging
 
 `enabledEntryCount` 是可选的诊断元数据，记录 Nix 评估时启用的入口总数，不参与授权判断。设置 `APP_LAUNCHER_TIMING=1` 会让 launcher 在 stderr 输出单行 `managed-app-timing` 记录，包含单调时钟测得的 transfer/forward、授权解析、bootstrap 和 bubblewrap 构造/启动耗时，以及启用入口数、目录快照数和快照条目数。成功转发的请求也会输出记录，其授权和 bubblewrap 阶段耗时为零。
 
-`run.logging` 是必需对象，只有 `enabled` 和 `maxBytes` 两个字段。上限范围为 4 KiB 到 1 GiB，Nix 默认值是 16 MiB。启用时，launcher 将 stdout/stderr、诊断及 timing 记录写入 `$HOME/.local/state/managed-apps/<id>/<entry>.log`，并限制文件大小；bootstrap 阶段不含 logging 字段。日志目录权限为 0700，日志和锁文件为 0600，路径组件以目录 FD 安全打开且拒绝符号链接。
+`run.logging` 是必需对象，包含 `enabled`、`maxBytes`、`level` 和 `format`。级别为 `trace`、`debug`、`info`、`warn`、`error` 或 `off`；格式为 `json` 或 `text`。上限范围为 4 KiB 到 1 GiB，Nix 默认值是 16 MiB，默认级别和格式为 `info` / `json`。启用时，launcher 将统一 Rust 事件及应用 stdout/stderr 写入 `$HOME/.local/state/managed-apps/<id>/<entry>.log`，并限制文件大小；bootstrap 阶段不含 logging 字段。日志目录权限为 0700，日志和锁文件为 0600，路径组件以目录 FD 安全打开且拒绝符号链接。日志文件不可用时，launcher 通过 stderr 告警并继续启动应用。
 
 `conflictGrants` 按 `base`、`path`、`kind`、`mode`、`share` 和 `device` 聚合等价授权，每项以 `ids` 保存对应应用入口和 grant ID。授权解析只将明确的 `NotFound` 作为缺失冲突源；符号链接、mount boundary、设备不匹配和其它 I/O 错误都会失败并列出聚合 ID。
 

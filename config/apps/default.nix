@@ -130,6 +130,8 @@ in
 {
   # Host logs stay outside the sandbox and are not an application permission.
   desktop.appPolicy.logging.maxBytes = lib.mkDefault (16 * 1024 * 1024);
+  desktop.appPolicy.logging.level = lib.mkDefault "info";
+  desktop.appPolicy.logging.format = lib.mkDefault "json";
   desktop.appPolicy.roots.data = lib.mkDefault dataRoot;
 
   desktop.storage.paths = lib.genAttrs (map (relative: "${dataRoot}/${relative}") dataDirectories) (

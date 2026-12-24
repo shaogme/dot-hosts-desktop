@@ -3,6 +3,7 @@ use std::{
     env,
     ffi::{OsStr, OsString},
 };
+use tracing::{debug, error};
 use zbus::block_on;
 
 const USAGE: &str = "Usage: xdg-open URI|FILE [URI|FILE ...]";
@@ -28,8 +29,9 @@ impl Cli {
     pub fn run() -> i32 {
         let invocation = match Self::parse(env::args_os().skip(1)) {
             Ok(invocation) => invocation,
-            Err(error) => {
-                eprintln!("xdg-open: {error}");
+            Err(_) => {
+                error!(message = "invalid Portal opener arguments");
+                eprintln!("xdg-open: expected at least one URI or file path");
                 return 2;
             }
         };
@@ -37,10 +39,12 @@ impl Cli {
             println!("{USAGE}");
             return 0;
         };
+        let target_count = targets.len();
         match block_on(Self::open_targets(targets)) {
             Ok(()) => 0,
-            Err(error) => {
-                eprintln!("xdg-open: {error}");
+            Err(_) => {
+                error!(target_count, message = "Portal request failed");
+                eprintln!("xdg-open: unable to open target through the desktop Portal");
                 1
             }
         }
@@ -69,6 +73,10 @@ impl Cli {
     }
 
     async fn open_targets(targets: Vec<OsString>) -> Result<(), String> {
+        debug!(
+            target_count = targets.len(),
+            message = "Portal request started"
+        );
         let portal = PortalClient::connect()
             .await
             .map_err(|error| format!("cannot connect to the desktop session: {error}"))?;

@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 app-instance-host.workspace = true
+app-logging.workspace = true
 app-plan.workspace = true
 app-safe-fs.workspace = true
 app-sandbox.workspace = true
@@ -14,6 +15,7 @@ base64.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "pipe", "process", "pty", "termios"] }
 serde_json.workspace = true
 signal-hook = "0.3.18"
+tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

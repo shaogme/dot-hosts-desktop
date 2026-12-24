@@ -13,6 +13,7 @@ use std::{
     thread::sleep,
     time::{Duration, Instant},
 };
+use tracing::warn;
 
 const NIRI_TIMEOUT: Duration = Duration::from_millis(750);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(3);
@@ -243,9 +244,11 @@ impl RepeatOpenController {
     }
 
     fn diagnostic(phase: &PhasePlan, detail: &str) {
-        eprintln!(
-            "managed-app {}.{} repeat-open: {detail}; starting an independent sandbox",
-            phase.id, phase.entry
+        warn!(
+            app_id = phase.id.as_str(),
+            entry = phase.entry.as_str(),
+            reason = detail,
+            message = "repeat-open is starting an independent sandbox"
         );
     }
 }
@@ -336,16 +339,19 @@ impl ActivationGuard {
                 }
                 Ok(_) if Instant::now() < deadline => sleep(Duration::from_millis(100)),
                 Ok(_) => {
-                    eprintln!(
-                        "managed-app {}.{} repeat-open: no matching Niri window appeared before the launch wait expired",
-                        self.application_id, self.entry_name
+                    warn!(
+                        app_id = self.application_id.as_str(),
+                        entry = self.entry_name.as_str(),
+                        message = "no matching Niri window appeared before launch wait expired"
                     );
                     return;
                 }
                 Err(error) => {
-                    eprintln!(
-                        "managed-app {}.{} repeat-open: Niri window wait failed: {error}",
-                        self.application_id, self.entry_name
+                    warn!(
+                        app_id = self.application_id.as_str(),
+                        entry = self.entry_name.as_str(),
+                        error = %error,
+                        message = "Niri window wait failed"
                     );
                     return;
                 }
@@ -387,7 +393,7 @@ mod tests {
 
     fn activation_phase() -> PhasePlan {
         from_value(json!({
-            "version": 6,
+            "version": 7,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",

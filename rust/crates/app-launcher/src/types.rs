@@ -81,7 +81,15 @@ impl StartupFailure {
         &self.rule
     }
 
-    pub(super) fn message(&self) -> &str {
-        &self.message
+    pub(super) fn safe_reason(&self) -> &'static str {
+        if self.message.contains("overlapping grants after resolution") {
+            "overlapping grants after resolution"
+        } else if self.message.contains("mount boundary") {
+            "mount boundary"
+        } else if self.message.contains("conflicting grants") {
+            "conflicting grants could not be verified"
+        } else {
+            "operation failed"
+        }
     }
 }

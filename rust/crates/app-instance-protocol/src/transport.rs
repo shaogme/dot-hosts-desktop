@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 use thiserror::Error;
+use tracing::debug;
 
 #[derive(Debug, Error, Eq, PartialEq)]
 pub enum TransportError {
@@ -283,6 +284,12 @@ impl InstanceTransport {
             return Err(TransportError::Protocol(ProtocolError::DescriptorMismatch));
         }
         Self::validate_output_descriptors(output_descriptors)?;
+        debug!(
+            import_descriptors = import_descriptors.len(),
+            output_descriptors = output_descriptors.len(),
+            capture_output = invocation.capture_output,
+            message = "sending instance protocol request"
+        );
         if import_descriptors.is_empty() && output_descriptors.is_empty() {
             let mut writer = stream;
             return writer
@@ -374,6 +381,12 @@ impl InstanceTransport {
         };
         let output_descriptors = descriptors.split_off(descriptors.len() - output_count);
         Self::validate_output_descriptors(&output_descriptors)?;
+        debug!(
+            import_descriptors = descriptors.len(),
+            output_descriptors = output_descriptors.len(),
+            capture_output = invocation.capture_output,
+            message = "received instance protocol request"
+        );
         Ok(RequestMessage {
             invocation,
             import_descriptors: descriptors,

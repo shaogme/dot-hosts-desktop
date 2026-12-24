@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use thiserror::Error;
+use tracing::{debug, info, warn};
 
 #[derive(Debug, Error)]
 pub enum RunnerError {
@@ -39,11 +40,16 @@ impl Runner {
         }
         let mut bridge = LocalSocket::connect(&arguments.bridge_socket_path)
             .map_err(|error| RunnerError::Socket(error.to_string()))?;
+        info!(message = "instance bridge connected");
         LocalSocket::set_read_timeout(&bridge, timing.request_poll_interval)
             .map_err(|error| RunnerError::Socket(error.to_string()))?;
         LocalSocket::set_write_timeout(&bridge, Duration::from_secs(100))
             .map_err(|error| RunnerError::Socket(error.to_string()))?;
         let mut application = Self::spawn_primary(&arguments)?;
+        info!(
+            process_id = application.id(),
+            message = "primary application started"
+        );
         let mut forwarded = Vec::new();
         let mut application_status = None;
         let ready_at = Instant::now() + timing.startup_grace_period;
@@ -56,6 +62,11 @@ impl Runner {
             Self::reap_forwarded(&mut forwarded)?;
             if forwarded.is_empty() {
                 if let Some(status) = application_status {
+                    info!(
+                        process_id = application.id(),
+                        exit_code = status.code(),
+                        message = "primary application exited"
+                    );
                     return Ok(status);
                 }
             }
@@ -64,8 +75,13 @@ impl Runner {
                     Ok(Some(message)) => {
                         let response = Self::spawn_forwarded(message, &mut forwarded);
                         let acknowledgement = if response.is_ok() {
+                            info!(
+                                active_forwarded_processes = forwarded.len(),
+                                message = "forwarded request accepted"
+                            );
                             Acknowledgement::Accepted
                         } else {
+                            warn!(message = "forwarded request rejected");
                             Acknowledgement::Rejected
                         };
                         let _ = InstanceTransport::send_acknowledgement(&bridge, acknowledgement);
@@ -75,6 +91,7 @@ impl Runner {
                         ProtocolError::PayloadTooLarge | ProtocolError::InvalidFrame,
                     ))
                     | Err(TransportError::Closed) => {
+                        warn!(message = "instance bridge closed");
                         let _ = InstanceTransport::send_acknowledgement(
                             &bridge,
                             Acknowledgement::Rejected,
@@ -82,6 +99,7 @@ impl Runner {
                         bridge_open = false;
                     }
                     Err(TransportError::Protocol(_)) => {
+                        warn!(message = "instance request protocol rejected");
                         let _ = InstanceTransport::send_acknowledgement(
                             &bridge,
                             Acknowledgement::Rejected,
@@ -90,6 +108,7 @@ impl Runner {
                     Err(TransportError::Io(_))
                     | Err(TransportError::TruncatedDescriptors)
                     | Err(TransportError::UnsupportedAncillaryMessage) => {
+                        warn!(message = "instance bridge transport failed");
                         let _ = InstanceTransport::send_acknowledgement(
                             &bridge,
                             Acknowledgement::Rejected,
@@ -156,11 +175,14 @@ impl Runner {
     fn reap_forwarded(children: &mut Vec<Child>) -> Result<(), RunnerError> {
         let mut index = 0;
         while index < children.len() {
-            if children[index]
-                .try_wait()
-                .map_err(Self::process_error)?
-                .is_some()
-            {
+            let process_id = children[index].id();
+            let status = children[index].try_wait().map_err(Self::process_error)?;
+            if let Some(status) = status {
+                debug!(
+                    process_id,
+                    exit_code = status.code(),
+                    message = "forwarded process exited"
+                );
                 drop(children.remove(index));
             } else {
                 index += 1;

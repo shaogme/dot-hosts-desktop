@@ -23,6 +23,7 @@ use std::{
     io::{Error, ErrorKind, Result},
     os::fd::AsRawFd,
 };
+use tracing::debug;
 
 pub(super) struct BuilderState {
     arguments: Vec<OsString>,
@@ -82,6 +83,12 @@ impl BubblewrapBuilder {
             instance,
             grants: resolved_grants,
         } = request;
+        debug!(
+            phase = ?phase.phase,
+            mount_count = phase.mounts.len(),
+            import_count = imports.len(),
+            message = "building bubblewrap arguments"
+        );
         let environment = Environment::new(
             &phase,
             &inherited_environment,
@@ -143,11 +150,17 @@ impl BubblewrapBuilder {
         final_arguments.push(OsString::from("--"));
         final_arguments.extend(command);
         final_arguments.extend(arguments);
-        Ok(BubblewrapArgs {
+        let result = BubblewrapArgs {
             arguments: final_arguments,
             passed_descriptors: state.passed_descriptors,
             data_descriptors: state.data_descriptors,
-        })
+        };
+        debug!(
+            phase = ?phase.phase,
+            descriptor_count = result.passed_descriptors.len(),
+            message = "bubblewrap arguments ready"
+        );
+        Ok(result)
     }
 
     fn grant_map(
@@ -226,6 +239,16 @@ impl BubblewrapBuilder {
         let mut variables = phase.environment.clone();
         if let Some(package_environment) = &phase.package_environment {
             variables.extend(package_environment.clone());
+        }
+        for name in [
+            "MANAGED_APP_ID",
+            "MANAGED_APP_ENTRY",
+            "MANAGED_APP_LOG_LEVEL",
+            "MANAGED_APP_LOG_FORMAT",
+        ] {
+            if let Some(value) = phase.environment.get(name) {
+                variables.insert(name.to_owned(), value.clone());
+            }
         }
         for (name, value) in &variables {
             if name == "XAUTHORITY" && !environment.has_xauthority() {
@@ -842,7 +865,7 @@ mod tests {
 
     fn fixture_phase() -> PhasePlan {
         from_value(json!({
-            "version": 6,
+            "version": 7,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",

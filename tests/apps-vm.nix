@@ -206,6 +206,10 @@ let
   } { };
   portalApp = probe "clash-verge" { app.xdgOpen = "host"; } { };
   loggingDisabledProbe = probe "clash-verge" { app.logging.enable = false; } { };
+  textLoggingProbe = probe "clash-verge" {
+    app.logging.level = "debug";
+    app.logging.format = "text";
+  } { };
   firefoxLogProbe = probe "firefox" {
     app.xdgOpen = "host";
   } { };
@@ -352,7 +356,14 @@ let
         grep -Fx 'managed-app stderr probe' log-probe.stderr
         grep -F 'managed-app stdout probe' "$HOME/.local/state/managed-apps/v2rayn/app.log"
         grep -F 'managed-app stderr probe' "$HOME/.local/state/managed-apps/v2rayn/app.log"
+        grep -F '"schemaVersion":1' "$HOME/.local/state/managed-apps/v2rayn/app.log"
+        grep -F '"component":"launcher"' "$HOME/.local/state/managed-apps/v2rayn/app.log"
+        grep -F '"message":"launcher startup"' "$HOME/.local/state/managed-apps/v2rayn/app.log"
         test "$(stat -c '%a' "$HOME/.local/state/managed-apps/v2rayn/app.log")" = 600
+        ${textLoggingProbe}/bin/clash-verge log-probe >log-text.stdout 2>log-text.stderr
+        grep -F 'managed-app stdout probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"
+        grep -F 'component=launcher' "$HOME/.local/state/managed-apps/clash-verge/app.log"
+        grep -F 'message=building bubblewrap arguments' "$HOME/.local/state/managed-apps/clash-verge/app.log"
         mkdir Downloads 下载 Work Output Overlap
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
         if ! script -q -e -c '${fileManagerProbe}/bin/clash-verge-file-manager "$HOME/Yazi input/document.txt"' /dev/null >yazi-launch.log 2>&1; then
@@ -616,9 +627,10 @@ let
         fi
         APP_LAUNCHER_TIMING=1 timeout 30 ${pkgs.xdg-utils}/bin/xdg-open \
           "http://127.0.0.1:18081/$label-second" >"$label-second-open.log" 2>&1
-        grep -F 'managed-app-timing' "$label-second-open.log" | sed 's/^/forward timing: /' >&2
-        grep -F 'outcome=forwarded' "$label-second-open.log" >/dev/null
-        grep -F 'tree_scans=0 tree_entries=0' "$label-second-open.log" >/dev/null
+        grep -F '"message":"managed-app-timing"' "$label-second-open.log" | sed 's/^/forward timing: /' >&2
+        grep -F '"outcome":"forwarded"' "$label-second-open.log" >/dev/null
+        grep -F '"tree_scans":0' "$label-second-open.log" >/dev/null
+        grep -F '"tree_entries":0' "$label-second-open.log" >/dev/null
         if grep -F 'Firefox is already running, but is not responding' "$label-second-open.log"; then
           cat "$label-second-open.log"
           exit 1
@@ -735,6 +747,6 @@ pkgs.testers.nixosTest {
     machine.succeed("nft list chain inet socks_tun_bypass verify | grep -E 'counter packets [1-9]'")
     machine.succeed("mkdir -p '/home/alice/开发 工作/nested'; mount -t tmpfs tmpfs '/home/alice/开发 工作/nested'")
     result = machine.succeed("su - alice -c '${editor}/bin/vscode write' 2>&1 || true")
-    assert "mount boundary" in result
+    assert '"reason":"mount boundary"' in result
   '';
 }

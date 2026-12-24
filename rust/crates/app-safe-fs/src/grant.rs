@@ -11,6 +11,7 @@ use std::{
     collections::BTreeMap,
     io::{Error, ErrorKind, Result},
 };
+use tracing::debug;
 
 #[derive(Debug)]
 pub struct GrantTree {
@@ -200,6 +201,11 @@ impl GrantResolver {
         mounts: &[Mount],
         conflicts: &[ConflictGrant],
     ) -> Result<ResolvedGrantSet> {
+        debug!(
+            mount_count = mounts.len(),
+            conflict_count = conflicts.len(),
+            message = "resolving filesystem grants"
+        );
         let mut pinned = Vec::new();
         let mut other_own = Vec::new();
         let mut cache = GrantScanCache::default();
@@ -258,11 +264,18 @@ impl GrantResolver {
                 })?;
             }
         }
-        Ok(ResolvedGrantSet {
+        let resolved = ResolvedGrantSet {
             mounts: pinned.into_iter().collect(),
             tree_scan_count: cache.scans,
             tree_entry_count: cache.tree_entry_count,
-        })
+        };
+        debug!(
+            resolved_mount_count = resolved.mounts.len(),
+            tree_scans = resolved.tree_scan_count,
+            tree_entries = resolved.tree_entry_count,
+            message = "filesystem grants resolved"
+        );
+        Ok(resolved)
     }
 
     fn resolve_from_root(

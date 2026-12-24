@@ -22,6 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 use thiserror::Error;
+use tracing::{debug, info, warn};
 
 const FORWARD_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -88,6 +89,12 @@ pub enum ClaimOutcome {
 
 impl InstanceManager {
     pub fn claim(request: ClaimRequest) -> Result<ClaimOutcome, HostError> {
+        debug!(
+            command_elements = request.command.len(),
+            argument_count = request.arguments.len(),
+            import_count = request.import_names.len(),
+            message = "claiming singleton instance"
+        );
         if request.user_id != getuid().as_raw() {
             return Err(HostError::Io(
                 "singleton user ID does not match the current account".to_owned(),
@@ -142,6 +149,7 @@ impl InstanceManager {
                         initial_import_names: request.import_names,
                         initial_descriptors: request.descriptors,
                     })?;
+                    info!(message = "singleton primary instance claimed");
                     return Ok(ClaimOutcome::Primary {
                         manager: Box::new(manager),
                     });
@@ -158,6 +166,7 @@ impl InstanceManager {
                         &request.output_descriptors,
                         remaining.min(FORWARD_CONNECT_TIMEOUT),
                     )? {
+                        info!(message = "singleton request forwarded");
                         return Ok(ClaimOutcome::Forwarded);
                     }
                     if Instant::now() >= deadline {
@@ -508,8 +517,10 @@ impl InstanceManager {
     fn dispatch(&mut self, request: PendingRequest) {
         let result = self.dispatch_request(&request);
         let acknowledgement = if result.is_ok() {
+            debug!(message = "forwarded request acknowledged");
             Acknowledgement::Accepted
         } else {
+            warn!(message = "forwarded request rejected at host boundary");
             Acknowledgement::Rejected
         };
         let _ = InstanceTransport::send_acknowledgement(&request.connection, acknowledgement);
@@ -589,7 +600,7 @@ mod tests {
 
     fn phase() -> PhasePlan {
         from_value(json!({
-            "version": 6,
+            "version": 7,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",

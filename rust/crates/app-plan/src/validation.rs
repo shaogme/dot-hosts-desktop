@@ -9,6 +9,7 @@ use serde_json::{from_str, from_value, to_vec, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use thiserror::Error;
+use tracing::debug;
 
 const RUN_FIELDS: &[&str] = &[
     "version",
@@ -92,6 +93,10 @@ pub struct ManifestValidator;
 
 impl ManifestValidator {
     pub fn parse_json(input: &str) -> Result<Manifest, ManifestError> {
+        debug!(
+            manifest_bytes = input.len(),
+            message = "validating application plan"
+        );
         let value: Value =
             from_str(input).map_err(|error| ManifestError::Json(error.to_string()))?;
         let root = value
@@ -117,10 +122,12 @@ impl ManifestValidator {
             from_value(value).map_err(|error| ManifestError::Json(error.to_string()))?;
         Self::validate_raw(&manifest)?;
         Self::validate_repeat_open_identity(&run_value)?;
-        Ok(Manifest {
+        let manifest = Manifest {
             run: manifest.run,
             bootstrap: manifest.bootstrap,
-        })
+        };
+        debug!(message = "application plan validated");
+        Ok(manifest)
     }
 
     fn validate_raw(manifest: &RawManifest) -> Result<(), ManifestError> {
@@ -175,7 +182,7 @@ impl ManifestValidator {
     }
 
     fn validate_phase(phase: &PhasePlan, expected_kind: PhaseKind) -> Result<(), ManifestError> {
-        if phase.version != 6 {
+        if phase.version != 7 {
             return Err(ManifestError::Invalid(
                 "unsupported plan version".to_owned(),
             ));
@@ -835,7 +842,7 @@ mod tests {
     fn run_manifest() -> Value {
         json!({
             "run": {
-                "version": 6,
+                "version": 7,
                 "id": "fixture-app",
                 "entry": "app",
                 "domain": "fixture-app",
@@ -887,7 +894,7 @@ mod tests {
                 "instance": null,
                 "seccomp": null,
                 "conflictGrants": [],
-                "logging": {"enabled": true, "maxBytes": 16777216}
+                "logging": {"enabled": true, "maxBytes": 16777216, "level": "info", "format": "json"}
             }
         })
     }
@@ -1041,8 +1048,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pre_v6_plans_and_legacy_closure_file_sources() {
-        for version in [1, 2, 3, 4, 5] {
+    fn rejects_pre_v7_plans_and_legacy_closure_file_sources() {
+        for version in [1, 2, 3, 4, 5, 6] {
             let mut old_version = run_manifest();
             old_version["run"]["version"] = json!(version);
             assert!(ManifestValidator::parse_json(&old_version.to_string()).is_err());
@@ -1085,6 +1092,12 @@ mod tests {
         let mut disabled = run_manifest();
         disabled["run"]["logging"]["enabled"] = json!(false);
         ManifestValidator::parse_json(&disabled.to_string()).expect("disabled logging is valid");
+
+        for (field, value) in [("level", json!("verbose")), ("format", json!("plain"))] {
+            let mut invalid = run_manifest();
+            invalid["run"]["logging"][field] = value;
+            assert!(ManifestValidator::parse_json(&invalid.to_string()).is_err());
+        }
     }
 
     #[test]

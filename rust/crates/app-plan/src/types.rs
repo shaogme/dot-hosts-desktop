@@ -211,10 +211,30 @@ pub struct InstancePlan {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    Error,
+    Off,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    Json,
+    Text,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LoggingPlan {
     pub enabled: bool,
     pub max_bytes: u64,
+    pub level: LogLevel,
+    pub format: LogFormat,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

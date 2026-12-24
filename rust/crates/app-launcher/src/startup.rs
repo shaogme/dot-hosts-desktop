@@ -10,7 +10,11 @@ use crate::{
     types::{AccountContext, ActiveRule, PreparedArguments, StartupFailure, WrapperPaths},
 };
 use app_instance_host::{ClaimOutcome, ClaimRequest, HostLimits, InstanceManager};
-use app_plan::{ManifestValidator, Nullable, PhasePlan, RepeatOpenStrategy};
+use app_logging::{self, EventSink, LogFormat, LogLevel, LoggingConfig};
+use app_plan::{
+    LogFormat as PlanLogFormat, LogLevel as PlanLogLevel, ManifestValidator, Nullable, PhasePlan,
+    RepeatOpenStrategy,
+};
 use app_safe_fs::{FsRoot, GrantResolver, ResolvedGrantSet};
 use app_sandbox::{BubblewrapRequest, BusProxy};
 use app_transfer::PreparedImport;
@@ -30,6 +34,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use tracing::{error, info, warn};
 
 pub struct Launcher;
 
@@ -92,48 +97,24 @@ impl StartupTimings {
         }
     }
 
-    fn emit(&self, phase: &PhasePlan, outcome: &str, logger: Option<&LogWriter>) {
+    fn emit(&self, phase: &PhasePlan, outcome: &str, _logger: Option<&LogWriter>) {
         if env::var_os("APP_LAUNCHER_TIMING").is_none() {
             return;
         }
-        let enabled_entries = self
-            .enabled_entry_count
-            .map_or_else(|| "unknown".to_owned(), |count| count.to_string());
-        let record = format!(
-            "managed-app-timing app={:?} entry={:?} outcome={} enabled_entries={} \
-             tree_scans={} tree_entries={} transfer_forward_us={} authorization_us={} \
-             bootstrap_mode={} bootstrap_us={} bubblewrap_prepare_spawn_us={}",
-            phase.id,
-            phase.entry,
+        info!(
+            app_id = phase.id.as_str(),
+            entry = phase.entry.as_str(),
             outcome,
-            enabled_entries,
-            self.tree_scan_count,
-            self.tree_entry_count,
-            self.transfer_forward_micros,
-            self.authorization_micros,
-            self.bootstrap_mode,
-            self.bootstrap_micros,
-            self.bubblewrap_prepare_spawn_micros,
+            enabled_entries = self.enabled_entry_count,
+            tree_scans = self.tree_scan_count,
+            tree_entries = self.tree_entry_count,
+            transfer_forward_us = self.transfer_forward_micros,
+            authorization_us = self.authorization_micros,
+            bootstrap_mode = self.bootstrap_mode,
+            bootstrap_us = self.bootstrap_micros,
+            bubblewrap_prepare_spawn_us = self.bubblewrap_prepare_spawn_micros,
+            message = "managed-app-timing"
         );
-        if let Some(logger) = logger {
-            if let Err(error) = logger.append(record.as_bytes()) {
-                eprintln!(
-                    "managed-app {}.{} logging {}: {error}",
-                    phase.id,
-                    phase.entry,
-                    logger.path()
-                );
-            }
-            if let Err(error) = logger.append(b"\n") {
-                eprintln!(
-                    "managed-app {}.{} logging {}: {error}",
-                    phase.id,
-                    phase.entry,
-                    logger.path()
-                );
-            }
-        }
-        eprintln!("{record}");
     }
 }
 
@@ -165,13 +146,17 @@ impl Launcher {
         match Self::run_inner() {
             Ok(status) => status,
             Err(failure) => {
-                eprintln!(
-                    "managed-app {}.{} {}: {}",
-                    failure.application_id,
-                    failure.entry_name,
-                    failure.failure.rule().label(),
-                    failure.failure.message()
-                );
+                if app_logging::is_initialized() {
+                    error!(
+                        app_id = failure.application_id.as_str(),
+                        entry = failure.entry_name.as_str(),
+                        rule = failure.failure.rule().label(),
+                        reason = failure.failure.safe_reason(),
+                        message = "launcher startup failed"
+                    );
+                } else {
+                    eprintln!("managed-app launcher startup failed before logging initialized");
+                }
                 1
             }
         }
@@ -188,41 +173,62 @@ impl Launcher {
             LauncherFailure::new("unknown", "unknown", ActiveRule::new("manifest"), error)
         })?;
         let run = manifest.run();
-        let logger = if run.logging.as_ref().is_some_and(|logging| logging.enabled) {
+        let logging = run
+            .logging
+            .as_ref()
+            .ok_or_else(|| Self::failure(run, "logging", "run plan is missing logging settings"))?;
+        let mut logging_warning = None;
+        let logger = if logging.enabled {
             let account =
                 Self::account_context().map_err(|error| Self::failure(run, "account", error))?;
-            let logging = run.logging.as_ref().ok_or_else(|| {
-                Self::failure(run, "logging", "run plan is missing logging settings")
-            })?;
-            let path = format!(
-                "{}/.local/state/managed-apps/{}/{}.log",
-                account.home_path, run.id, run.entry
-            );
-            let logger = LogWriter::open(
+            match LogWriter::open(
                 &account.home_path,
                 &run.id,
                 &run.entry,
                 logging.max_bytes,
                 account.user_id,
-            )
-            .map_err(|error| {
-                eprintln!(
-                    "managed-app {}.{} logging {path}: {error}",
-                    run.id, run.entry
-                );
-                Self::failure(run, "logging", error)
-            })?;
-            logger.start().map_err(|error| {
-                eprintln!(
-                    "managed-app {}.{} logging {path}: {error}",
-                    run.id, run.entry
-                );
-                Self::failure(run, "logging", error)
-            })?;
-            Some(Arc::new(logger))
+            ) {
+                Ok(logger) => {
+                    if logger.start().is_err() {
+                        logging_warning = Some("managed log file could not be initialized");
+                    }
+                    Some(Arc::new(logger))
+                }
+                Err(_) => {
+                    logging_warning = Some("managed log file is unavailable");
+                    None
+                }
+            }
         } else {
             None
         };
+        let level = match logging.level {
+            PlanLogLevel::Trace => LogLevel::Trace,
+            PlanLogLevel::Debug => LogLevel::Debug,
+            PlanLogLevel::Info => LogLevel::Info,
+            PlanLogLevel::Warn => LogLevel::Warn,
+            PlanLogLevel::Error => LogLevel::Error,
+            PlanLogLevel::Off => LogLevel::Off,
+        };
+        let format = match logging.format {
+            PlanLogFormat::Json => LogFormat::Json,
+            PlanLogFormat::Text => LogFormat::Text,
+        };
+        let mut logging_config = LoggingConfig::new("launcher", level, format);
+        logging_config.set_app_context(run.id.clone(), run.entry.clone());
+        if let Nullable::Value(instance) = &run.instance {
+            logging_config.set_instance_key(instance.key.clone());
+        }
+        let event_sink = logger
+            .as_ref()
+            .map(|logger| Arc::clone(logger) as Arc<dyn EventSink>);
+        if app_logging::init(logging_config, event_sink).is_err() {
+            eprintln!("managed-app logging subscriber initialization failed");
+        }
+        if let Some(message) = logging_warning {
+            warn!(message = message);
+        }
+        info!(message = "launcher startup");
         let mut was_forwarded = false;
         let result = (|| {
             let mut timings = StartupTimings::new(run);
@@ -359,31 +365,14 @@ impl Launcher {
             Ok(Self::exit_code(status))
         })();
         if let Some(logger) = logger {
-            if let Err(failure) = &result {
-                let message = format!(
-                    "managed-app {}.{} {}: {}\n",
-                    failure.application_id,
-                    failure.entry_name,
-                    failure.failure.rule().label(),
-                    failure.failure.message()
-                );
-                if let Err(error) = logger.append(message.as_bytes()) {
-                    eprintln!(
-                        "managed-app {}.{} logging {}: {error}",
-                        run.id,
-                        run.entry,
-                        logger.path()
-                    );
-                }
-            }
             let status = result.as_ref().copied().unwrap_or(1);
             if !was_forwarded {
                 if let Err(error) = logger.finish(status) {
-                    eprintln!(
-                        "managed-app {}.{} logging {}: {error}",
-                        run.id,
-                        run.entry,
-                        logger.path()
+                    warn!(
+                        app_id = run.id.as_str(),
+                        entry = run.entry.as_str(),
+                        error = %error,
+                        message = "managed log final marker failed"
                     );
                 }
             }
@@ -591,9 +580,12 @@ impl Launcher {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
         if valid_key && active_key != instance.key {
-            eprintln!(
-                "managed-app {}.{} warning: forwarded to old build instance {} while active build is {}",
-                phase.id, phase.entry, instance.key, active_key
+            warn!(
+                app_id = phase.id.as_str(),
+                entry = phase.entry.as_str(),
+                instance_key = instance.key.as_str(),
+                active_key,
+                message = "forwarded to an older build instance"
             );
         }
     }

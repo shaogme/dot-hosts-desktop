@@ -7,6 +7,7 @@ edition.workspace = true
 app-instance-protocol.workspace = true
 app-plan.workspace = true
 app-safe-fs.workspace = true
+tracing.workspace = true
 
 rustix = { workspace = true, features = ["fs", "net", "process", "rand"] }
 thiserror.workspace = true

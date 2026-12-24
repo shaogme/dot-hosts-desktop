@@ -1,6 +1,7 @@
 use crate::target::OpenTarget;
 use serde::ser::{Serialize, SerializeTuple, Serializer};
 use std::{collections::HashMap, fs::File, os::fd::AsFd, path::Path, time::Duration};
+use tracing::{debug, info};
 use zbus::{
     connection::Builder,
     wire::{DynamicType, Fd, OwnedObjectPath, Signature, Variant},
@@ -52,6 +53,7 @@ pub(super) struct PortalClient {
 
 impl PortalClient {
     pub(super) async fn connect() -> ZbusResult<Self> {
+        debug!(message = "connecting to desktop Portal");
         let connection = Builder::session()
             .method_timeout(PORTAL_TIMEOUT)
             .build()
@@ -67,6 +69,7 @@ impl PortalClient {
     }
 
     async fn open_uri(&self, uri: &str) -> Result<(), String> {
+        debug!(target_kind = "uri", message = "sending OpenURI request");
         let body = PortalBody::new("", uri, "ssa{sv}");
         let reply = self
             .connection
@@ -83,10 +86,12 @@ impl PortalClient {
             .body()
             .deserialize()
             .map_err(|error| error.to_string())?;
+        info!(target_kind = "uri", message = "Portal request completed");
         Ok(())
     }
 
     async fn open_local_path(&self, path: &Path) -> Result<(), String> {
+        debug!(target_kind = "local", message = "sending OpenFile request");
         let file = File::open(path).map_err(|error| format!("cannot open local file: {error}"))?;
         let metadata = file
             .metadata()
@@ -115,6 +120,7 @@ impl PortalClient {
             .body()
             .deserialize()
             .map_err(|error| error.to_string())?;
+        info!(target_kind = "local", message = "Portal request completed");
         Ok(())
     }
 }

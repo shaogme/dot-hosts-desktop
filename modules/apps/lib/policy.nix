@@ -123,10 +123,14 @@ let
     };
   };
   maxLogBytes = types.addCheck types.int (value: value >= 4096 && value <= 1073741824);
+  logLevel = types.enum [ "trace" "debug" "info" "warn" "error" "off" ];
+  logFormat = types.enum [ "json" "text" ];
   logging = types.submodule {
     options = {
       enable = default types.bool true;
       maxBytes = nullable maxLogBytes;
+      level = nullable logLevel;
+      format = nullable logFormat;
     };
   };
   entry = types.submodule {
@@ -279,6 +283,16 @@ let
                 settings.logging.maxBytes or (16 * 1024 * 1024)
               else
                 loggingSettings.maxBytes;
+            level =
+              if (loggingSettings.level or null) == null then
+                settings.logging.level or "info"
+              else
+                loggingSettings.level;
+            format =
+              if (loggingSettings.format or null) == null then
+                settings.logging.format or "json"
+              else
+                loggingSettings.format;
           };
         in
         assert enabled || (spec.optIn && selected == { } && grants == { });
@@ -360,7 +374,11 @@ in
     }) { };
   systemOptions = {
     logging = default (types.submodule {
-      options.maxBytes = default maxLogBytes (16 * 1024 * 1024);
+      options = {
+        maxBytes = default maxLogBytes (16 * 1024 * 1024);
+        level = default logLevel "info";
+        format = default logFormat "json";
+      };
     }) { };
     gamepad = nullable (
       types.submodule {

@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn phase_without_bus_proxy_does_not_start_a_process() {
         let phase: PhasePlan = from_value(json!({
-            "version": 6,
+            "version": 7,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",

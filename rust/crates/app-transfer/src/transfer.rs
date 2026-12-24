@@ -17,6 +17,7 @@ use std::{
     io::{Error, ErrorKind, Result},
     process::{Command, Stdio},
 };
+use tracing::debug;
 
 #[derive(Debug)]
 pub struct PreparedImport {
@@ -120,6 +121,7 @@ impl TransferService {
         target_name: &str,
         descriptor_index: usize,
     ) -> Result<PreparedImport> {
+        debug!(message = "preparing granted file import");
         Self::require_allowed(phase, &TransferPurpose::Import)?;
         let source_path = Self::validate_absolute_import_path(source_path)?;
         let name = Self::validate_target_name(target_name)?;

@@ -7,6 +7,7 @@ use std::{
     process::{self, ExitStatus},
     time::Duration,
 };
+use tracing::error;
 
 struct ParsedArguments {
     socket_path: String,
@@ -59,8 +60,8 @@ impl Cli {
         let timing = Self::runner_timing();
         match Runner::serve(parsed.runner_arguments(), timing) {
             Ok(status) => process::exit(Self::exit_code(status)),
-            Err(error) => {
-                eprintln!("{error}");
+            Err(_) => {
+                error!(message = "instance runner failed");
                 process::exit(1);
             }
         }

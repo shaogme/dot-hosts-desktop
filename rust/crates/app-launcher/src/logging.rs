@@ -1,3 +1,4 @@
+use app_logging::{init_from_env, EventSink};
 use app_safe_fs::{FsRoot, PathExpectation, WalkOptions};
 use rustix::{
     event::{poll, PollFd, PollFlags, Timespec},
@@ -31,6 +32,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{SystemTime, UNIX_EPOCH},
 };
+use tracing::{error, warn};
 
 const TRUNCATION_MARKER: &[u8] = b"[managed-app log truncated: older output removed]\n";
 
@@ -122,13 +124,6 @@ impl LogWriter {
         Ok(writer)
     }
 
-    pub fn path(&self) -> String {
-        format!(
-            "~/.local/state/managed-apps/{}/{}",
-            self.application_id, self.file_name
-        )
-    }
-
     pub fn start(&self) -> Result<()> {
         self.append_mark("start", "")
     }
@@ -147,6 +142,38 @@ impl LogWriter {
             .map_err(|_| Error::other("log writer lock was poisoned"))?;
         flock(&self.lock, FlockOperation::LockExclusive)?;
         let result = self.append_locked(bytes);
+        let unlock_result = flock(&self.lock, FlockOperation::Unlock);
+        result.and(unlock_result.map_err(Error::from))
+    }
+
+    fn append_event(&self, bytes: &[u8]) -> Result<()> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let _guard = self
+            .local_lock
+            .lock()
+            .map_err(|_| Error::other("log writer lock was poisoned"))?;
+        flock(&self.lock, FlockOperation::LockExclusive)?;
+        let result = (|| {
+            let descriptor = self.open_log(getuid_raw())?;
+            let mut file = File::from(descriptor);
+            let length = file.seek(SeekFrom::End(0))?;
+            let mut event = Vec::with_capacity(bytes.len().saturating_add(2));
+            if length > 0 {
+                file.seek(SeekFrom::End(-1))?;
+                let mut last_byte = [0_u8; 1];
+                file.read_exact(&mut last_byte)?;
+                if last_byte[0] != b'\n' {
+                    event.push(b'\n');
+                }
+            }
+            event.extend_from_slice(bytes);
+            if !event.ends_with(b"\n") {
+                event.push(b'\n');
+            }
+            self.append_locked(&event)
+        })();
         let unlock_result = flock(&self.lock, FlockOperation::Unlock);
         result.and(unlock_result.map_err(Error::from))
     }
@@ -284,6 +311,12 @@ impl LogWriter {
     }
 }
 
+impl EventSink for LogWriter {
+    fn append(&self, bytes: &[u8]) -> Result<()> {
+        LogWriter::append_event(self, bytes)
+    }
+}
+
 impl RelaySignals {
     fn register() -> Result<Self> {
         let signals = [
@@ -374,7 +407,7 @@ impl TerminalRelay {
         signals: RelaySignals,
     ) {
         let Some(process_group) = Pid::from_raw(process_id as i32) else {
-            eprintln!("managed-app logging: invalid bubblewrap process ID");
+            error!(message = "invalid bubblewrap process ID for PTY relay");
             return;
         };
         let mut master = File::from(master_descriptor);
@@ -418,7 +451,7 @@ impl TerminalRelay {
                     Ok(_) => (descriptors[0].revents(), descriptors[1].revents()),
                     Err(error) if error == Errno::INTR => continue,
                     Err(error) => {
-                        eprintln!("managed-app logging: PTY poll failed: {error}");
+                        error!(error = %error, message = "PTY relay poll failed");
                         break;
                     }
                 }
@@ -432,11 +465,11 @@ impl TerminalRelay {
                     Ok(count) => {
                         if let Err(error) = writer.append(&buffer[..count]) {
                             if !reported_log_error {
-                                eprintln!(
-                                    "managed-app {}.{} logging {}: {error}",
-                                    writer.application_id,
-                                    writer.entry_name,
-                                    writer.path()
+                                warn!(
+                                    app_id = writer.application_id.as_str(),
+                                    entry = writer.entry_name.as_str(),
+                                    error = %error,
+                                    message = "managed log write failed"
                                 );
                                 reported_log_error = true;
                             }
@@ -445,9 +478,7 @@ impl TerminalRelay {
                             if let Err(error) = output.lock().write_all(&buffer[..count]) {
                                 output_open = false;
                                 if error.kind() != ErrorKind::BrokenPipe {
-                                    eprintln!(
-                                        "managed-app logging: failed forwarding terminal output: {error}"
-                                    );
+                                    warn!(error = %error, message = "terminal output forwarding failed");
                                 }
                             }
                         }
@@ -455,7 +486,7 @@ impl TerminalRelay {
                     Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                     Err(error) if error.raw_os_error() == Some(5) => break,
                     Err(error) => {
-                        eprintln!("managed-app logging: PTY read failed: {error}");
+                        error!(error = %error, message = "PTY relay read failed");
                         break;
                     }
                 }
@@ -467,14 +498,14 @@ impl TerminalRelay {
                     Ok(count) => {
                         if let Err(error) = master.write_all(&buffer[..count]) {
                             if error.raw_os_error() != Some(5) {
-                                eprintln!("managed-app logging: PTY input failed: {error}");
+                                warn!(error = %error, message = "PTY input forwarding failed");
                             }
                             input_open = false;
                         }
                     }
                     Err(error) if error.kind() == ErrorKind::Interrupted => {}
                     Err(error) => {
-                        eprintln!("managed-app logging: terminal input failed: {error}");
+                        warn!(error = %error, message = "terminal input read failed");
                         input_open = false;
                     }
                 }
@@ -617,10 +648,13 @@ impl OutputRelay {
     }
 
     pub fn run_private(arguments: &[OsString]) -> i32 {
+        if let Err(error) = init_from_env("launcher-log-relay") {
+            eprintln!("managed-app log relay logging initialization failed: {error}");
+        }
         match Self::run_private_inner(arguments) {
             Ok(()) => 0,
-            Err(error) => {
-                eprintln!("managed-app log relay: {error}");
+            Err(_) => {
+                error!(message = "managed-app log relay failed");
                 1
             }
         }
@@ -716,7 +750,7 @@ impl OutputRelay {
     pub fn wait(self) {
         for thread in self.threads {
             if thread.join().is_err() {
-                eprintln!("managed-app logging: output relay thread panicked");
+                error!(message = "application output relay thread panicked");
             }
         }
     }
@@ -733,11 +767,11 @@ impl OutputRelay {
                         && context.wrote_output.load(Ordering::Acquire)
                     {
                         if let Err(error) = context.writer.finish(0) {
-                            eprintln!(
-                                "managed-app {}.{} logging {}: {error}",
-                                context.writer.application_id,
-                                context.writer.entry_name,
-                                context.writer.path()
+                            warn!(
+                                app_id = context.writer.application_id.as_str(),
+                                entry = context.writer.entry_name.as_str(),
+                                error = %error,
+                                message = "managed log final marker failed"
                             );
                         }
                     }
@@ -746,18 +780,18 @@ impl OutputRelay {
                 Ok(count) => count,
                 Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                 Err(error) => {
-                    eprintln!("managed-app logging: failed reading application output: {error}");
+                    warn!(error = %error, message = "application output read failed");
                     return;
                 }
             };
             context.wrote_output.store(true, Ordering::Release);
             if let Err(error) = context.writer.append(&buffer[..count]) {
                 if !reported_log_error {
-                    eprintln!(
-                        "managed-app {}.{} logging {}: {error}",
-                        context.writer.application_id,
-                        context.writer.entry_name,
-                        context.writer.path()
+                    warn!(
+                        app_id = context.writer.application_id.as_str(),
+                        entry = context.writer.entry_name.as_str(),
+                        error = %error,
+                        message = "managed log write failed"
                     );
                     reported_log_error = true;
                 }
@@ -772,9 +806,7 @@ impl OutputRelay {
                     if error.kind() == ErrorKind::BrokenPipe {
                         output_available = false;
                     } else {
-                        eprintln!(
-                            "managed-app logging: failed forwarding application output: {error}"
-                        );
+                        warn!(error = %error, message = "application output forwarding failed");
                         output_available = false;
                     }
                 }
@@ -839,6 +871,37 @@ mod tests {
         let directory = metadata(home.join(".local/state/managed-apps/fixture-app"))
             .expect("log directory metadata");
         assert_eq!(directory.permissions().mode() & 0o777, 0o700);
+        remove_dir_all(home).expect("remove temporary HOME");
+    }
+
+    #[test]
+    fn native_events_start_and_end_on_log_line_boundaries() {
+        let home = temporary_home();
+        let logger = LogWriter::open(
+            home.to_string_lossy().as_ref(),
+            "fixture-app",
+            "app",
+            4096,
+            getuid().as_raw(),
+        )
+        .expect("open managed app log");
+        logger.append(b"raw output").expect("append raw output");
+        logger
+            .append_event(b"{\"message\":\"native event\"}")
+            .expect("append native event");
+        logger
+            .append(b"next app output")
+            .expect("append raw output");
+        logger
+            .append_event(b"{\"message\":\"second event\"}\n")
+            .expect("append second native event");
+
+        let bytes = read(home.join(".local/state/managed-apps/fixture-app/app.log"))
+            .expect("read managed app log");
+        assert_eq!(
+            bytes,
+            b"raw output\n{\"message\":\"native event\"}\nnext app output\n{\"message\":\"second event\"}\n"
+        );
         remove_dir_all(home).expect("remove temporary HOME");
     }
 
