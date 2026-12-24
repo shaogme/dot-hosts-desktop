@@ -165,7 +165,7 @@ in
           inputMethod = lib.mkDefault "wayland-text-v3";
           grants = downloadAndSharedGrants "wechat";
         };
-    qq = notificationImeApp (appEnabled "qq" [ "linuxqq" ]) {
+    qq = notificationWaylandImeApp (appEnabled "qq" [ "linuxqq" ]) {
       tray = lib.mkDefault "status-notifier";
       grants = downloadAndSharedGrants "qq";
     };

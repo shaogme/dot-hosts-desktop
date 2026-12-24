@@ -9,6 +9,7 @@ pub(super) struct Environment<'a> {
     uid: String,
     display: String,
     display_number: String,
+    optional_x11: bool,
     xauthority: Option<XauthorityRecord>,
 }
 
@@ -20,18 +21,24 @@ impl<'a> Environment<'a> {
         home_path: &str,
         runtime_directory: String,
     ) -> Result<Self> {
-        let display = Self::inherited_value(inherited, "DISPLAY").unwrap_or_default();
-        let display_number = if phase.permissions.as_ref().is_some_and(|permissions| {
-            permissions
-                .get("display")
-                .is_some_and(|value| value == "x11")
-        }) {
-            Self::parse_display_number(display)?
+        let inherited_display = Self::inherited_value(inherited, "DISPLAY").unwrap_or_default();
+        let display_mode = phase
+            .permissions
+            .as_ref()
+            .and_then(|permissions| permissions.get("display"))
+            .map(String::as_str);
+        let display_number = Self::display_number(display_mode, inherited_display)?;
+        let display = if display_mode == Some("wayland-x11") && display_number.is_empty() {
+            ""
         } else {
-            String::new()
+            inherited_display
         };
         let xauthority = if display_number.is_empty() {
             None
+        } else if display_mode == Some("wayland-x11") {
+            Self::read_xauthority(inherited, user_id, home_path, &display_number)
+                .ok()
+                .flatten()
         } else {
             Self::read_xauthority(inherited, user_id, home_path, &display_number)?
         };
@@ -41,6 +48,7 @@ impl<'a> Environment<'a> {
             uid: user_id.to_string(),
             display: display.to_owned(),
             display_number,
+            optional_x11: display_mode == Some("wayland-x11"),
             xauthority,
         })
     }
@@ -55,6 +63,14 @@ impl<'a> Environment<'a> {
 
     pub(super) fn has_xauthority(&self) -> bool {
         self.xauthority.is_some()
+    }
+
+    pub(super) fn has_x11_display(&self) -> bool {
+        !self.display_number.is_empty()
+    }
+
+    pub(super) fn x11_is_optional(&self) -> bool {
+        self.optional_x11
     }
 
     pub(super) fn xauthority(&self) -> Option<&XauthorityRecord> {
@@ -96,6 +112,15 @@ impl<'a> Environment<'a> {
         Ok(number.to_owned())
     }
 
+    fn display_number(mode: Option<&str>, display: &str) -> Result<String> {
+        match mode {
+            Some("x11") => Self::parse_display_number(display),
+            Some("wayland-x11") if display.is_empty() => Ok(String::new()),
+            Some("wayland-x11") => Ok(Self::parse_display_number(display).unwrap_or_default()),
+            _ => Ok(String::new()),
+        }
+    }
+
     fn read_xauthority(
         inherited: &[(String, String)],
         user_id: u32,
@@ -127,5 +152,42 @@ impl<'a> Environment<'a> {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Environment;
+
+    #[test]
+    fn hybrid_display_parses_the_x11_number() {
+        assert_eq!(
+            Environment::display_number(Some("wayland-x11"), ":88.1").unwrap(),
+            "88"
+        );
+    }
+
+    #[test]
+    fn pure_wayland_does_not_require_an_x11_display() {
+        assert_eq!(
+            Environment::display_number(Some("wayland"), "").unwrap(),
+            ""
+        );
+        assert_eq!(Environment::display_number(None, "").unwrap(), "");
+    }
+
+    #[test]
+    fn remote_and_malformed_x11_display_names_are_rejected() {
+        assert!(Environment::parse_display_number("host:88").is_err());
+        assert!(Environment::parse_display_number(":bad").is_err());
+        assert!(Environment::display_number(Some("x11"), "").is_err());
+        assert_eq!(
+            Environment::display_number(Some("wayland-x11"), "").unwrap(),
+            ""
+        );
+        assert_eq!(
+            Environment::display_number(Some("wayland-x11"), "host:88").unwrap(),
+            ""
+        );
     }
 }

@@ -30,6 +30,7 @@ let
       fhsBase,
       extraPkgs ? null,
       env ? { },
+      preloadLibraries ? [ ],
       preRunHooks ? [ ],
       runInDirectory ? null,
       fhsExtraCommands ? [ ],
@@ -61,7 +62,10 @@ let
           ;
       };
 
-      staticEnv = typesLib.normalizeEnv { inherit env; };
+      normalizedPreloadLibraries = typesLib.normalizePreloadLibraries { inherit preloadLibraries; };
+      staticEnv = typesLib.normalizeEnv { inherit env; } // lib.optionalAttrs (normalizedPreloadLibraries != [ ]) {
+        LD_PRELOAD = lib.concatStringsSep ":" normalizedPreloadLibraries;
+      };
 
       launcher =
         if isWine then
@@ -92,7 +96,8 @@ let
         else
           launcherLib.mkLauncherEnv {
             pname = "${pname}-desktop";
-            inherit unpacked env;
+            inherit unpacked;
+            env = staticEnv;
             execPath = desktopExecPath;
             preRunHooks = desktopPreRunHooks;
             inherit runInDirectory;
@@ -171,8 +176,8 @@ let
           lib
           settings
           fhs
-          env
           ;
+        env = staticEnv;
         id = pname;
         command =
           entry:
@@ -266,6 +271,7 @@ let
       // args
       // {
         env = (defaults.env or { }) // (args.env or { });
+        preloadLibraries = (defaults.preloadLibraries or [ ]) ++ (args.preloadLibraries or [ ]);
         extraPkgs = mergeExtraPkgs (defaults.extraPkgs or null) (args.extraPkgs or null);
         fhsExtraCommands = (defaults.fhsExtraCommands or [ ]) ++ (args.fhsExtraCommands or [ ]);
         preRunHooks = (defaults.preRunHooks or [ ]) ++ (args.preRunHooks or [ ]);

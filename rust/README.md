@@ -34,6 +34,7 @@ flowchart TD
 | [`app-logging`](crates/app-logging) | 库 | 为 Rust 运行时提供统一 tracing subscriber、JSON Lines/text 格式、级别过滤及事件 writer。 |
 | [`app-safe-fs`](crates/app-safe-fs) | 库 | 以目录文件描述符逐段打开路径，拒绝符号链接和非规范路径；检查文件身份、owner、mode 和 mount ID；在一次授权解析中缓存等价目录树快照；解析授权目录、图形设备 sysfs 路径和 Xauthority。 |
 | [`app-transfer`](crates/app-transfer) | 库 | 将 argv 中的路径和 URI 映射到授权路径；通过文件选择器导入文件，或把私有 HOME 中的单文件显式导出到宿主 HOME。 |
+| [`qq-clipboard-bridge`](crates/qq-clipboard-bridge) | `cdylib` + 库 | 通过 Xlib selection hooks 和 Wayland data-control 在 QQ 的 XWayland clipboard 调用与 Wayland 剪贴板之间传递受限大小的数据。 |
 | [`app-instance-protocol`](crates/app-instance-protocol) | 库 | 定义单实例请求与 runner bridge 协议、长度前缀帧、Unix socket 和文件描述符传递。 |
 | [`app-instance-host`](crates/app-instance-host) | 库 | 管理每用户实例目录、锁、请求/bridge socket、请求校验、导入 inbox 和运行期间的 Nix GC roots；将获准的请求转发给 runner。 |
 | [`app-instance-runner`](crates/app-instance-runner) | 库 + 二进制 | 在沙箱内启动主应用，接收并启动转发命令，回收子进程，并在主应用和转发进程结束后返回主应用状态。 |

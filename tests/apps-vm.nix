@@ -58,18 +58,9 @@ let
     fi
     exit 2
   '';
-  probe =
-    id: entries: extraSettings:
+  buildProbe =
+    id: settings: package:
     let
-      settings = {
-        inherit entries;
-        bypassGid = 1992;
-        niriPackage = niriMock;
-        roots.disk = "/mnt/disk";
-        devices.disk = "254:99";
-      }
-      // extraSettings;
-      package = import (../modules/apps + "/${id}/package.nix") { inherit pkgs settings; };
       test = pkgs.writeShellScript "${id}-probe" ''
         set -eu
         export FC_LIST=${pkgs.fontconfig}/bin/fc-list
@@ -144,6 +135,20 @@ let
       cwd = "/home/app";
       chooser = hostChooser;
     }).launcher;
+  probe =
+    id: entries: extraSettings:
+    let
+      settings = {
+        inherit entries;
+        bypassGid = 1992;
+        niriPackage = niriMock;
+        roots.disk = "/mnt/disk";
+        devices.disk = "254:99";
+      }
+      // extraSettings;
+      package = import (../modules/apps + "/${id}/package.nix") { inherit pkgs settings; };
+    in
+    buildProbe id settings package;
   backendProbe = pkgs.writeShellScriptBin "fm-probe" ''
     set -eu
     test -t 0 && test -t 1 && test -t 2
@@ -370,9 +375,25 @@ let
           };
         };
       };
-  wechatWayland = probe "wechat" {
-    app.inputMethod = "wayland-text-v3";
-  } { };
+  wechatWaylandSettings = {
+    entries.app.inputMethod = "wayland-text-v3";
+    bypassGid = 1992;
+    niriPackage = niriMock;
+    roots.disk = "/mnt/disk";
+    devices.disk = "254:99";
+  };
+  wechatPackage = import ../modules/apps/wechat/package.nix {
+    inherit pkgs;
+    settings = wechatWaylandSettings;
+  };
+  wechatWayland = buildProbe "wechat" wechatWaylandSettings wechatPackage;
+  qqWaylandX11 = buildProbe "qq" {
+    entries.app.inputMethod = "wayland-text-v3";
+    bypassGid = 1992;
+    niriPackage = niriMock;
+    roots.disk = "/mnt/disk";
+    devices.disk = "254:99";
+  } { fhs = wechatPackage.fhs; };
   wineTrayProbePython = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.xlib ]);
   overlapping =
     probe "clash-verge"
@@ -423,6 +444,7 @@ let
         test -n "$wayland_socket" || { cat sway.log; ps -u "$(id -u)" -o pid,args; exit 1; }
         export WAYLAND_DISPLAY="''${wayland_socket##*/}"
         ${wechatWayland}/bin/wechat wayland
+        ${qqWaylandX11}/bin/qq wayland-x11
         ${loggingDisabledProbe}/bin/clash-verge log-probe >log-disabled.stdout 2>log-disabled.stderr
         grep -Fx 'managed-app stdout probe' log-disabled.stdout
         grep -Fx 'managed-app stderr probe' log-disabled.stderr
@@ -841,6 +863,7 @@ pkgs.testers.nixosTest {
       office
       downloads
       wechatWayland
+      qqWaylandX11
       overlapping
       fileManagerProbe
       portalFileManagerProbe

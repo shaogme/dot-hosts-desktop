@@ -620,7 +620,7 @@ let
       // {
         FONTCONFIG_FILE = toString fonts;
       }
-      // lib.optionalAttrs (display == "wayland") {
+      // lib.optionalAttrs (builtins.elem display [ "wayland" "wayland-x11" ]) {
         WAYLAND_DISPLAY = "wayland-0";
         XDG_SESSION_TYPE = "wayland";
         GDK_BACKEND = "wayland";
@@ -628,10 +628,12 @@ let
         ELECTRON_OZONE_PLATFORM_HINT = "wayland";
         NIXOS_OZONE_WL = "1";
       }
-      // lib.optionalAttrs (display == "x11") {
+      // lib.optionalAttrs (builtins.elem display [ "x11" "wayland-x11" ]) {
         DISPLAY = "@display@";
-        XDG_SESSION_TYPE = "x11";
         XAUTHORITY = "${runtime}/Xauthority";
+      }
+      // lib.optionalAttrs (display == "x11") {
+        XDG_SESSION_TYPE = "x11";
         GDK_BACKEND = "x11";
         QT_QPA_PLATFORM = "xcb";
       }
@@ -774,10 +776,10 @@ let
             "resolv.conf"
           ]
         )
-        ++ lib.optional (display == "wayland") (
+        ++ lib.optional (builtins.elem display [ "wayland" "wayland-x11" ]) (
           resource "display" "socket" "wayland" "${runtime}/wayland-0" "ro"
         )
-        ++ lib.optionals (display == "x11") [
+        ++ lib.optionals (builtins.elem display [ "x11" "wayland-x11" ]) [
           (resource "display" "socket" "x11" "/tmp/.X11-unix/X@number@" "ro")
           (resource "display" "generated" "xauth" "${runtime}/Xauthority" "ro")
         ]

@@ -87,6 +87,20 @@ rec {
     else
       env;
 
+  normalizePreloadLibraries = { preloadLibraries ? [ ] }:
+    if !(builtins.isList preloadLibraries) then
+      throw "mkSandboxedApp: preloadLibraries 必须为列表"
+    else if lib.any (
+      path:
+      !(builtins.isString path)
+      || !(lib.hasPrefix "${builtins.storeDir}/" path)
+      || !(lib.hasSuffix ".so" path)
+      || builtins.match ".*[[:cntrl:]:].*" path != null
+    ) preloadLibraries then
+      throw "mkSandboxedApp: preloadLibraries 只能包含 Nix store 中的共享库路径"
+    else
+      lib.unique preloadLibraries;
+
   # ── Hooks (仅静态 string 列表, 无函数动态分发) ──
   # preRunHooks: [string], runInDirectory: null | string (静态, 相对路径按 unpacked 解析)
   # 返回: { preRunLines; runDir; }

@@ -10,6 +10,7 @@ members = [
     "crates/app-launcher",
     "crates/app-logging",
     "crates/xdg-open-portal",
+    "crates/qq-clipboard-bridge",
 ]
 resolver = "2"
 
@@ -27,11 +28,16 @@ app-sandbox = { path = "crates/app-sandbox" }
 app-transfer = { path = "crates/app-transfer" }
 
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
-rustix = { version = "1.1.7", default-features = false, features = ["std"] }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "pipe"] }
 serde = { version = "1.0.230", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
 sha2 = { version = "0.11.3", default-features = false }
 thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["fmt", "registry"] }
+libc = "0.2.180"
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+x11rb = { version = "0.14.0", default-features = false }
 zbus = { version = "6.8.0", default-features = false, features = ["default-rt"] }

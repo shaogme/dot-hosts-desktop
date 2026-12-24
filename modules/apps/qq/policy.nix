@@ -5,7 +5,7 @@
     optional.fileChooser = [ "desktop" ];
     reasons.fileChooser = "向桌面文件选择器请求单项文档授权";
     repeatOpen.strategy = "reuse-sandbox";
-    required.display = "x11";
+    required.display = "wayland-x11";
     required.nested = "user";
     reasons.nested = "Electron 渲染进程的 Chromium 沙箱需要嵌套用户命名空间";
     required.network = "host";
@@ -15,7 +15,7 @@
     optional.notifications = [ "notify" ];
     optional.xdgOpen = [ "host" ];
     optional.tray = [ "status-notifier" ];
-    optional.inputMethod = [ "fcitx" ];
+    optional.inputMethod = [ "wayland-text-v3" ];
     optional.files.download = {
       kind = "directory";
       modes = [ "rw" ];
@@ -32,7 +32,7 @@
       kind = "directory";
       modes = [ "rw" ];
     };
-    reasons."display" = "XWayland 图形界面与 QQ X11 剪贴板";
+    reasons."display" = "原生 Wayland 图形界面和 X11 剪贴板辅助连接";
     reasons."network" = "连接远程服务或下载依赖";
     reasons."graphics" = "GPU 加速界面渲染";
     reasons."fonts" = "读取系统统一字体包以渲染界面";
@@ -40,7 +40,7 @@
     reasons."notifications" = "发送消息通知";
     reasons."xdgOpen" = "调用宿主机默认应用或其他桌面应用";
     reasons.tray = "通过会话总线向桌面托盘注册 StatusNotifierItem";
-    reasons."inputMethod" = "中文输入上下文";
+    reasons."inputMethod" = "Wayland text-input-v3 中文输入上下文";
     reasons."files.download" = "独立下载目录";
     reasons."files.shared" = "读取待上传或发送的共享文件";
     reasons."files.import" = "读取指定文件";

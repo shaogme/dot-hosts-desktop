@@ -47,6 +47,26 @@ if action == "wayland":
     assert socket_path.is_socket()
     with socket.socket(socket.AF_UNIX) as wayland:
         wayland.connect(str(socket_path))
+elif action == "wayland-x11":
+    assert os.environ["XDG_SESSION_TYPE"] == "wayland"
+    assert os.environ["WAYLAND_DISPLAY"] == "wayland-0"
+    assert os.environ["DISPLAY"] == ":88"
+    assert os.environ["GDK_BACKEND"] == "wayland"
+    assert os.environ["QT_QPA_PLATFORM"] == "wayland"
+    assert os.environ["ELECTRON_OZONE_PLATFORM_HINT"] == "wayland"
+    assert os.environ["QT_IM_MODULE"] == "text-input-unstable-v3"
+    assert "GTK_IM_MODULE" not in os.environ
+    wayland_path = Path("/run/user/1234/wayland-0")
+    x11_path = Path("/tmp/.X11-unix/X88")
+    authority_path = Path(os.environ["XAUTHORITY"])
+    assert wayland_path.is_socket() and x11_path.is_socket()
+    assert authority_path.is_file() and authority_path.stat().st_size > 0
+    assert "/run/user/1234/wayland-0" in mount_targets
+    assert "/tmp/.X11-unix/X88" in mount_targets
+    with socket.socket(socket.AF_UNIX) as wayland:
+        wayland.connect(str(wayland_path))
+    with socket.socket(socket.AF_UNIX) as x11:
+        x11.connect(str(x11_path))
 elif action == "office":
     listed_fonts = subprocess.run(
         [os.environ["FC_LIST"], "--format=%{file}\n"],

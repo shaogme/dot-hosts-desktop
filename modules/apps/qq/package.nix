@@ -17,6 +17,7 @@ let
     in
     if match != null then builtins.elemAt match 1
     else throw "qq: Could not parse version from URL: ${pin.url}";
+  clipboardBridge = import ./bridge.nix { inherit pkgs; };
 in
 mkSandboxedApp.electronApp {
   pname = "qq";
@@ -25,18 +26,26 @@ mkSandboxedApp.electronApp {
   execPath = "opt/QQ/qq";
   runInDirectory = "opt/QQ";
 
-  fhsBase = mkSandboxedApp.extend mkSandboxedApp.fhsBases.desktop-gui-electron-media (pkgs: with pkgs; [
-    libuuid
-    libgcrypt
-    libxft
-    gnutls
-    nettle
-    gmp
-  ]);
+  fhsBase = mkSandboxedApp.extend mkSandboxedApp.fhsBases.desktop-gui-electron-media (
+    pkgs: with pkgs; [
+      libuuid
+      libgcrypt
+      libxft
+      gnutls
+      nettle
+      gmp
+      clipboardBridge
+    ]
+  );
 
+  preloadLibraries = [ "${clipboardBridge}/lib/libqq_clipboard_bridge.so" ];
+
+  env = {
+    QQ_WAYLAND_CLIPBOARD_BRIDGE = "1";
+  };
 
   preRunHooks = [
-    ''set -- --ozone-platform=x11 "$@"''
+    ''set -- --ozone-platform=wayland "$@"''
     ''mkdir -p "$HOME/.config/QQ"''
     ''rm -rf "$HOME/.config/QQ/crash_files"/* 2>/dev/null || true''
   ];

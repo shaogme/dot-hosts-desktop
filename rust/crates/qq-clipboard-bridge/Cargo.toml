@@ -1,0 +1,16 @@
+[package]
+name = "qq-clipboard-bridge"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "qq_clipboard_bridge"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libc.workspace = true
+rustix.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+wayland-protocols-wlr.workspace = true
+x11rb.workspace = true

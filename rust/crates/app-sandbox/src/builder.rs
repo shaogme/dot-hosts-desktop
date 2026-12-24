@@ -547,6 +547,7 @@ impl BubblewrapBuilder {
                 }
             }
             "pulse" => format!("{}/pulse/native", environment.runtime_directory()),
+            "x11" if !environment.has_x11_display() => return Ok(()),
             "x11" => target.to_owned(),
             "proxy" => proxy_socket
                 .ok_or_else(|| Error::new(ErrorKind::NotFound, "bus proxy socket is unavailable"))?
@@ -558,7 +559,17 @@ impl BubblewrapBuilder {
                 ))
             }
         };
-        let socket = Self::open_path(&path, false, false)?;
+        let socket = match Self::open_path(&path, false, false) {
+            Ok(socket) => socket,
+            Err(error)
+                if source == "x11"
+                    && environment.x11_is_optional()
+                    && error.kind() == ErrorKind::NotFound =>
+            {
+                return Ok(())
+            }
+            Err(error) => return Err(error),
+        };
         let allowed_owners = if source == "x11" {
             vec![0, user_id]
         } else {

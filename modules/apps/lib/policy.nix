@@ -5,6 +5,7 @@ let
     network = [ "host" ];
     display = [
       "wayland"
+      "wayland-x11"
       "x11"
     ];
     audio = [ "pulse" ];
