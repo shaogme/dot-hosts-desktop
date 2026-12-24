@@ -105,9 +105,28 @@
 
 `activate-window` 仅对无参数调用查询 Niri。launcher 从入口声明的精确 `app_id` 中选择窗口，优先当前聚焦窗口，再按 `focus_timestamp` 最近者和窗口 ID 排序；聚焦后会验证目标仍存在且已聚焦。查找失败、Niri 不可用或无匹配窗口时启动独立沙箱。URI、文件或其它参数总是启动独立沙箱，确保打开请求不会被丢弃。并发启动通过短期 host lock 协调。
 
-`independent` 每次调用都启动新沙箱。计划 schema 为 v5；v4 及更早版本 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
+`independent` 每次调用都启动新沙箱。计划 schema 为 v6；v5 及更早版本 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
 
 启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"` 和 `fonts = "system"`；字体权限仅对各应用 `policy.nix` 声明了该可选权限的入口生效，可由主机配置覆盖。字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、QQ、Telegram Desktop、Firefox、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；Firefox Developer Edition 默认使用原生 Wayland text-input-v3，避免 GTK 输入模块覆盖 Firefox 的 Wayland 输入路径，也可由主机配置切换为 GTK Fcitx。微信同样默认使用 Wayland text-input-v3 输入协议。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限；这些入口的默认值使用 `lib.mkDefault`，可由主机配置覆盖。托盘权限只在用户会话 D-Bus 代理上开放两个精确 watcher 名称，并允许 `org.kde.StatusNotifierItem` 与 `org.freedesktop.StatusNotifierItem` 的 PID-ID 形式；不开放整个 `org.kde.*` 或 `org.freedesktop.*` 名称空间。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+
+### 托管应用输出日志
+
+每个托管入口默认把宿主侧 launcher 诊断、应用 stdout/stderr 和 `APP_LAUNCHER_TIMING=1` 记录写入 `~/.local/state/managed-apps/<应用 ID>/<入口名>.log`。单个日志文件有字节上限，超过时会原子截去较旧内容并留下截断标记。日志目录使用 0700 权限，日志及锁文件使用 0600 权限；启动器会拒绝符号链接、错误 owner 和非普通文件。日志目录位于应用沙箱外，不会作为权限或挂载提供给应用。
+
+默认上限是 16 MiB，可设置主机默认值，并按入口覆盖或关闭：
+
+~~~nix
+desktop.appPolicy.logging.maxBytes = 32 * 1024 * 1024;
+
+desktop.apps.firefox.entries.app.logging = {
+  enable = true;
+  maxBytes = 8 * 1024 * 1024;
+};
+
+desktop.apps.chatgpt.entries.shell.logging.enable = false;
+~~~
+
+`maxBytes = null` 时继承 `desktop.appPolicy.logging.maxBytes`。有效范围为 4 KiB 到 1 GiB，必须是整数。关闭日志后不创建日志文件，stdio 保持原行为。无 TTY 时启动器直接转发并记录 stdout/stderr；连接交互终端时通过 PTY 转发输入和输出，同时保留终端行为。
 
 ### 授予可选权限和文件路径
 
@@ -233,7 +252,7 @@ desktop.apps.steam.entries.app.gamepad = "joystick";
 
 ### 托管应用中的 Yazi
 
-入口可以通过 `desktop.apps.<app>.entries.<entry>.fileManager` 选择托管文件管理器。目前支持 `null` 和 `"yazi"`。该字段只控制入口闭包、只读配置挂载和额外启动命令，不属于权限策略，也不会写入 v5 run plan。基础配置会用 `lib.mkDefault "yazi"` 为启用的入口打开此功能；主机可按入口关闭：
+入口可以通过 `desktop.apps.<app>.entries.<entry>.fileManager` 选择托管文件管理器。目前支持 `null` 和 `"yazi"`。该字段只控制入口闭包、只读配置挂载和额外启动命令，不属于权限策略，也不会写入 v6 run plan。基础配置会用 `lib.mkDefault "yazi"` 为启用的入口打开此功能；主机可按入口关闭：
 
 ```nix
 desktop.apps.firefox.entries.app.fileManager = lib.mkForce null;

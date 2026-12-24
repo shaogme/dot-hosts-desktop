@@ -122,11 +122,19 @@ let
       windowAppIds = nullable (types.listOf name);
     };
   };
+  maxLogBytes = types.addCheck types.int (value: value >= 4096 && value <= 1073741824);
+  logging = types.submodule {
+    options = {
+      enable = default types.bool true;
+      maxBytes = nullable maxLogBytes;
+    };
+  };
   entry = types.submodule {
     options = selection // {
       enable = nullable types.bool;
       grants = default (types.attrsOf grant) { };
       fileManager = nullable (types.enum [ "yazi" ]);
+      logging = default logging { };
     };
   };
   budget = types.submodule {
@@ -263,6 +271,15 @@ let
           requested = cfg.enable or null;
           enabled = if requested == null then !spec.optIn else requested;
           fileManager = cfg.fileManager or null;
+          loggingSettings = cfg.logging or { };
+          logging = {
+            enabled = loggingSettings.enable or true;
+            maxBytes =
+              if (loggingSettings.maxBytes or null) == null then
+                settings.logging.maxBytes or (16 * 1024 * 1024)
+              else
+                loggingSettings.maxBytes;
+          };
         in
         assert enabled || (spec.optIn && selected == { } && grants == { });
         assert all (k: elem selected.${k} (optional.${k} or [ ]) && !(hasAttr k required)) (
@@ -277,6 +294,7 @@ let
             "enable"
             "grants"
             "fileManager"
+            "logging"
           ]
         ) (attrNames cfg);
         assert all (k: safeName k && spec.optional.files.${k}.modes != [ ]) (attrNames spec.optional.files);
@@ -299,6 +317,7 @@ let
             grants
             deny
             fileManager
+            logging
             ;
           inherit (spec) schemes;
           repeatOpen = {
@@ -340,6 +359,9 @@ in
       options = mapAttrs (_: _: default entry { }) (load id).entries;
     }) { };
   systemOptions = {
+    logging = default (types.submodule {
+      options.maxBytes = default maxLogBytes (16 * 1024 * 1024);
+    }) { };
     gamepad = nullable (
       types.submodule {
         options = {

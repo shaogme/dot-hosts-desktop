@@ -53,6 +53,7 @@ let
       devices
       deny
       gamepad
+      logging
       ;
     fontPackages = config.fonts.packages;
     fontConfig = {

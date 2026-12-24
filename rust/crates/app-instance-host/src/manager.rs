@@ -50,7 +50,8 @@ pub enum HostError {
 struct PendingRequest {
     connection: UnixStream,
     invocation: Invocation,
-    descriptors: Vec<OwnedFd>,
+    import_descriptors: Vec<OwnedFd>,
+    output_descriptors: Vec<OwnedFd>,
 }
 
 struct InstanceSetup {
@@ -99,12 +100,16 @@ impl InstanceManager {
         if !Self::command_is_allowed(instance.commands.as_slice(), &request.command) {
             return Err(HostError::CommandNotAllowed);
         }
-        let invocation = FrameCodec::encode_arguments(
+        let invocation = FrameCodec::encode_forwarded_arguments(
             &request.command,
             &request.arguments,
             request.import_names.clone(),
+            !request.output_descriptors.is_empty(),
         )?;
-        FrameCodec::validate_descriptor_count(&invocation, request.descriptors.len())?;
+        FrameCodec::validate_descriptor_count(
+            &invocation,
+            request.descriptors.len() + request.output_descriptors.len(),
+        )?;
         Self::validate_import_paths(&request.arguments, &request.import_names)?;
         if !request.import_names.is_empty()
             && !request
@@ -150,6 +155,7 @@ impl InstanceManager {
                         &paths.request_socket_path,
                         &invocation,
                         &request.descriptors,
+                        &request.output_descriptors,
                         remaining.min(FORWARD_CONNECT_TIMEOUT),
                     )? {
                         return Ok(ClaimOutcome::Forwarded);
@@ -379,7 +385,8 @@ impl InstanceManager {
     fn try_forward(
         request_path: &str,
         invocation: &Invocation,
-        descriptors: &[OwnedFd],
+        import_descriptors: &[OwnedFd],
+        output_descriptors: &[OwnedFd],
         connect_timeout: Duration,
     ) -> Result<bool, HostError> {
         let stream = match LocalSocket::connect_with_timeout(request_path, connect_timeout) {
@@ -398,7 +405,12 @@ impl InstanceManager {
         };
         LocalSocket::set_read_timeout(&stream, Duration::from_secs(100))?;
         LocalSocket::set_write_timeout(&stream, Duration::from_secs(100))?;
-        InstanceTransport::send_request(&stream, invocation, descriptors)?;
+        InstanceTransport::send_request(
+            &stream,
+            invocation,
+            import_descriptors,
+            output_descriptors,
+        )?;
         match InstanceTransport::receive_acknowledgement(&stream)? {
             Acknowledgement::Accepted => Ok(true),
             Acknowledgement::Rejected => Err(HostError::RequestRejected),
@@ -429,7 +441,7 @@ impl InstanceManager {
                 let _ = InstanceTransport::send_acknowledgement(&stream, Acknowledgement::Rejected);
                 continue;
             }
-            let (invocation, descriptors) = match InstanceTransport::receive_request(&stream) {
+            let message = match InstanceTransport::receive_request(&stream) {
                 Ok(request) => request,
                 Err(_) => {
                     let _ =
@@ -437,6 +449,7 @@ impl InstanceManager {
                     continue;
                 }
             };
+            let invocation = message.invocation;
             if Self::validate_invocation(&self.phase, &invocation).is_err() {
                 let _ = InstanceTransport::send_acknowledgement(&stream, Acknowledgement::Rejected);
                 continue;
@@ -450,13 +463,15 @@ impl InstanceManager {
                 self.pending.push_back(PendingRequest {
                     connection: stream,
                     invocation,
-                    descriptors,
+                    import_descriptors: message.import_descriptors,
+                    output_descriptors: message.output_descriptors,
                 });
             } else {
                 self.dispatch(PendingRequest {
                     connection: stream,
                     invocation,
-                    descriptors,
+                    import_descriptors: message.import_descriptors,
+                    output_descriptors: message.output_descriptors,
                 });
             }
         }
@@ -504,12 +519,12 @@ impl InstanceManager {
         if !request.invocation.imports.is_empty() {
             let inbox = self.inbox.as_ref().ok_or(HostError::ImportsUnavailable)?;
             inbox
-                .store(&request.invocation.imports, &request.descriptors)
+                .store(&request.invocation.imports, &request.import_descriptors)
                 .map_err(Self::io_error)?;
         }
         let bridge_invocation = FrameCodec::to_bridge(&request.invocation)?;
         let bridge = self.bridge.as_ref().ok_or(HostError::MissingInstance)?;
-        InstanceTransport::send_bridge(bridge, &bridge_invocation)?;
+        InstanceTransport::send_bridge(bridge, &bridge_invocation, &request.output_descriptors)?;
         match InstanceTransport::receive_acknowledgement(bridge)? {
             Acknowledgement::Accepted => Ok(()),
             Acknowledgement::Rejected => Err(HostError::RequestRejected),
@@ -574,7 +589,7 @@ mod tests {
 
     fn phase() -> PhasePlan {
         from_value(json!({
-            "version": 5,
+            "version": 6,
             "id": "fixture-app",
             "entry": "app",
             "domain": "fixture-app",
@@ -650,6 +665,7 @@ mod tests {
             arguments: arguments.into_iter().map(Into::into).collect(),
             import_names,
             descriptors,
+            output_descriptors: Vec::new(),
             user_id: getuid().as_raw(),
             limits: limits(),
         }
@@ -742,11 +758,12 @@ mod tests {
             LocalSocket::set_read_timeout(&bridge, Duration::from_secs(2))
                 .expect("set bridge timeout");
             let mut reader = BridgeFrameReader::default();
-            let invocation = loop {
-                if let Some(invocation) = reader.try_receive(&mut bridge).expect("receive bridge") {
-                    break invocation;
+            let message = loop {
+                if let Some(message) = reader.try_receive(&mut bridge).expect("receive bridge") {
+                    break message;
                 }
             };
+            let invocation = message.invocation;
             assert_eq!(invocation.command, vec!["L3Vzci9iaW4vZWNobw=="]);
             assert_eq!(invocation.arguments.len(), 1);
             assert_eq!(

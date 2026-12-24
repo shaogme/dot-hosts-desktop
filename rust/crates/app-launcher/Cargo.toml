@@ -11,8 +11,9 @@ app-sandbox.workspace = true
 app-transfer.workspace = true
 
 base64.workspace = true
-rustix = { workspace = true, features = ["fs", "process"] }
+rustix = { workspace = true, features = ["event", "fs", "pipe", "process", "pty", "termios"] }
 serde_json.workspace = true
+signal-hook = "0.3.18"
 
 [dev-dependencies]
 serde_json.workspace = true

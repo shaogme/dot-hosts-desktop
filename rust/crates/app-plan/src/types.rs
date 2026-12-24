@@ -211,6 +211,13 @@ pub struct InstancePlan {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LoggingPlan {
+    pub enabled: bool,
+    pub max_bytes: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum MountSource {
     Grant(GrantSource),
@@ -292,6 +299,8 @@ pub struct PhasePlan {
     pub seccomp: Nullable<String>,
     #[serde(default)]
     pub conflict_grants: Option<Vec<ConflictGrant>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logging: Option<LoggingPlan>,
     #[serde(default)]
     pub generation: Option<String>,
     #[serde(default)]

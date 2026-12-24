@@ -544,7 +544,7 @@ mod tests {
 
     fn phase(transfers: &[&str]) -> PhasePlan {
         PhasePlan {
-            version: 5,
+            version: 6,
             id: "test-app".to_owned(),
             entry: "app".to_owned(),
             domain: "test-domain".to_owned(),
@@ -576,6 +576,7 @@ mod tests {
             instance: Nullable::Null(()),
             seccomp: Nullable::Null(()),
             conflict_grants: None,
+            logging: None,
             generation: None,
             roots: None,
         }

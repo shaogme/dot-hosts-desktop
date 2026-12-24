@@ -1,6 +1,6 @@
 use crate::{RunnerArguments, RunnerTiming};
 use app_instance_protocol::{
-    types::{Acknowledgement, BridgeInvocation},
+    types::{Acknowledgement, BridgeMessage},
     BridgeFrameReader, FrameCodec, InstanceTransport, LocalSocket, ProtocolError, TransportError,
 };
 use rustix::process::setsid;
@@ -61,8 +61,8 @@ impl Runner {
             }
             if bridge_open && (application_status.is_some() || Instant::now() >= ready_at) {
                 match frame_reader.try_receive(&mut bridge) {
-                    Ok(Some(invocation)) => {
-                        let response = Self::spawn_forwarded(invocation, &mut forwarded);
+                    Ok(Some(message)) => {
+                        let response = Self::spawn_forwarded(message, &mut forwarded);
                         let acknowledgement = if response.is_ok() {
                             Acknowledgement::Accepted
                         } else {
@@ -111,10 +111,10 @@ impl Runner {
     }
 
     fn spawn_forwarded(
-        invocation: BridgeInvocation,
+        message: BridgeMessage,
         children: &mut Vec<Child>,
     ) -> Result<(), RunnerError> {
-        let decoded = FrameCodec::decode_bridge_arguments(&invocation)?;
+        let decoded = FrameCodec::decode_bridge_arguments(&message.invocation)?;
         let Some(program) = decoded.command.first() else {
             return Err(RunnerError::EmptyCommand);
         };
@@ -125,9 +125,26 @@ impl Runner {
         command
             .args(&decoded.command[1..])
             .args(decoded.arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stdin(Stdio::null());
+        if decoded.capture_output {
+            let mut output_descriptors = message.output_descriptors.into_iter();
+            let stdout = output_descriptors.next().ok_or_else(|| {
+                RunnerError::Process("forwarded stdout descriptor is missing".to_owned())
+            })?;
+            let stderr = output_descriptors.next().ok_or_else(|| {
+                RunnerError::Process("forwarded stderr descriptor is missing".to_owned())
+            })?;
+            if output_descriptors.next().is_some() {
+                return Err(RunnerError::Process(
+                    "too many forwarded output descriptors".to_owned(),
+                ));
+            }
+            command
+                .stdout(Stdio::from(stdout))
+                .stderr(Stdio::from(stderr));
+        } else {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+        }
         // SAFETY: the hook runs after fork and calls only the async-signal-safe setsid syscall.
         unsafe {
             command.pre_exec(|| setsid().map(|_| ()).map_err(Error::from));
@@ -224,7 +241,7 @@ mod tests {
             )
             .expect("forward invocation");
             let bridge_invocation = FrameCodec::to_bridge(&invocation).expect("bridge request");
-            InstanceTransport::send_bridge(&bridge, &bridge_invocation)
+            InstanceTransport::send_bridge(&bridge, &bridge_invocation, &[])
                 .expect("send bridge request");
             assert_eq!(
                 InstanceTransport::receive_acknowledgement(&bridge)

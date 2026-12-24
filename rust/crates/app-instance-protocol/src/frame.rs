@@ -1,6 +1,6 @@
 use crate::types::{
     Acknowledgement, BridgeInvocation, DecodedBridgeInvocation, DecodedInvocation, Invocation,
-    MAX_FRAME_SIZE, MAX_IMPORT_DESCRIPTORS, PROTOCOL_VERSION,
+    MAX_FRAME_SIZE, MAX_IMPORT_DESCRIPTORS, OUTPUT_DESCRIPTORS, PROTOCOL_VERSION,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{de::DeserializeOwned, Serialize};
@@ -60,6 +60,7 @@ impl FrameCodec {
             version: invocation.version,
             command: invocation.command.clone(),
             arguments: invocation.arguments.clone(),
+            capture_output: invocation.capture_output,
         })
     }
 
@@ -84,7 +85,20 @@ impl FrameCodec {
             command: Self::encode_os_arguments(command),
             arguments: Self::encode_os_arguments(arguments),
             imports,
+            capture_output: false,
         };
+        Self::validate(&invocation)?;
+        Ok(invocation)
+    }
+
+    pub fn encode_forwarded_arguments(
+        command: &[OsString],
+        arguments: &[OsString],
+        imports: Vec<String>,
+        capture_output: bool,
+    ) -> Result<Invocation, ProtocolError> {
+        let mut invocation = Self::encode_arguments(command, arguments, imports)?;
+        invocation.capture_output = capture_output;
         Self::validate(&invocation)?;
         Ok(invocation)
     }
@@ -103,6 +117,7 @@ impl FrameCodec {
             command,
             arguments,
             imports: invocation.imports.clone(),
+            capture_output: invocation.capture_output,
         })
     }
 
@@ -113,6 +128,7 @@ impl FrameCodec {
         Ok(DecodedBridgeInvocation {
             command: Self::decode_os_arguments(&invocation.command)?,
             arguments: Self::decode_os_arguments(&invocation.arguments)?,
+            capture_output: invocation.capture_output,
         })
     }
 
@@ -121,10 +137,15 @@ impl FrameCodec {
         descriptor_count: usize,
     ) -> Result<(), ProtocolError> {
         Self::validate(invocation)?;
-        if descriptor_count > MAX_IMPORT_DESCRIPTORS {
+        if descriptor_count > MAX_IMPORT_DESCRIPTORS + OUTPUT_DESCRIPTORS {
             return Err(ProtocolError::TooManyDescriptors);
         }
-        if descriptor_count != invocation.imports.len() {
+        let output_count = if invocation.capture_output {
+            OUTPUT_DESCRIPTORS
+        } else {
+            0
+        };
+        if descriptor_count != invocation.imports.len() + output_count {
             return Err(ProtocolError::DescriptorMismatch);
         }
         Ok(())
@@ -282,10 +303,11 @@ mod tests {
 
     fn invocation() -> Invocation {
         Invocation {
-            version: 1,
+            version: 2,
             command: vec!["L3Vzci9iaW4vcHJvYmU=".to_owned()],
             arguments: vec!["LS1vcHRpb24=".to_owned()],
             imports: Vec::new(),
+            capture_output: false,
         }
     }
 
@@ -346,10 +368,10 @@ mod tests {
     #[test]
     fn checks_protocol_version_import_names_and_descriptor_counts() {
         let mut request = invocation();
-        request.version = 2;
+        request.version = 3;
         assert_eq!(
             FrameCodec::encode(&request),
-            Err(ProtocolError::UnsupportedVersion(2))
+            Err(ProtocolError::UnsupportedVersion(3))
         );
 
         let mut request = invocation();
@@ -389,9 +411,10 @@ mod tests {
         assert_eq!(
             FrameCodec::decode_bridge(&bridge_frame),
             Ok(BridgeInvocation {
-                version: 1,
+                version: 2,
                 command: request.command.clone(),
                 arguments: request.arguments.clone(),
+                capture_output: false,
             })
         );
         let decoded = FrameCodec::decode_bridge_arguments(&bridge).expect("decoded bridge argv");

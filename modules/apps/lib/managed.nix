@@ -690,7 +690,7 @@ let
         ++ lib.optional (p ? tun) (device "tun" "/dev/net/tun")
         ++ lib.optional (p ? cgroup) (resource "cgroup" "kernel" "cgroup" "/sys/fs/cgroup" "ro");
       common = {
-        version = 5;
+        version = 6;
         inherit id entry domain;
         capabilities = [ ];
         descriptors = [
@@ -766,6 +766,7 @@ let
         // (lib.removeAttrs policy [ "fileManager" ])
         // {
           phase = "run";
+          # Host-side logging settings do not enter sandbox permissions or mounts.
           aliasCommands = lib.genAttrs wineAliases (alias: [
             (builtins.head argv)
             alias

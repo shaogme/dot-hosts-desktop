@@ -2,9 +2,10 @@ use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 pub const MAX_FRAME_SIZE: usize = 1024 * 1024;
 pub const MAX_IMPORT_DESCRIPTORS: usize = 32;
+pub const OUTPUT_DESCRIPTORS: usize = 2;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -13,6 +14,8 @@ pub struct Invocation {
     pub command: Vec<String>,
     pub arguments: Vec<String>,
     pub imports: Vec<String>,
+    #[serde(rename = "captureOutput")]
+    pub capture_output: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -21,6 +24,8 @@ pub struct BridgeInvocation {
     pub version: u16,
     pub command: Vec<String>,
     pub arguments: Vec<String>,
+    #[serde(rename = "captureOutput")]
+    pub capture_output: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -28,12 +33,20 @@ pub struct DecodedInvocation {
     pub command: Vec<OsString>,
     pub arguments: Vec<OsString>,
     pub imports: Vec<String>,
+    pub capture_output: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DecodedBridgeInvocation {
     pub command: Vec<OsString>,
     pub arguments: Vec<OsString>,
+    pub capture_output: bool,
+}
+
+#[derive(Debug)]
+pub struct BridgeMessage {
+    pub invocation: BridgeInvocation,
+    pub output_descriptors: Vec<OwnedFd>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,6 +64,13 @@ pub struct FrameHeader {
 pub struct DescriptorBatch {
     pub import_names: Vec<String>,
     pub descriptors: Vec<OwnedFd>,
+}
+
+#[derive(Debug)]
+pub struct RequestMessage {
+    pub invocation: Invocation,
+    pub import_descriptors: Vec<OwnedFd>,
+    pub output_descriptors: Vec<OwnedFd>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

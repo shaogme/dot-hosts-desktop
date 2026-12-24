@@ -34,6 +34,7 @@ pub struct ClaimRequest {
     pub arguments: Vec<OsString>,
     pub import_names: Vec<String>,
     pub descriptors: Vec<OwnedFd>,
+    pub output_descriptors: Vec<OwnedFd>,
     pub user_id: u32,
     pub limits: HostLimits,
 }

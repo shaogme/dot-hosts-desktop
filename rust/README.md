@@ -86,19 +86,21 @@ xdg-open URI|FILE [URI|FILE ...]
 
 ## 计划 JSON
 
-计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `5`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。v4 及更早版本计划会被当前 validator 拒绝。
+计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `6`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。v5 及更早版本计划会被当前 validator 拒绝。
 
 `run` 还必须提供以下策略字段（即使内容为空，也不能省略）：
 
 ```text
 enabled, repeatOpen, required, selected, permissions, reasons, grants,
 deny, gamepad, schemes, transfers, bypassGid, homeDirs, busProxy,
-aliasCommands, packageEnvironment, instance, seccomp, conflictGrants
+aliasCommands, packageEnvironment, instance, seccomp, conflictGrants, logging
 ```
 
 `enabled` 必须为 `true`。`busProxy` 是 `null` 或结构化策略对象，包含具名 `backends`、`defaultBackend`、`routes`、`deny`、`aliases` 和 `policy`；well-known 名称规则使用 `exact`、`namespace` 或 `pid_id`，策略 selector 也可使用 `unique`。调用/广播规则分别包含 name、path、interface 和 member 字段；`callbacks` 和 `unicast_signals` 规则要求 sender、destination、interface 和 member，并可选 path。callbacks 只匹配发往当前客户端拥有名称的方法调用，unicast_signals 只匹配发往该客户端的信号。后端地址是动态 `session`，或固定的 `unix:path=/absolute/socket`。validator 会检查 D-Bus 名称、接口、方法、对象路径、backend 唯一性及 default/route/alias 引用。`busProxy` 的完整值参与 repeat-open identity key。`repeatOpen.strategy` 是 `reuse-sandbox`、`activate-window` 或 `independent`；仅 `activate-window` 接受非空且去重的 `windowAppIds`。只有 `reuse-sandbox` 的 `instance` 为非空对象，其中包含绝对路径 `runner`、24 位小写 SHA-256 前缀 `key`、完整 `commands` allowlist、当前 key 文件路径、`nix-store` 可执行路径和按字典序排列且去重的 `runtimeRoots`。validator 会从规范化 JSON 重新计算 key，排除单次 `command`、`instance` 本身和诊断计数，并纳入所有允许命令及 runtime roots。桌面启动器和命令别名因此可使用相同构建身份。bootstrap 必须提供 `permissions`、`grants`、`busProxy: null`、`generation` 与 `roots`，并且不接受 run 专属字段。`generation` 是 64 位小写 SHA-256；`roots` 是按字典序排列且不重复的完整 `/nix/store/<对象>` 路径集合。
 
 `enabledEntryCount` 是可选的诊断元数据，记录 Nix 评估时启用的入口总数，不参与授权判断。设置 `APP_LAUNCHER_TIMING=1` 会让 launcher 在 stderr 输出单行 `managed-app-timing` 记录，包含单调时钟测得的 transfer/forward、授权解析、bootstrap 和 bubblewrap 构造/启动耗时，以及启用入口数、目录快照数和快照条目数。成功转发的请求也会输出记录，其授权和 bubblewrap 阶段耗时为零。
+
+`run.logging` 是必需对象，只有 `enabled` 和 `maxBytes` 两个字段。上限范围为 4 KiB 到 1 GiB，Nix 默认值是 16 MiB。启用时，launcher 将 stdout/stderr、诊断及 timing 记录写入 `$HOME/.local/state/managed-apps/<id>/<entry>.log`，并限制文件大小；bootstrap 阶段不含 logging 字段。日志目录权限为 0700，日志和锁文件为 0600，路径组件以目录 FD 安全打开且拒绝符号链接。
 
 `conflictGrants` 按 `base`、`path`、`kind`、`mode`、`share` 和 `device` 聚合等价授权，每项以 `ids` 保存对应应用入口和 grant ID。授权解析只将明确的 `NotFound` 作为缺失冲突源；符号链接、mount boundary、设备不匹配和其它 I/O 错误都会失败并列出聚合 ID。
 
@@ -161,7 +163,7 @@ aliasCommands, packageEnvironment, instance, seccomp, conflictGrants
 
 ### `reuse-sandbox` 实例通信
 
-实例状态位于 `$XDG_RUNTIME_DIR/managed-apps/<key>`，目录要求当前用户拥有且权限为 0700。key 由除 `command`、key 自身和诊断计数外的运行计划字段、所有允许命令及 runtime roots 的规范化 JSON 计算；不同权限或应用构建使用不同锁。host 使用锁区分主实例和转发端，通过 UID peer credentials 验证 socket 对端，并按计划 allowlist 验证命令。请求帧使用 4 字节大端长度前缀和 JSON payload，最大 1 MiB；argv 以 Base64 保留非 UTF-8 Unix 字节，但拒绝控制字节；最多传递 32 个导入文件描述符。bridge 转发时剥离导入描述符，只发送命令与参数。导入内容被复制到实例 inbox，并以只读文件形式挂载。
+实例状态位于 `$XDG_RUNTIME_DIR/managed-apps/<key>`，目录要求当前用户拥有且权限为 0700。key 由除 `command`、key 自身和诊断计数外的运行计划字段、所有允许命令及 runtime roots 的规范化 JSON 计算；不同权限或应用构建使用不同锁。host 使用锁区分主实例和转发端，通过 UID peer credentials 验证 socket 对端，并按计划 allowlist 验证命令。请求帧使用 4 字节大端长度前缀和 JSON payload，最大 1 MiB；argv 以 Base64 保留非 UTF-8 Unix 字节，但拒绝控制字节；最多传递 32 个导入文件描述符。协议 v2 的 bridge 在转发日志启用时额外携带且严格校验 stdout/stderr 两个写端 FD；runner 把子进程输出送回宿主 logger。请求中的导入描述符仍会被剥离，导入内容复制到实例 inbox 并以只读文件形式挂载。
 
 主实例取得 key 锁后，在启动 bubblewrap 前用计划指定的 Nix `nix-store` 为应用运行 roots 和当前 wrapper 建立 GC roots。root 路径位于实例 runtime 目录内，实例退出时删除；若 host 异常退出，下一次取得相同 key 锁的 launcher 会清理残留 root 再创建新 root。创建失败会终止启动，避免运行中的旧 wrapper 或应用闭包被 GC。
 

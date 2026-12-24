@@ -1,8 +1,8 @@
 use crate::{
     bus_proxy::BusProxyValidator,
     types::{
-        ConflictGrant, GrantKind, GrantSource, Mount, MountKind, MountSource, Nullable, PhaseKind,
-        PhasePlan, RawManifest, RepeatOpenStrategy,
+        ConflictGrant, GrantKind, GrantSource, LoggingPlan, Mount, MountKind, MountSource,
+        Nullable, PhaseKind, PhasePlan, RawManifest, RepeatOpenStrategy,
     },
 };
 use serde_json::{from_str, from_value, to_vec, Map, Value};
@@ -42,6 +42,7 @@ const RUN_FIELDS: &[&str] = &[
     "instance",
     "seccomp",
     "conflictGrants",
+    "logging",
 ];
 
 const BOOTSTRAP_FIELDS: &[&str] = &[
@@ -174,7 +175,7 @@ impl ManifestValidator {
     }
 
     fn validate_phase(phase: &PhasePlan, expected_kind: PhaseKind) -> Result<(), ManifestError> {
-        if phase.version != 5 {
+        if phase.version != 6 {
             return Err(ManifestError::Invalid(
                 "unsupported plan version".to_owned(),
             ));
@@ -248,6 +249,7 @@ impl ManifestValidator {
             || !matches!(&phase.bus_proxy, Nullable::Null(()))
             || phase.generation.is_none()
             || phase.roots.is_none()
+            || phase.logging.is_some()
         {
             return Err(ManifestError::Invalid(
                 "bootstrap phase is missing a policy field".to_owned(),
@@ -284,11 +286,13 @@ impl ManifestValidator {
             || phase.alias_commands.is_none()
             || phase.package_environment.is_none()
             || phase.conflict_grants.is_none()
+            || phase.logging.is_none()
         {
             return Err(ManifestError::Invalid(
                 "run phase is missing a policy field".to_owned(),
             ));
         }
+        Self::validate_logging(phase.logging.as_ref())?;
         if let Nullable::Value(proxy) = &phase.bus_proxy {
             BusProxyValidator::validate(proxy).map_err(ManifestError::Invalid)?;
         }
@@ -305,6 +309,18 @@ impl ManifestValidator {
         }
         for conflict in phase.conflict_grants.as_ref().into_iter().flatten() {
             Self::validate_conflict(conflict)?;
+        }
+        Ok(())
+    }
+
+    fn validate_logging(logging: Option<&LoggingPlan>) -> Result<(), ManifestError> {
+        let logging = logging.ok_or_else(|| {
+            ManifestError::Invalid("run phase is missing logging settings".to_owned())
+        })?;
+        if !(4096..=1_073_741_824).contains(&logging.max_bytes) {
+            return Err(ManifestError::Invalid(
+                "logging maxBytes must be between 4 KiB and 1 GiB".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -819,7 +835,7 @@ mod tests {
     fn run_manifest() -> Value {
         json!({
             "run": {
-                "version": 5,
+                "version": 6,
                 "id": "fixture-app",
                 "entry": "app",
                 "domain": "fixture-app",
@@ -870,7 +886,8 @@ mod tests {
                 "packageEnvironment": {},
                 "instance": null,
                 "seccomp": null,
-                "conflictGrants": []
+                "conflictGrants": [],
+                "logging": {"enabled": true, "maxBytes": 16777216}
             }
         })
     }
@@ -1024,8 +1041,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pre_v5_plans_and_legacy_closure_file_sources() {
-        for version in [1, 2, 3, 4] {
+    fn rejects_pre_v6_plans_and_legacy_closure_file_sources() {
+        for version in [1, 2, 3, 4, 5] {
             let mut old_version = run_manifest();
             old_version["run"]["version"] = json!(version);
             assert!(ManifestValidator::parse_json(&old_version.to_string()).is_err());
@@ -1044,6 +1061,30 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn validates_required_logging_settings_and_limits() {
+        let mut missing = run_manifest();
+        missing["run"]
+            .as_object_mut()
+            .expect("run object")
+            .remove("logging");
+        assert!(ManifestValidator::parse_json(&missing.to_string()).is_err());
+
+        for max_bytes in [json!(4095), json!(1073741825), json!(4096.5), json!("4096")] {
+            let mut invalid = run_manifest();
+            invalid["run"]["logging"]["maxBytes"] = max_bytes;
+            assert!(ManifestValidator::parse_json(&invalid.to_string()).is_err());
+        }
+
+        let mut unknown = run_manifest();
+        unknown["run"]["logging"]["path"] = json!("/tmp/log");
+        assert!(ManifestValidator::parse_json(&unknown.to_string()).is_err());
+
+        let mut disabled = run_manifest();
+        disabled["run"]["logging"]["enabled"] = json!(false);
+        ManifestValidator::parse_json(&disabled.to_string()).expect("disabled logging is valid");
     }
 
     #[test]
@@ -1201,6 +1242,7 @@ mod tests {
             "instance",
             "seccomp",
             "conflictGrants",
+            "logging",
         ] {
             bootstrap.as_object_mut().expect("object").remove(field);
         }
@@ -1241,6 +1283,7 @@ mod tests {
                 "instance",
                 "seccomp",
                 "conflictGrants",
+                "logging",
             ] {
                 invalid_bootstrap
                     .as_object_mut()

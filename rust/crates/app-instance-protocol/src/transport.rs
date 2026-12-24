@@ -1,6 +1,7 @@
 use crate::{
     types::{
-        Acknowledgement, BridgeInvocation, Invocation, MAX_FRAME_SIZE, MAX_IMPORT_DESCRIPTORS,
+        Acknowledgement, BridgeInvocation, BridgeMessage, Invocation, RequestMessage,
+        MAX_FRAME_SIZE, MAX_IMPORT_DESCRIPTORS, OUTPUT_DESCRIPTORS,
     },
     FrameCodec, ProtocolError,
 };
@@ -8,7 +9,9 @@ use rustix::{
     cmsg_space,
     event::{poll, PollFd, PollFlags, Timespec},
     fd::{AsFd, BorrowedFd, OwnedFd},
-    fs::{chmodat, fcntl_setfl, statat, unlinkat, AtFlags, FileType, Mode, OFlags},
+    fs::{
+        chmodat, fcntl_getfl, fcntl_setfl, fstat, statat, unlinkat, AtFlags, FileType, Mode, OFlags,
+    },
     io::{dup, Errno, IoSlice, IoSliceMut},
     net::{
         accept_with, bind, connect, listen, recvmsg, sendmsg, socket_with, sockopt, AddressFamily,
@@ -18,7 +21,7 @@ use rustix::{
 };
 use std::{
     io::{Error, ErrorKind, Read, Write},
-    mem::MaybeUninit,
+    mem::{take, MaybeUninit},
     os::unix::net::UnixStream,
     thread::sleep,
     time::{Duration, Instant},
@@ -262,18 +265,36 @@ impl InstanceTransport {
     pub fn send_request(
         stream: &UnixStream,
         invocation: &Invocation,
-        descriptors: &[OwnedFd],
+        import_descriptors: &[OwnedFd],
+        output_descriptors: &[OwnedFd],
     ) -> Result<(), TransportError> {
-        FrameCodec::validate_descriptor_count(invocation, descriptors.len())?;
+        FrameCodec::validate_descriptor_count(
+            invocation,
+            import_descriptors.len() + output_descriptors.len(),
+        )?;
         let frame = FrameCodec::encode(invocation)?;
-        if descriptors.is_empty() {
+        if output_descriptors.len()
+            != if invocation.capture_output {
+                OUTPUT_DESCRIPTORS
+            } else {
+                0
+            }
+        {
+            return Err(TransportError::Protocol(ProtocolError::DescriptorMismatch));
+        }
+        Self::validate_output_descriptors(output_descriptors)?;
+        if import_descriptors.is_empty() && output_descriptors.is_empty() {
             let mut writer = stream;
             return writer
                 .write_all(&frame)
                 .map_err(|error| TransportError::Io(error.to_string()));
         }
 
-        let borrowed: Vec<BorrowedFd<'_>> = descriptors.iter().map(AsFd::as_fd).collect();
+        let borrowed: Vec<BorrowedFd<'_>> = import_descriptors
+            .iter()
+            .chain(output_descriptors)
+            .map(AsFd::as_fd)
+            .collect();
         let mut control_bytes = vec![MaybeUninit::uninit(); cmsg_space!(ScmRights(borrowed.len()))];
         let mut control = SendAncillaryBuffer::new(&mut control_bytes);
         if !control.push(SendAncillaryMessage::ScmRights(&borrowed)) {
@@ -295,13 +316,11 @@ impl InstanceTransport {
             .map_err(|error| TransportError::Io(error.to_string()))
     }
 
-    pub fn receive_request(
-        stream: &UnixStream,
-    ) -> Result<(Invocation, Vec<OwnedFd>), TransportError> {
+    pub fn receive_request(stream: &UnixStream) -> Result<RequestMessage, TransportError> {
         let mut header = [0_u8; 4];
         let mut header_slice = [IoSliceMut::new(&mut header)];
-        let mut control_bytes =
-            [MaybeUninit::uninit(); cmsg_space!(ScmRights(MAX_IMPORT_DESCRIPTORS))];
+        let mut control_bytes = [MaybeUninit::uninit();
+            cmsg_space!(ScmRights(MAX_IMPORT_DESCRIPTORS + OUTPUT_DESCRIPTORS))];
         let mut control = RecvAncillaryBuffer::new(&mut control_bytes);
         let result = recvmsg(
             stream,
@@ -323,7 +342,7 @@ impl InstanceTransport {
         if result.flags.contains(ReturnFlags::CTRUNC) {
             return Err(TransportError::TruncatedDescriptors);
         }
-        if descriptors.len() > MAX_IMPORT_DESCRIPTORS {
+        if descriptors.len() > MAX_IMPORT_DESCRIPTORS + OUTPUT_DESCRIPTORS {
             return Err(TransportError::Protocol(ProtocolError::TooManyDescriptors));
         }
         if result.bytes < header.len() {
@@ -348,17 +367,61 @@ impl InstanceTransport {
             .map_err(Self::map_read_error)?;
         let invocation = FrameCodec::decode(&frame)?;
         FrameCodec::validate_descriptor_count(&invocation, descriptors.len())?;
-        Ok((invocation, descriptors))
+        let output_count = if invocation.capture_output {
+            OUTPUT_DESCRIPTORS
+        } else {
+            0
+        };
+        let output_descriptors = descriptors.split_off(descriptors.len() - output_count);
+        Self::validate_output_descriptors(&output_descriptors)?;
+        Ok(RequestMessage {
+            invocation,
+            import_descriptors: descriptors,
+            output_descriptors,
+        })
     }
 
     pub fn send_bridge(
         stream: &UnixStream,
         invocation: &BridgeInvocation,
+        output_descriptors: &[OwnedFd],
     ) -> Result<(), TransportError> {
+        let expected_descriptors = if invocation.capture_output {
+            OUTPUT_DESCRIPTORS
+        } else {
+            0
+        };
+        if output_descriptors.len() != expected_descriptors {
+            return Err(TransportError::Protocol(ProtocolError::DescriptorMismatch));
+        }
+        Self::validate_output_descriptors(output_descriptors)?;
         let frame = FrameCodec::encode_bridge(invocation)?;
+        if output_descriptors.is_empty() {
+            let mut writer = stream;
+            return writer
+                .write_all(&frame)
+                .map_err(|error| TransportError::Io(error.to_string()));
+        }
+        let borrowed: Vec<BorrowedFd<'_>> = output_descriptors.iter().map(AsFd::as_fd).collect();
+        let mut control_bytes =
+            vec![MaybeUninit::uninit(); cmsg_space!(ScmRights(OUTPUT_DESCRIPTORS))];
+        let mut control = SendAncillaryBuffer::new(&mut control_bytes);
+        if !control.push(SendAncillaryMessage::ScmRights(&borrowed)) {
+            return Err(TransportError::Protocol(ProtocolError::DescriptorMismatch));
+        }
+        let first = sendmsg(
+            stream,
+            &[IoSlice::new(&frame)],
+            &mut control,
+            SendFlags::empty(),
+        )
+        .map_err(|error| TransportError::Io(error.to_string()))?;
+        if first == 0 {
+            return Err(TransportError::Closed);
+        }
         let mut writer = stream;
         writer
-            .write_all(&frame)
+            .write_all(&frame[first..])
             .map_err(|error| TransportError::Io(error.to_string()))
     }
 
@@ -388,18 +451,31 @@ impl InstanceTransport {
             TransportError::Io(error.to_string())
         }
     }
+
+    fn validate_output_descriptors(descriptors: &[OwnedFd]) -> Result<(), TransportError> {
+        for descriptor in descriptors {
+            let stat = fstat(descriptor).map_err(|error| TransportError::Io(error.to_string()))?;
+            let flags =
+                fcntl_getfl(descriptor).map_err(|error| TransportError::Io(error.to_string()))?;
+            if !FileType::from_raw_mode(stat.st_mode).is_fifo() || !flags.contains(OFlags::WRONLY) {
+                return Err(TransportError::Protocol(ProtocolError::DescriptorMismatch));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
 pub struct BridgeFrameReader {
     buffered: Vec<u8>,
+    output_descriptors: Vec<OwnedFd>,
 }
 
 impl BridgeFrameReader {
     pub fn try_receive(
         &mut self,
         stream: &mut UnixStream,
-    ) -> Result<Option<BridgeInvocation>, TransportError> {
+    ) -> Result<Option<BridgeMessage>, TransportError> {
         loop {
             if self.buffered.len() >= 4 {
                 let header = self.buffered[..4]
@@ -413,25 +489,56 @@ impl BridgeFrameReader {
                 let frame_length = payload_length + 4;
                 if self.buffered.len() >= frame_length {
                     let frame: Vec<u8> = self.buffered.drain(..frame_length).collect();
-                    return FrameCodec::decode_bridge(&frame)
-                        .map(Some)
-                        .map_err(TransportError::from);
+                    let invocation = FrameCodec::decode_bridge(&frame)?;
+                    let expected = if invocation.capture_output {
+                        OUTPUT_DESCRIPTORS
+                    } else {
+                        0
+                    };
+                    if self.output_descriptors.len() != expected {
+                        self.output_descriptors.clear();
+                        return Err(TransportError::Protocol(ProtocolError::DescriptorMismatch));
+                    }
+                    InstanceTransport::validate_output_descriptors(&self.output_descriptors)?;
+                    return Ok(Some(BridgeMessage {
+                        invocation,
+                        output_descriptors: take(&mut self.output_descriptors),
+                    }));
                 }
             }
 
             let mut bytes = [0_u8; 8192];
-            match stream.read(&mut bytes) {
-                Ok(0) => return Err(TransportError::Closed),
-                Ok(count) => self.buffered.extend_from_slice(&bytes[..count]),
-                Err(error)
-                    if error.kind() == ErrorKind::WouldBlock
-                        || error.kind() == ErrorKind::TimedOut =>
-                {
+            let mut slices = [IoSliceMut::new(&mut bytes)];
+            let mut control_bytes =
+                [MaybeUninit::uninit(); cmsg_space!(ScmRights(OUTPUT_DESCRIPTORS))];
+            let mut control = RecvAncillaryBuffer::new(&mut control_bytes);
+            let result = match recvmsg(&*stream, &mut slices, &mut control, RecvFlags::CMSG_CLOEXEC)
+            {
+                Ok(result) => result,
+                Err(error) if error == Errno::AGAIN || error == Errno::WOULDBLOCK => {
                     return Ok(None);
                 }
-                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) if error == Errno::INTR => continue,
                 Err(error) => return Err(TransportError::Io(error.to_string())),
+            };
+            if result.bytes == 0 {
+                return Err(TransportError::Closed);
             }
+            for message in control.drain() {
+                match message {
+                    RecvAncillaryMessage::ScmRights(received) => {
+                        self.output_descriptors.extend(received)
+                    }
+                    _ => return Err(TransportError::UnsupportedAncillaryMessage),
+                }
+            }
+            if result.flags.contains(ReturnFlags::CTRUNC)
+                || self.output_descriptors.len() > OUTPUT_DESCRIPTORS
+            {
+                self.output_descriptors.clear();
+                return Err(TransportError::TruncatedDescriptors);
+            }
+            self.buffered.extend_from_slice(&bytes[..result.bytes]);
         }
     }
 }
@@ -440,14 +547,16 @@ impl BridgeFrameReader {
 mod tests {
     use super::{BridgeFrameReader, InstanceTransport, LocalSocket, TransportError};
     use crate::{
-        types::{Acknowledgement, Invocation},
+        types::{Acknowledgement, Invocation, OUTPUT_DESCRIPTORS},
         FrameCodec, ProtocolError,
     };
     use rustix::{
         cmsg_space,
         fd::{AsFd, OwnedFd},
+        fs::{fcntl_getfl, OFlags},
         io::{fcntl_getfd, FdFlags, IoSlice},
         net::{sendmsg, SendAncillaryBuffer, SendAncillaryMessage, SendFlags},
+        pipe::{pipe_with, PipeFlags},
     };
     use std::{
         fs::{self, File},
@@ -473,12 +582,11 @@ mod tests {
         let source = descriptor();
         let name = format!("import-{}", "a".repeat(32));
         let request = invocation(vec![name]);
-        InstanceTransport::send_request(&sender, &request, &[source]).expect("send request");
-        let (decoded, descriptors) =
-            InstanceTransport::receive_request(&receiver).expect("receive request");
-        assert_eq!(decoded, request);
-        assert_eq!(descriptors.len(), 1);
-        assert!(fcntl_getfd(&descriptors[0])
+        InstanceTransport::send_request(&sender, &request, &[source], &[]).expect("send request");
+        let decoded = InstanceTransport::receive_request(&receiver).expect("receive request");
+        assert_eq!(decoded.invocation, request);
+        assert_eq!(decoded.import_descriptors.len(), 1);
+        assert!(fcntl_getfd(&decoded.import_descriptors[0])
             .expect("received descriptor flags")
             .contains(FdFlags::CLOEXEC));
     }
@@ -496,11 +604,10 @@ mod tests {
                 .write_all(&frame[1..])
                 .expect("write remaining frame");
         });
-        let (decoded, descriptors) =
-            InstanceTransport::receive_request(&receiver).expect("receive request");
+        let decoded = InstanceTransport::receive_request(&receiver).expect("receive request");
         writer.join().expect("writer thread");
-        assert_eq!(decoded, request);
-        assert!(descriptors.is_empty());
+        assert_eq!(decoded.invocation, request);
+        assert!(decoded.import_descriptors.is_empty());
     }
 
     #[test]
@@ -558,10 +665,46 @@ mod tests {
         sender
             .write_all(&frame[2..])
             .expect("write remaining frame");
-        assert_eq!(
-            reader.try_receive(&mut receiver).expect("complete frame"),
-            Some(bridge)
-        );
+        let message = reader
+            .try_receive(&mut receiver)
+            .expect("complete frame")
+            .expect("bridge request");
+        assert_eq!(message.invocation, bridge);
+        assert!(message.output_descriptors.is_empty());
+    }
+
+    #[test]
+    fn bridge_transfers_exactly_two_write_only_output_pipes() {
+        let (sender, mut receiver) = UnixStream::pair().expect("socket pair");
+        receiver.set_nonblocking(true).expect("nonblocking socket");
+        let (_, stdout_write) = pipe_with(PipeFlags::CLOEXEC).expect("stdout pipe");
+        let (_, stderr_write) = pipe_with(PipeFlags::CLOEXEC).expect("stderr pipe");
+        let request = FrameCodec::encode_forwarded_arguments(
+            &["/usr/bin/probe".into()],
+            &["--forwarded".into()],
+            Vec::new(),
+            true,
+        )
+        .expect("forward request");
+        let bridge = FrameCodec::to_bridge(&request).expect("bridge request");
+        InstanceTransport::send_bridge(&sender, &bridge, &[stdout_write, stderr_write])
+            .expect("send output pipes");
+
+        let mut reader = BridgeFrameReader::default();
+        let message = reader
+            .try_receive(&mut receiver)
+            .expect("receive bridge request")
+            .expect("complete bridge request");
+        assert_eq!(message.invocation, bridge);
+        assert_eq!(message.output_descriptors.len(), OUTPUT_DESCRIPTORS);
+        for descriptor in &message.output_descriptors {
+            assert!(fcntl_getfd(descriptor)
+                .expect("received descriptor flags")
+                .contains(FdFlags::CLOEXEC));
+            assert!(fcntl_getfl(descriptor)
+                .expect("received descriptor mode")
+                .contains(OFlags::WRONLY));
+        }
     }
 
     #[test]

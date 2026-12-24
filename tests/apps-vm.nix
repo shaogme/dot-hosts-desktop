@@ -72,11 +72,24 @@ let
             /tmp/import/*|/tmp/app-import-inbox/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
           esac
         ''}
+        ${lib.optionalString (id == "firefox") ''
+          if [ "''${1-}" = hold ]; then
+            touch "$HOME/log-probe-ready"
+            while [ ! -e "$HOME/log-probe-release" ]; do sleep .05; done
+            printf '%s\n' 'managed-app primary hold probe'
+            exit 0
+          fi
+        ''}
         ${lib.optionalString (id == "telegram-desktop") ''
           case "''${1-}" in
             /tmp/import/*|/tmp/app-import-inbox/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
           esac
         ''}
+        if [ "''${1-}" = log-probe ]; then
+          printf '%s\n' 'managed-app stdout probe'
+          printf '%s\n' 'managed-app stderr probe' >&2
+          exit 0
+        fi
         ${pkgs.python3}/bin/python3 -I ${./apps-probe.py} ${id} "$@"
         ${lib.optionalString (id == "peazip") ''
           echo compressed >sample
@@ -126,6 +139,8 @@ let
       for argument in "$@"; do echo "arg=$argument"; done
       test "$(cat "$1")" = fixture
     } > "$HOME/yazi-result"
+    printf '%s\n' 'managed-app tty stdout probe'
+    printf '%s\n' 'managed-app tty stderr probe' >&2
   '';
   yaziProbeConfig =
     portalOpen:
@@ -190,6 +205,10 @@ let
     };
   } { };
   portalApp = probe "clash-verge" { app.xdgOpen = "host"; } { };
+  loggingDisabledProbe = probe "clash-verge" { app.logging.enable = false; } { };
+  firefoxLogProbe = probe "firefox" {
+    app.xdgOpen = "host";
+  } { };
   file = probe "clash-verge" {
     app.grants.input = {
       purpose = "import";
@@ -324,6 +343,16 @@ let
         test -n "$wayland_socket" || { cat sway.log; ps -u "$(id -u)" -o pid,args; exit 1; }
         export WAYLAND_DISPLAY="''${wayland_socket##*/}"
         ${wechatWayland}/bin/wechat wayland
+        ${loggingDisabledProbe}/bin/clash-verge log-probe >log-disabled.stdout 2>log-disabled.stderr
+        grep -Fx 'managed-app stdout probe' log-disabled.stdout
+        grep -Fx 'managed-app stderr probe' log-disabled.stderr
+        test ! -e "$HOME/.local/state/managed-apps/clash-verge/app.log"
+        ${v}/bin/v2rayn log-probe >log-probe.stdout 2>log-probe.stderr
+        grep -Fx 'managed-app stdout probe' log-probe.stdout
+        grep -Fx 'managed-app stderr probe' log-probe.stderr
+        grep -F 'managed-app stdout probe' "$HOME/.local/state/managed-apps/v2rayn/app.log"
+        grep -F 'managed-app stderr probe' "$HOME/.local/state/managed-apps/v2rayn/app.log"
+        test "$(stat -c '%a' "$HOME/.local/state/managed-apps/v2rayn/app.log")" = 600
         mkdir Downloads 下载 Work Output Overlap
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
         if ! script -q -e -c '${fileManagerProbe}/bin/clash-verge-file-manager "$HOME/Yazi input/document.txt"' /dev/null >yazi-launch.log 2>&1; then
@@ -335,6 +364,10 @@ let
         grep -Fx 'tty-stderr' .sandboxes/clash-verge/yazi-result
         grep -Fx 'portal=no' .sandboxes/clash-verge/yazi-result
         grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/yazi-result
+        grep -F 'managed-app tty stdout probe' yazi-launch.log
+        grep -F 'managed-app tty stderr probe' yazi-launch.log
+        grep -F 'managed-app tty stdout probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"
+        grep -F 'managed-app tty stderr probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"
         if ! script -q -e -c '${portalFileManagerProbe}/bin/clash-verge-file-manager "$HOME/Yazi input/document.txt"' /dev/null >yazi-portal-launch.log 2>&1; then
           cat yazi-portal-launch.log
           exit 1
@@ -519,6 +552,29 @@ let
         sleep .1
       done
       test -S "$XDG_RUNTIME_DIR/pulse/native"
+      firefox_log="$HOME/.local/state/managed-apps/firefox/app.log"
+      ${firefoxLogProbe}/bin/firefox hold >firefox-primary.stdout 2>firefox-primary.stderr &
+      firefox_primary_pid=$!
+      for i in {1..100}; do
+        if test -e "$HOME/.sandboxes/firefox/log-probe-ready"; then break; fi
+        sleep .1
+      done
+      test -e "$HOME/.sandboxes/firefox/log-probe-ready" || {
+        cat firefox-primary.stdout firefox-primary.stderr
+        exit 1
+      }
+      ${firefoxLogProbe}/bin/firefox log-probe >firefox-forward.stdout 2>firefox-forward.stderr
+      grep -Fx 'managed-app stdout probe' firefox-forward.stdout
+      grep -Fx 'managed-app stderr probe' firefox-forward.stderr
+      for i in {1..100}; do
+        if grep -Fq 'managed-app stderr probe' "$firefox_log"; then break; fi
+        sleep .1
+      done
+      grep -F 'managed-app stdout probe' "$firefox_log"
+      grep -F 'managed-app stderr probe' "$firefox_log"
+      touch "$HOME/.sandboxes/firefox/log-probe-release"
+      wait "$firefox_primary_pid"
+      grep -F 'managed-app primary hold probe' "$firefox_log"
       test_firefox_forwarding() {
         app_id="$1"
         label="$2"
@@ -651,6 +707,7 @@ pkgs.testers.nixosTest {
       overlapping
       fileManagerProbe
       portalFileManagerProbe
+      firefoxLogProbe
     ];
     xdg.mime.defaultApplications = {
       "x-scheme-handler/http" = [ "firefox.desktop" ];
