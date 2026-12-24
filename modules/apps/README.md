@@ -82,7 +82,7 @@
 | `microsoft-edge.app`、`microsoft-edge-dev.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Fcitx；`files.download`：rw 目录，`files.shared`：ro 目录 |
 | `onlyoffice.app` | X11 | 默认选择 GPU 渲染与 Fcitx XIM；`files.import`：只读文件；`files.work`：ro/rw 目录 |
 | `peazip.app` | X11 | GPU 渲染；`files.import`：只读文件；`files.output`：rw 目录 |
-| `qq.app` | Wayland、宿主网络、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
+| `qq.app` | X11/XWayland、宿主网络、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
 | `steam.app`（opt-in） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 默认选择 StatusNotifier 托盘；游戏手柄；`files.library`：rw 目录 |
 | `steam.steam-run`（opt-in） | 无 | 无 |
 | `telegram-desktop.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |

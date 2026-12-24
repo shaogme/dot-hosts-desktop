@@ -3,7 +3,7 @@
   state.homeDirs = [ "Downloads" ".config/QQ" ];
   entries.app = {
     repeatOpen.strategy = "reuse-sandbox";
-    required.display = "wayland";
+    required.display = "x11";
     required.nested = "user";
     reasons.nested = "Electron 渲染进程的 Chromium 沙箱需要嵌套用户命名空间";
     required.network = "host";
@@ -30,7 +30,7 @@
       kind = "directory";
       modes = [ "rw" ];
     };
-    reasons."display" = "Wayland 图形界面";
+    reasons."display" = "XWayland 图形界面与 QQ X11 剪贴板";
     reasons."network" = "连接远程服务或下载依赖";
     reasons."graphics" = "GPU 加速界面渲染";
     reasons."fonts" = "读取系统统一字体包以渲染界面";

@@ -36,7 +36,7 @@ mkSandboxedApp.electronApp {
 
 
   preRunHooks = [
-    ''set -- --ozone-platform=wayland "$@"''
+    ''set -- --ozone-platform=x11 "$@"''
     ''mkdir -p "$HOME/.config/QQ"''
     ''rm -rf "$HOME/.config/QQ/crash_files"/* 2>/dev/null || true''
   ];
