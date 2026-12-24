@@ -22,6 +22,10 @@ let
   rustRuntime = import ./rust-runtime.nix { inherit pkgs; };
   busProxyPackage = import ./xdg-dbus-proxy.nix { inherit pkgs; };
   policies = (import ./policy.nix { inherit lib; }).compile id settings;
+  regularFileMimeTypes = pkgs.runCommand "managed-app-regular-file-mime-types" { } ''
+    ${pkgs.gnugrep}/bin/grep -Ev '^(inode/|x-scheme-handler/|x-content/)' \
+      "${pkgs.shared-mime-info}/share/mime/types" > "$out"
+  '';
   fileManagerFor =
     entry: policy:
     if policy.fileManager == null then
@@ -41,14 +45,61 @@ let
         executableName =
           backend.executableName
             or (throw "${id}.${entry}: backend '${backendId}' has no executable name");
+        defaultOpen = backend.defaultOpen or null;
+        defaultOpenExecutableName = if defaultOpen == null then null else "${executableName}-default-open";
+        backendEnvironment = lib.concatStringsSep "\n" (
+          lib.mapAttrsToList (
+            name: value: "export ${lib.escapeShellArg "${name}=${value}"}"
+          ) (backend.environment or { })
+        );
         launcher = pkgs.writeShellScript "${id}-${entry}-${backendId}-file-manager" ''
-          ${lib.concatStringsSep "\n" (
-            lib.mapAttrsToList (
-              name: value: "export ${lib.escapeShellArg "${name}=${value}"}"
-            ) (backend.environment or { })
-          )}
+          ${backendEnvironment}
           exec ${lib.escapeShellArgs command} "$@"
         '';
+        defaultOpenLauncher =
+          if defaultOpen == null then
+            null
+          else
+            pkgs.writeShellScript "${id}-${entry}-${backendId}-default-open" ''
+              ${backendEnvironment}
+              if [ -t 0 ] && [ -t 1 ] && [ -t 2 ]; then
+                exec /run/app-bin/${executableName} "$@"
+              fi
+              exec ${lib.escapeShellArgs defaultOpen.command} "$@"
+            '';
+        defaultOpenDesktopFile = "${id}-${entry}-default-opener.desktop";
+        defaultOpenData =
+          if defaultOpen == null then
+            null
+          else
+            pkgs.runCommand "${id}-${entry}-default-opener-data" { } ''
+              mkdir -p "$out/share/applications"
+              mime_types="$(
+                {
+                  cat "${regularFileMimeTypes}"
+                  printf '%s\n' application/octet-stream inode/directory
+                } | sort -u
+              )"
+              mime_list="$(printf '%s\n' "$mime_types" | tr '\n' ';')"
+              {
+                printf '%s\n' '[Desktop Entry]'
+                printf '%s\n' 'Type=Application'
+                printf '%s\n' 'Name=${defaultOpen.desktopName}'
+                printf '%s\n' 'Icon=${defaultOpen.icon}'
+                printf '%s\n' 'Exec=/run/app-bin/${defaultOpenExecutableName} %F'
+                printf '%s\n' 'Terminal=false'
+                printf '%s\n' 'NoDisplay=true'
+                printf 'MimeType=%s\n' "$mime_list"
+              } > "$out/share/applications/${defaultOpenDesktopFile}"
+              {
+                printf '%s\n' '[Default Applications]'
+                while IFS= read -r mime_type; do
+                  printf '%s=%s;\n' "$mime_type" '${defaultOpenDesktopFile}'
+                done <<EOF
+              $mime_types
+              EOF
+              } > "$out/share/applications/mimeapps.list"
+            '';
         tools =
           if runtimePackages == [ ] then
             null
@@ -68,6 +119,10 @@ let
           configTarget
           executableName
           launcher
+          defaultOpen
+          defaultOpenData
+          defaultOpenExecutableName
+          defaultOpenLauncher
           runtimePackages
           tools
           ;
@@ -75,6 +130,11 @@ let
           ++ lib.optional (configDirectory != null) configDirectory
           ++ lib.optional (tools != null) tools
           ++ runtimePackages
+          ++ lib.optional (defaultOpenData != null) defaultOpenData
+          ++ lib.optional (defaultOpenLauncher != null) defaultOpenLauncher
+          ++ lib.optionals (defaultOpen != null) (
+            builtins.filter (argument: lib.hasPrefix "/nix/store/" argument) defaultOpen.command
+          )
           ++ (backend.rootPaths or [ ]);
       };
   fileManagerRuntimes = lib.mapAttrs (entry: policy: fileManagerFor entry policy) policies;
@@ -325,6 +385,17 @@ let
       fileManagerEnabled = fileManager != null;
       display = p.display or null;
       xdgOpen = (p.xdgOpen or null) == "host";
+      localDefaultOpenEnabled = fileManagerEnabled && fileManager.defaultOpen != null;
+      xdgOpenExecutable =
+        if !xdgOpen then
+          null
+        else if localDefaultOpenEnabled then
+          pkgs.writeShellScript "${id}-${entry}-xdg-open-local" ''
+            exec ${rustRuntime}/bin/xdg-open-portal \
+              --local-handler /run/app-bin/${fileManager.defaultOpenExecutableName} -- "$@"
+          ''
+        else
+          "${xdgOpenHelper}/bin/xdg-open";
       home = if private then "/home/chatgpt" else "/home/app";
       downloadGrant = lib.findFirst (
         grant: grant.purpose == "download" && grant.target.home != null
@@ -377,14 +448,15 @@ let
             exactPath "/org/freedesktop/portal/desktop"
           )
         ))
-        ++ lib.optionals xdgOpen [
+        ++ lib.optional xdgOpen (
           (call portalName "org.freedesktop.portal.OpenURI" "OpenURI" (
             exactPath "/org/freedesktop/portal/desktop"
           ))
-          (call portalName "org.freedesktop.portal.OpenURI" "OpenFile" (
+        )
+        ++ lib.optional (xdgOpen && !localDefaultOpenEnabled) (
+          call portalName "org.freedesktop.portal.OpenURI" "OpenFile" (
             exactPath "/org/freedesktop/portal/desktop"
           ))
-        ]
         ++ lib.optional (p ? notifications) (
           call (exactName "org.freedesktop.Notifications") "org.freedesktop.Notifications" "Notify" (
             exactPath "/org/freedesktop/Notifications"
@@ -491,7 +563,9 @@ let
         XDG_CONFIG_HOME = "${home}/.config";
         XDG_CACHE_HOME = "${home}/.cache";
         XDG_DATA_DIRS = lib.concatStringsSep ":" (
-          [ "/usr/share" ] ++ map (d: "${d}/share") (builtins.attrNames drivers)
+          lib.optional localDefaultOpenEnabled "/run/app-defaults"
+          ++ [ "/usr/share" ]
+          ++ map (d: "${d}/share") (builtins.attrNames drivers)
         );
         SSL_CERT_FILE = ca;
         MANAGED_APP_ID = id;
@@ -499,7 +573,7 @@ let
         MANAGED_APP_LOG_LEVEL = policy.logging.level;
         MANAGED_APP_LOG_FORMAT = policy.logging.format;
       }
-      // lib.optionalAttrs xdgOpen {
+      // lib.optionalAttrs (xdgOpen && !localDefaultOpenEnabled) {
         GIO_USE_PORTALS = "1";
       }
       // lib.optionalAttrs (downloadGrant != null) {
@@ -591,7 +665,7 @@ let
           pkgs.cacert
           fonts
         ]
-        ++ lib.optional xdgOpen xdgOpenHelper
+        ++ lib.optional xdgOpen xdgOpenExecutable
         ++ lib.optional reuseSandbox rustRuntime
         ++ lib.optional inputMethodEnabled inputMethodMachineId
         ++ lib.optional (gtkInputMethodCache != null) gtkInputMethodCache
@@ -680,10 +754,16 @@ let
           record "busProxy" "socket" "proxy" "${runtime}/bus" "ro" "按方法过滤的会话代理"
         )
         ++ lib.optional xdgOpen (
-          resource "xdgOpen" "executable" "${xdgOpenHelper}/bin/xdg-open" "/run/app-bin/xdg-open" "ro"
+          resource "xdgOpen" "executable" xdgOpenExecutable "/run/app-bin/xdg-open" "ro"
         )
         ++ lib.optional fileManagerEnabled (
           record "baseline" "executable" "${fileManager.launcher}" "/run/app-bin/${fileManager.executableName}" "ro" "入口专属文件管理器"
+        )
+        ++ lib.optional localDefaultOpenEnabled (
+          record "baseline" "executable" "${fileManager.defaultOpenLauncher}" "/run/app-bin/${fileManager.defaultOpenExecutableName}" "ro" "入口专属默认文件处理器"
+        )
+        ++ lib.optional localDefaultOpenEnabled (
+          record "baseline" "link" (toString fileManager.defaultOpenData) "/run/app-defaults" "ro" "入口专属 MIME 默认关联"
         )
         ++ lib.optional (fileManagerEnabled && fileManager.tools != null) (
           record "baseline" "link" "${fileManager.tools}/bin" "/run/app-tools" "ro" "文件管理器运行工具"

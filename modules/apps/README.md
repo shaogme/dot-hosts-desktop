@@ -199,7 +199,9 @@ desktop.apps.vscode.entries.app.grants.repo = {
 
 ### XDG 应用互相调用
 
-图形入口默认获得可选权限 `xdgOpen = "host"`。它只代理 Portal 的 `OpenURI` 和 `OpenFile` 方法，并在沙箱私有目录提供 Portal 版 `xdg-open`，放在 `PATH` 最前端；GIO 应用也会启用 Portal 路径。D-Bus 权限以类型化计划传给代理，launcher 在 0700 runtime 子目录中独占创建 0600 JSON 配置并使用上游 v1 schema 启动代理。应用可按宿主机的 XDG 默认 handler 打开 URI，或把自己可读的单个本地文件交给宿主机选择的程序。宿主的 `.desktop` handler 若指向另一个受管应用，该应用仍由自己的沙箱启动器启动，因此 app→app 通过宿主 XDG 路由完成。
+图形入口默认获得可选权限 `xdgOpen = "host"`。它在沙箱私有目录提供 `xdg-open`，放在 `PATH` 最前端。未声明默认文件处理器的入口会代理 Portal `OpenURI` 和 `OpenFile`，并强制 GIO 使用 Portal；启用本地默认文件处理器的入口只代理 `OpenURI`，`xdg-open` 的本地路径和本机 `file:` URI 会在当前沙箱调用该处理器，其它 URI 继续交给宿主 Portal。D-Bus 权限以类型化计划传给代理，launcher 在 0700 runtime 子目录中独占创建 0600 JSON 配置并使用上游 v1 schema 启动代理。
+
+本地默认处理器的入口不开放 `org.freedesktop.portal.OpenFile`。应用直接调用该 Portal 方法会被拒绝；经 `xdg-open` 打开的本地路径仍沿用当前入口已有的 HOME 和文件授权。入口未选择带默认打开能力的 backend，或将 `fileManager` 设为 `null` 时，保留原有 Portal `OpenFile` 行为。宿主 MIME 默认项、宿主 `applications` 目录和 URI scheme handler 不会进入沙箱。
 
 Firefox 还需要通过 `dbus` 代理自身的会话名称，才能在同构建共享沙箱中接收后续链接。计划使用上游 JSON v1 的 `callbacks` 规则，限定唯一发送方发往客户端 unique name 或 Firefox 自有名称的 `/org/mozilla/firefox/Remote.OpenURL`；`unicast_signals` 也由类型化计划支持，未配置时不增加入站信号权限。稳定版使用 `firefox`，Developer Edition 使用 `firefox-developer-edition`；两者都不开放宿主会话总线的其他服务。
 
@@ -256,7 +258,7 @@ desktop.apps.steam.entries.app.gamepad = "joystick";
 
 ### 托管应用文件管理器
 
-入口可通过 `desktop.apps.<app>.entries.<entry>.fileManager` 选择已注册的后端 ID。设置为 `null` 会关闭该入口的文件管理器；未注册的 ID 会在应用求值时报告对应应用、入口和缺失 ID。此字段只控制入口闭包、可选配置挂载和独立启动命令，不属于权限策略，也不会写入 v7 run plan。基础配置会为清单中启用的入口设置默认后端；主机可逐入口覆盖或关闭：
+入口可通过 `desktop.apps.<app>.entries.<entry>.fileManager` 选择已注册的后端 ID。设置为 `null` 会关闭该入口的文件管理器和它声明的默认文件关联；未注册的 ID 会在应用求值时报告对应应用、入口和缺失 ID。此字段控制入口闭包、可选配置挂载、独立启动命令和后端声明的桌面集成，不属于权限策略，也不会写入 v7 run plan。基础配置会为清单中启用的入口设置默认后端；主机可逐入口覆盖或关闭：
 
 ```nix
 desktop.apps.firefox.entries.app.fileManager = "backend-id";
@@ -270,9 +272,11 @@ desktop.apps.firefox.entries.app.fileManager = lib.mkForce null;
 
 选中后，入口内会提供后端声明的命令名。终端也可通过 `<app>-file-manager` 或 `<app>-<entry>-file-manager` 独立启动文件管理器。该命令沿用入口的 HOME、授权、状态域、环境和 Bubblewrap 计划，并保留交互式终端 I/O。传入的文件路径仍由入口的文件授权与导入策略处理。
 
-后端在 `desktop.fileManager.backends.<id>` 注册启动 argv、命令名、运行依赖、环境变量、可选配置生成函数、配置挂载目标和额外闭包根。应用沙盒只挂载所选后端声明的文件和配置，不挂载宿主 HOME。配置生成函数可根据入口是否允许宿主 `xdgOpen` 调整 Portal 行为。文件管理器仍只能访问入口 HOME 和已有授权路径；选择后端不会增加文件授权。
+后端在 `desktop.fileManager.backends.<id>` 注册启动 argv、命令名、运行依赖、环境变量、可选配置生成函数、配置挂载目标和额外闭包根。后端可选声明默认打开元数据；声明后，模块会为每个应用入口生成独立的 Desktop Entry 和 `mimeapps.list`。该入口将 `inode/directory`、共享 MIME 数据库中的普通文件类型和 `application/octet-stream` 默认交给所选处理器。配置生成函数可根据入口是否允许宿主 `xdgOpen` 调整行为。文件管理器仍只能访问入口 HOME 和已有授权路径；选择后端不会增加文件授权。
 
-文件管理器后端自己的配置选项、配置内容和运行依赖由对应的 `modules/fileManager` 模块说明。设为 `null` 的入口不会生成文件管理器包装器、专用启动计划、闭包根、PATH 项或挂载。
+后端的默认打开元数据缺省为 `null`，自定义后端不会自动获得 MIME 关联。无 TTY 时使用元数据中的 argv 启动处理器，所需 Store 闭包会随入口保留。沙箱用户配置目录中的 `mimeapps.list` 仍可覆盖这些默认项。当前 Yazi backend 为普通文件和目录声明默认打开能力，因此已知文本、图片、压缩包以及未知类型都会默认交给该入口内的 Yazi。
+
+文件管理器后端自己的配置选项、配置内容和运行依赖由对应的 `modules/fileManager` 模块说明。设为 `null` 的入口不会生成文件管理器包装器、专用启动计划、默认 MIME 关联、闭包根、PATH 项或挂载。
 
 ## 应用打包结构
 

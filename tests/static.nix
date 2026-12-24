@@ -384,6 +384,7 @@ let
         exact = base: { kind = "exact"; inherit base; };
         portalName = exact "org.freedesktop.portal.Desktop";
         portalPath = { kind = "exact"; value = "/org/freedesktop/portal/desktop"; };
+        hasLocalDefaults = lib.hasPrefix "/run/app-defaults:" run.environment.XDG_DATA_DIRS;
     in run.grants == {} && proxy != null && proxy.backends == [
       { name = "session"; address.kind = "session"; }
     ] && proxy.defaultBackend == "session" && proxy.routes == [] && proxy.deny == [] && proxy.aliases == []
@@ -395,21 +396,33 @@ let
         { kind = "pid_id"; base = "org.kde.StatusNotifierItem"; }
         { kind = "pid_id"; base = "org.freedesktop.StatusNotifierItem"; }
       ]
-      && proxy.policy.calls == [
-        { name = portalName; interface = "org.freedesktop.portal.OpenURI"; member = "OpenURI"; path = portalPath; }
-        { name = portalName; interface = "org.freedesktop.portal.OpenURI"; member = "OpenFile"; path = portalPath; }
-      ]
+      && proxy.policy.calls == (
+        [
+          { name = portalName; interface = "org.freedesktop.portal.OpenURI"; member = "OpenURI"; path = portalPath; }
+        ]
+        ++ lib.optional (!hasLocalDefaults) {
+          name = portalName;
+          interface = "org.freedesktop.portal.OpenURI";
+          member = "OpenFile";
+          path = portalPath;
+        }
+      )
       && proxy.policy.broadcasts == [] && proxy.policy.callbacks == []
       && proxy.policy.unicast_signals == [] && run.permissions.network == "host"
       && ((run.permissions.xdgOpen or null) != "host" || (
-        run.environment.GIO_USE_PORTALS == "1"
+        (run.environment.GIO_USE_PORTALS or null) == (if hasLocalDefaults then null else "1")
         && lib.any (mount:
           mount.target == "/run/app-bin/xdg-open"
           && mount.kind == "executable"
           && lib.hasPrefix "/nix/store/" mount.source
-          && lib.hasInfix "sandboxed-xdg-open-rust" mount.source
-          && lib.hasSuffix "/bin/xdg-open" mount.source
+          && (
+            if hasLocalDefaults then
+              lib.hasSuffix "-xdg-open-local" mount.source
+            else
+              lib.hasSuffix "/bin/xdg-open" mount.source
+          )
         ) run.mounts
+        && (hasLocalDefaults == lib.any (mount: mount.target == "/run/app-defaults") run.mounts)
       ))
       && (run.permissions.route or null) == (if socksTunEnabled then "bypass" else null)
       && run.bypassGid == (if socksTunEnabled then proxyBypassGid else null)

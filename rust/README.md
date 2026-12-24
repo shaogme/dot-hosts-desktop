@@ -39,7 +39,7 @@ flowchart TD
 | [`app-instance-runner`](crates/app-instance-runner) | 库 + 二进制 | 在沙箱内启动主应用，接收并启动转发命令，回收子进程，并在主应用和转发进程结束后返回主应用状态。 |
 | [`app-sandbox`](crates/app-sandbox) | 库 | 将阶段计划和已打开的描述符转换成 bubblewrap 参数；准备隔离命名空间、环境、挂载、设备、生成文件及可选 seccomp filter。 |
 | [`app-launcher`](crates/app-launcher) | 库 + 二进制 | 宿主侧总入口：协调计划、用户目录、路由组、transfer、重复打开策略、bootstrap、D-Bus proxy 和 bubblewrap 生命周期。 |
-| [`xdg-open-portal`](crates/xdg-open-portal) | 库 + 二进制 | 将 URI 交给桌面 `OpenURI` Portal；将本地常规文件或目录的文件描述符交给 `OpenFile` Portal。 |
+| [`xdg-open-portal`](crates/xdg-open-portal) | 库 + 二进制 | 将非文件 URI 交给桌面 `OpenURI` Portal；可将本地常规文件或目录交给入口内的默认处理器，未配置处理器时再使用 `OpenFile` Portal。 |
 
 主要依赖方向如下：`app-launcher` 组合多个库并以既有安全日志 writer 提供事件 sink；各库只通过 tracing 产生事件，不初始化 subscriber。`app-sandbox`、`app-instance-host` 和 `app-transfer` 复用 `app-safe-fs` / `app-plan`；runner 依赖协议库和共享日志 crate。`xdg-open-portal` 使用共享日志 crate、serde 与 zbus。托管 D-Bus 代理由 `modules/apps/lib/xdg-dbus-proxy.nix` 从共享 npins 固定的 shaogme 源码构建。
 
@@ -80,10 +80,10 @@ socket 路径必须是绝对路径，长度不超过 107 字节且不能含 NUL�
 ### `xdg-open-portal`
 
 ```text
-xdg-open URI|FILE [URI|FILE ...]
+xdg-open [--local-handler PATH] URI|FILE [URI|FILE ...]
 ```
 
-只有单独的 `-h` 或 `--help` 被视为帮助参数；开头的 `--` 可用作参数分隔符。普通 URI 通过 Portal `OpenURI` 发送，本地文件路径或 `file:` URI 通过 `OpenFile` 发送文件描述符。仅支持本机 `file:` URI（空主机名或 `localhost`）；本地目标必须是常规文件或目录。
+只有单独的 `-h` 或 `--help` 被视为帮助参数；开头的 `--` 可用作参数分隔符。普通 URI 通过 Portal `OpenURI` 发送。本地文件路径或本机 `file:` URI 在传入 `--local-handler` 时交给该入口内的处理器，否则通过 `OpenFile` 发送文件描述符。仅支持本机 `file:` URI（空主机名或 `localhost`）；本地目标必须是常规文件或目录。
 
 ## 计划 JSON
 

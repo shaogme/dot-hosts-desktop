@@ -69,6 +69,13 @@ let
             portal-localhost) exec xdg-open "file://localhost/home/app/portal-source" ;;
             portal-directory) exec xdg-open "$HOME/portal-directory" ;;
             portal-stop) exec xdg-open "mailto:first-error-probe@example.invalid" "file://remote/tmp/file" "mailto:should-not-open@example.invalid" ;;
+            default-open-path) exec xdg-open "$HOME/portal-source" ;;
+            default-open-directory) exec xdg-open "$HOME/portal-directory" ;;
+            default-open-file-uri) exec xdg-open "file://localhost/home/app/portal-source" ;;
+            default-open-mixed) exec xdg-open "mailto:local-default-probe@example.invalid" "$HOME/portal-source" ;;
+            default-open-invalid) exec xdg-open "file://remote/tmp/file" ;;
+            default-open-fifo) exec xdg-open "$HOME/portal-fifo" ;;
+            default-open-tty) exec /run/app-bin/managed-fm-default-open /grants/input ;;
             /tmp/import/*|/tmp/app-import-inbox/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
           esac
         ''}
@@ -151,6 +158,13 @@ let
         printf '%s\n' 'edit = "hx %s"' > "$out/probe.toml"
       fi
     '';
+  defaultOpenTerminalProbe = pkgs.writeShellScriptBin "default-open-terminal-probe" ''
+    set -eu
+    {
+      echo terminal-launch
+      for argument in "$@"; do echo "terminal-arg=$argument"; done
+    } >> "$FM_DEFAULT_OPEN_LOG"
+  '';
   fileManagerProbe =
     probe "clash-verge"
       {
@@ -192,6 +206,41 @@ let
           configFor = portalOpen: backendProbeConfig portalOpen;
           configTarget = "/run/probe-config";
           environment.FM_PROBE_CONFIG = "/run/probe-config/probe.toml";
+        };
+      };
+  localDefaultOpenProbe =
+    probe "clash-verge"
+      {
+        app.fileManager = "probe";
+        app.xdgOpen = "host";
+        app.grants.input = {
+          purpose = "import";
+          mode = "ro";
+          source.home = "File manager input/document.txt";
+          reason = "Local default opener VM test";
+        };
+      }
+      {
+        fileManagers.probe = {
+          command = [ "${backendProbe}/bin/fm-probe" ];
+          executableName = "managed-fm";
+          runtimePackages = [ pkgs.coreutils ];
+          configFor = portalOpen: backendProbeConfig portalOpen;
+          configTarget = "/run/probe-config";
+          environment = {
+            FM_PROBE_CONFIG = "/run/probe-config/probe.toml";
+            FM_DEFAULT_OPEN_LOG = "/home/app/default-open.log";
+          };
+          defaultOpen = {
+            desktopName = "Probe file manager";
+            icon = "system-file-manager";
+            mimeTypes = "all-regular-files-and-directories";
+            command = [
+              "${defaultOpenTerminalProbe}/bin/default-open-terminal-probe"
+              "-e"
+              "${backendProbe}/bin/fm-probe"
+            ];
+          };
         };
       };
   v = probe "v2rayn" { app.route = "bypass"; } { };
@@ -403,11 +452,34 @@ let
         done
         test -e portal.log.ready || { cat portal-mock.log; exit 1; }
         ${portalApp}/bin/clash-verge portal-help >portal-help.log
-        grep -Fx 'Usage: xdg-open URI|FILE [URI|FILE ...]' portal-help.log
+        grep -Fx 'Usage: xdg-open [--local-handler PATH] URI|FILE [URI|FILE ...]' portal-help.log
         if ${portalApp}/bin/clash-verge portal-empty >portal-empty.log 2>&1; then exit 1; fi
         grep -F 'xdg-open: expected at least one URI or file path' portal-empty.log
         if ${portalApp}/bin/clash-verge portal-separator-empty >portal-separator-empty.log 2>&1; then exit 1; fi
         grep -F 'xdg-open: expected at least one URI or file path' portal-separator-empty.log
+        : >"$HOME/.sandboxes/clash-verge/default-open.log"
+        ${localDefaultOpenProbe}/bin/clash-verge default-open-path </dev/null >default-open-path.log 2>&1
+        grep -Fx 'terminal-launch' "$HOME/.sandboxes/clash-verge/default-open.log"
+        grep -Fx 'terminal-arg=-e' "$HOME/.sandboxes/clash-verge/default-open.log"
+        grep -Fx 'terminal-arg=/home/app/portal-source' "$HOME/.sandboxes/clash-verge/default-open.log"
+        ${localDefaultOpenProbe}/bin/clash-verge default-open-directory </dev/null >default-open-directory.log 2>&1
+        grep -Fx 'terminal-arg=/home/app/portal-directory' "$HOME/.sandboxes/clash-verge/default-open.log"
+        ${localDefaultOpenProbe}/bin/clash-verge default-open-file-uri </dev/null >default-open-file-uri.log 2>&1
+        grep -Fx 'terminal-arg=/home/app/portal-source' "$HOME/.sandboxes/clash-verge/default-open.log"
+        ${localDefaultOpenProbe}/bin/clash-verge default-open-mixed </dev/null >default-open-mixed.log 2>&1
+        grep -Fx 'URI mailto:local-default-probe@example.invalid' portal.log
+        if grep -F 'FILE file:///run/user/1234/doc/xdg-open-test/received.txt' portal.log; then exit 1; fi
+        if ${localDefaultOpenProbe}/bin/clash-verge default-open-invalid </dev/null >default-open-invalid.log 2>&1; then exit 1; fi
+        mkfifo "$HOME/.sandboxes/clash-verge/portal-fifo"
+        if ${localDefaultOpenProbe}/bin/clash-verge default-open-fifo </dev/null >default-open-fifo.log 2>&1; then exit 1; fi
+        if ! script -q -e -c '${localDefaultOpenProbe}/bin/clash-verge default-open-tty' /dev/null >default-open-tty.log 2>&1; then
+          cat default-open-tty.log
+          exit 1
+        fi
+        grep -Fx 'tty-stdin' .sandboxes/clash-verge/file-manager-result
+        grep -Fx 'tty-stdout' .sandboxes/clash-verge/file-manager-result
+        grep -Fx 'tty-stderr' .sandboxes/clash-verge/file-manager-result
+        grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
         ${portalApp}/bin/clash-verge portal-uri
         grep -Fx 'URI mailto:portal-probe@example.invalid' portal.log
         ${portalApp}/bin/clash-verge portal-file

@@ -47,6 +47,7 @@ let
         {
           system.stateVersion = "26.05";
           desktop.fileManager.yazi.enable = lib.mkForce false;
+          desktop.fileManager.yazi.terminal = lib.mkForce "${pkgs.rio}/bin/rio";
           desktop.fileManager.yazi.editor = "hx";
           desktop.portal.termfilechooser.enable = lib.mkForce false;
         }
@@ -277,6 +278,8 @@ let
   configuredFirefoxPlan = configuredData.desktop.apps.firefox.package.passthru.plans.app.run;
   configuredFirefoxFileManagerPlan =
     configuredData.desktop.apps.firefox.package.passthru.fileManagerPlans.app.run;
+  configuredFirefoxDefaultOpenData =
+    (lib.findFirst (mount: mount.target == "/run/app-defaults") { } configuredFirefoxPlan.mounts).source;
   configuredFirefoxDeveloperPlan =
     configuredData.desktop.apps.firefox-developer-edition.package.passthru.plans.app.run;
   configuredTelegramPlan =
@@ -300,6 +303,15 @@ let
       mount: mount.target == "/run/yazi"
     ) { } configuredChatGPTShellFileManagerPlan.mounts).source;
   disabledFileManagerPackage = disabledFileManagerData.desktop.apps.firefox.package;
+  customNoMetadataPlan =
+    (evaluateWithDataDefaults {
+      desktop.apps.firefox.enable = true;
+      desktop.apps.firefox.entries.app.fileManager = "custom-no-default";
+      desktop.fileManager.backends.custom-no-default = {
+        command = [ "${pkgs.hello}/bin/hello" ];
+        executableName = "custom-opener";
+      };
+    }).desktop.apps.firefox.package.passthru.plans.app.run;
   onlyofficeHybrid =
     (evaluate {
       desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-ibus";
@@ -332,6 +344,15 @@ assert vscodeGuiPackage.passthru.desktopLauncher != null;
 assert plans.chatgpt.shell.run.domain == plans.chatgpt.app.run.domain;
 assert plans.chatgpt.shell.bootstrap.generation == plans.chatgpt.app.bootstrap.generation;
 assert plans.chatgpt.shell.bootstrap.roots == plans.chatgpt.app.bootstrap.roots;
+assert lib.any (
+  root: lib.hasInfix "chatgpt-app-default-opener-data" root
+) configuredData.desktop.apps.chatgpt.package.passthru.plans.app.bootstrap.roots;
+assert lib.any (
+  root: lib.hasInfix "chatgpt-app-yazi-default-open" root
+) configuredData.desktop.apps.chatgpt.package.passthru.plans.app.bootstrap.roots;
+assert lib.any (
+  root: lib.hasInfix "rio" root
+) configuredData.desktop.apps.chatgpt.package.passthru.plans.app.bootstrap.roots;
 assert
   plans.chatgpt.app.bootstrap.generation == builtins.hashString "sha256" (
     builtins.toJSON {
@@ -379,6 +400,28 @@ assert lib.any (
 assert lib.any (
   mount: mount.kind == "link" && mount.target == "/run/app-tools"
 ) configuredFirefoxFileManagerPlan.mounts;
+assert lib.hasPrefix "/run/app-defaults:/usr/share" configuredFirefoxPlan.environment.XDG_DATA_DIRS;
+assert !(configuredFirefoxPlan.environment ? GIO_USE_PORTALS);
+assert lib.any (
+  mount: mount.kind == "executable" && mount.target == "/run/app-bin/yazi-default-open"
+) configuredFirefoxPlan.mounts;
+assert lib.any (
+  mount: mount.kind == "executable" && mount.target == "/run/app-bin/xdg-open"
+) configuredFirefoxPlan.mounts;
+assert lib.any (
+  rule: rule.interface == "org.freedesktop.portal.OpenURI" && rule.member == "OpenURI"
+) configuredFirefoxPlan.busProxy.policy.calls;
+assert !(lib.any (
+  rule: rule.interface == "org.freedesktop.portal.OpenURI" && rule.member == "OpenFile"
+) configuredFirefoxPlan.busProxy.policy.calls);
+assert !(lib.any (
+  mount: mount.kind == "executable" && mount.target == "/run/app-bin/yazi-default-open"
+) disabledFileManagerPackage.passthru.plans.app.run.mounts);
+assert customNoMetadataPlan.environment.GIO_USE_PORTALS == "1";
+assert lib.any (
+  rule: rule.interface == "org.freedesktop.portal.OpenURI" && rule.member == "OpenFile"
+) customNoMetadataPlan.busProxy.policy.calls;
+assert !(lib.any (mount: mount.target == "/run/app-defaults") customNoMetadataPlan.mounts);
 assert lib.all (
   entry: entry.run.repeatOpen.strategy == "independent" && entry.run.instance == null
 ) (builtins.attrValues configuredChatGPTFileManagerPlans);
@@ -696,6 +739,11 @@ pkgs.runCommand "sandbox-security-check" { } ''
   test -x ${rustRuntime}/bin/app-launcher
   test -x ${rustRuntime}/bin/app-instance-runner
   test -x ${rustRuntime}/bin/xdg-open-portal
+  grep -Fx 'inode/directory=firefox-app-default-opener.desktop;' ${configuredFirefoxDefaultOpenData}/share/applications/mimeapps.list
+  grep -Fx 'text/plain=firefox-app-default-opener.desktop;' ${configuredFirefoxDefaultOpenData}/share/applications/mimeapps.list
+  grep -Fx 'image/png=firefox-app-default-opener.desktop;' ${configuredFirefoxDefaultOpenData}/share/applications/mimeapps.list
+  grep -Fx 'application/octet-stream=firefox-app-default-opener.desktop;' ${configuredFirefoxDefaultOpenData}/share/applications/mimeapps.list
+  grep -Fx 'Exec=/run/app-bin/yazi-default-open %F' ${configuredFirefoxDefaultOpenData}/share/applications/firefox-app-default-opener.desktop
   grep -F 'xdg-open %s1' ${configuredFirefoxYaziConfig}/yazi.toml
   ! grep -F 'xdg-open' ${configuredChatGPTShellYaziConfig}/yazi.toml
   ! grep -F 'shell ' ${configuredChatGPTShellYaziConfig}/keymap.toml

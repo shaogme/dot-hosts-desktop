@@ -406,6 +406,12 @@ in
       desktop.fileManager.backends.yazi = {
         command = [ "${finalPackage}/bin/yazi" ];
         executableName = "yazi";
+        defaultOpen = {
+          desktopName = "Yazi";
+          icon = "system-file-manager";
+          mimeTypes = "all-regular-files-and-directories";
+          command = [ cfg.terminal "-e" "${finalPackage}/bin/yazi" ];
+        };
         runtimePackages =
           cfg.extraPackages
           ++ cfg.sandbox.extraPackages
