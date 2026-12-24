@@ -9,6 +9,18 @@ from dbus_next.aio import MessageBus
 async def main():
     bus = await MessageBus().connect()
     try:
+        version = await bus.call(
+            Message(
+                destination="org.freedesktop.portal.Desktop",
+                path="/org/freedesktop/portal/desktop",
+                interface="org.freedesktop.DBus.Properties",
+                member="Get",
+                signature="ss",
+                body=["org.freedesktop.portal.FileChooser", "version"],
+            )
+        )
+        if version.message_type != MessageType.METHOD_RETURN or version.body[0].value != 1:
+            raise RuntimeError(f"FileChooser Properties.Get failed: {version}")
         reply = await bus.call(
             Message(
                 destination="org.freedesktop.portal.Desktop",

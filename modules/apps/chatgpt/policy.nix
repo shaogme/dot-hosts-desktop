@@ -1,7 +1,14 @@
 {
   id = "chatgpt";
+  sandboxIdentity = {
+    name = "chatgpt";
+    home = "/home/chatgpt";
+    privateStore = true;
+  };
   state.homeDirs = [ ];
   entries.app = {
+    optional.portal = [ "desktop" ];
+    reasons.portal = "读取桌面配色并接收深浅色切换通知";
     optional.fileChooser = [ "desktop" ];
     reasons.fileChooser = "向桌面文件选择器请求单项文档授权";
     repeatOpen = {
@@ -12,7 +19,6 @@
     required.network = "host";
     required.nested = "user";
     required.graphics = "render";
-    required.portal = "desktop";
     required.seccomp = "development";
     optional.notifications = [ "notify" ];
     optional.tray = [ "status-notifier" ];
@@ -34,7 +40,6 @@
     reasons."network" = "连接远程服务或下载依赖";
     reasons."nested" = "内部沙箱或隔离构建";
     reasons."graphics" = "GPU 加速渲染";
-    reasons."portal" = "桌面设置读取";
     reasons."xdgOpen" = "调用宿主机默认应用或其他桌面应用";
     reasons."seccomp" = "限制开发进程的内核调用";
     reasons."notifications" = "接收应用通知";

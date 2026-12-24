@@ -64,6 +64,52 @@ async def main():
             return False
         if (
             message.path == "/org/freedesktop/portal/desktop"
+            and message.interface == "org.freedesktop.DBus.Properties"
+            and message.member == "Get"
+            and message.body[0] in {
+                "org.freedesktop.portal.Settings",
+                "org.freedesktop.portal.FileChooser",
+            }
+            and message.body[1] == "version"
+        ):
+            bus.send(Message.new_method_return(message, "v", [Variant("u", 1)]))
+            return True
+        if (
+            message.path == "/org/freedesktop/portal/desktop"
+            and message.interface == "org.freedesktop.portal.Settings"
+            and message.member == "Read"
+        ):
+            bus.send(Message.new_method_return(message, "v", [Variant("u", 1)]))
+            return True
+        if (
+            message.path == "/org/freedesktop/portal/desktop"
+            and message.interface == "org.freedesktop.portal.Settings"
+            and message.member == "ReadAll"
+        ):
+            bus.send(
+                Message.new_method_return(
+                    message,
+                    "a{sa{sv}}",
+                    [{"org.freedesktop.appearance": {"color-scheme": Variant("u", 1)}}],
+                )
+            )
+
+            def send_setting_changed():
+                bus.send(
+                    Message(
+                        message_type=MessageType.SIGNAL,
+                        path="/org/freedesktop/portal/desktop",
+                        interface="org.freedesktop.portal.Settings",
+                        member="SettingChanged",
+                        signature="ssv",
+                        body=["org.freedesktop.appearance", "color-scheme", Variant("u", 2)],
+                    )
+                )
+
+            asyncio.get_running_loop().call_later(0.1, send_setting_changed)
+            return True
+        if (
+            message.path == "/org/freedesktop/portal/desktop"
             and message.interface == "org.freedesktop.portal.FileChooser"
             and message.member == "OpenFile"
         ):

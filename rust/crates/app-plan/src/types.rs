@@ -160,6 +160,8 @@ pub struct BusInboundRule {
 pub struct BusProxyPolicy {
     pub see: Vec<BusNameSelector>,
     pub talk: Vec<BusNameSelector>,
+    #[serde(default)]
+    pub start_services: Vec<String>,
     pub own: Vec<BusNamePattern>,
     pub calls: Vec<BusMethodRule>,
     pub broadcasts: Vec<BusMethodRule>,

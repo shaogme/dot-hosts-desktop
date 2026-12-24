@@ -616,7 +616,7 @@ mod tests {
     use super::{ManifestError, ManifestValidator};
     use crate::{
         types::{AccessMode, MountKind, MountSource, PhaseKind},
-        Nullable,
+        BusProxyPlan, Nullable,
     };
     use serde_json::{from_value, json, to_vec, Value};
     use sha2::{Digest, Sha256};
@@ -697,6 +697,7 @@ mod tests {
             "policy": {
                 "see": [],
                 "talk": [],
+                "start_services": ["org.freedesktop.portal.Desktop"],
                 "own": [{"kind": "pid_id", "base": "org.example.StatusNotifierItem"}],
                 "calls": [{
                     "name": {"kind": "exact", "base": "org.freedesktop.portal.Desktop"},
@@ -796,6 +797,15 @@ mod tests {
             Nullable::Value(from_value(multi_backend_proxy()).expect("typed proxy plan"))
         );
 
+        let mut missing_start_services = multi_backend_proxy();
+        missing_start_services["policy"]
+            .as_object_mut()
+            .expect("policy object")
+            .remove("start_services");
+        let defaulted: BusProxyPlan =
+            from_value(missing_start_services).expect("older policy defaults service activation");
+        assert!(defaulted.policy.start_services.is_empty());
+
         let mut missing_backend = input.clone();
         missing_backend["run"]["busProxy"]["routes"][0]["backend"] = json!("missing");
         assert!(ManifestValidator::parse_json(&missing_backend.to_string()).is_err());
@@ -807,6 +817,18 @@ mod tests {
         let mut malformed_pid_id = input.clone();
         malformed_pid_id["run"]["busProxy"]["policy"]["own"][0]["base"] = json!("org.example.*");
         assert!(ManifestValidator::parse_json(&malformed_pid_id.to_string()).is_err());
+
+        let mut malformed_start_service = input.clone();
+        malformed_start_service["run"]["busProxy"]["policy"]["start_services"][0] =
+            json!("org.example.*");
+        assert!(ManifestValidator::parse_json(&malformed_start_service.to_string()).is_err());
+
+        let mut duplicate_start_service = input.clone();
+        duplicate_start_service["run"]["busProxy"]["policy"]["start_services"] = json!([
+            "org.freedesktop.portal.Desktop",
+            "org.freedesktop.portal.Desktop"
+        ]);
+        assert!(ManifestValidator::parse_json(&duplicate_start_service.to_string()).is_err());
 
         let mut invalid_method = input.clone();
         invalid_method["run"]["busProxy"]["policy"]["calls"][0]["member"] = json!("Bad-Method");

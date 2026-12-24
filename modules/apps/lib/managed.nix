@@ -189,7 +189,6 @@ let
       ids = map (grant: grant.id) group;
       source = (builtins.head group).source;
     }) (builtins.attrValues grouped);
-  private = id == "chatgpt";
   linkerLayout = import ./mk-sandboxed-app/mk-linker-layout.nix {
     inherit pkgs lib fhs;
     searchPaths = linkerSearchPaths;
@@ -310,10 +309,6 @@ let
     kind = "exact";
     inherit base;
   };
-  namespaceName = base: {
-    kind = "namespace";
-    inherit base;
-  };
   pidIdName = base: {
     kind = "pid_id";
     inherit base;
@@ -337,8 +332,6 @@ let
   portalName = exactName "org.freedesktop.portal.Desktop";
   fcitxName = exactName "org.fcitx.Fcitx5";
   ibusName = exactName "org.freedesktop.IBus";
-  firefoxName = namespaceName "org.mozilla.firefox";
-  firefoxDeveloperName = namespaceName "org.mozilla.firefox_dev";
   fcitxCalls = [
     (call fcitxName "org.fcitx.Fcitx.InputMethod1" "CreateInputContext" (
       exactPath "/org/freedesktop/portal/inputmethod"
@@ -388,6 +381,7 @@ let
       repeatOpen = policy.repeatOpen;
       reuseSandbox = repeatOpen.strategy == "reuse-sandbox";
       fileManager = fileManagerRuntimes.${entry};
+      sandboxIdentity = policy.sandboxIdentity;
       fileManagerEnabled = fileManager != null;
       display = p.display or null;
       xdgOpen = (p.xdgOpen or null) == "host";
@@ -403,7 +397,7 @@ let
           ''
         else
           "${xdgOpenHelper}/bin/xdg-open";
-      home = if private then "/home/chatgpt" else "/home/app";
+      home = sandboxIdentity.home;
       downloadGrant = lib.findFirst (
         grant: grant.purpose == "download" && grant.target.home != null
       ) null (builtins.attrValues policy.grants);
@@ -450,11 +444,17 @@ let
         else
           null;
       busCalls =
-        (lib.optional (p ? portal) (
+        (policy.bus.calls or [ ])
+        ++ lib.optional (p ? portal) (
           call portalName "org.freedesktop.portal.Settings" "Read" (
             exactPath "/org/freedesktop/portal/desktop"
           )
-        ))
+        )
+        ++ lib.optional (p ? portal) (
+          call portalName "org.freedesktop.portal.Settings" "ReadAll" (
+            exactPath "/org/freedesktop/portal/desktop"
+          )
+        )
         ++ lib.optional xdgOpen (
           (call portalName "org.freedesktop.portal.OpenURI" "OpenURI" (
             exactPath "/org/freedesktop/portal/desktop"
@@ -474,6 +474,11 @@ let
             exactPath "/org/freedesktop/portal/desktop"
           )
         )
+        ++ lib.optional ((p ? portal) || fileChooser) (
+          call portalName "org.freedesktop.DBus.Properties" "Get" (
+            exactPath "/org/freedesktop/portal/desktop"
+          )
+        )
         ++ lib.optional fileChooser (
           call portalName "org.freedesktop.portal.Request" "Close" (
             namespacePath "/org/freedesktop/portal/desktop/request"
@@ -487,66 +492,43 @@ let
         ++ lib.optionals fcitxEnabled fcitxCalls
         ++ lib.optionals ibusEnabled ibusCalls;
       busBroadcasts =
-        firefoxBroadcasts
+        (policy.bus.broadcasts or [ ])
+        ++ lib.optional (p ? portal) (
+          call portalName "org.freedesktop.portal.Settings" "SettingChanged" (
+            exactPath "/org/freedesktop/portal/desktop"
+          )
+        )
         ++ lib.optionals fcitxEnabled fcitxBroadcasts
         ++ lib.optionals ibusEnabled ibusBroadcasts;
-      busCallbacks = lib.unique (
-        lib.optionals ((p.dbus or null) == "firefox") (firefoxCallbacksFor firefoxName)
-        ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") (
-          firefoxCallbacksFor firefoxDeveloperName ++ firefoxCallbacksFor firefoxName
-        )
-      );
-      busUnicastSignals = lib.optional fileChooser {
-        sender = portalName;
-        destination = {
-          kind = "unique";
+      busCallbacks = policy.bus.callbacks or [ ];
+      busUnicastSignals =
+        (policy.bus.unicast_signals or [ ])
+        ++ lib.optional fileChooser {
+          sender = portalName;
+          destination = {
+            kind = "unique";
+          };
+          path = namespacePath "/org/freedesktop/portal/desktop/request";
+          interface = "org.freedesktop.portal.Request";
+          member = "Response";
         };
-        path = namespacePath "/org/freedesktop/portal/desktop/request";
-        interface = "org.freedesktop.portal.Request";
-        member = "Response";
-      };
       busTalk =
-        lib.optionals ((p.dbus or null) == "firefox") [ firefoxName ]
-        ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") [
-          firefoxDeveloperName
-          firefoxName
-        ]
+        (policy.bus.talk or [ ])
         ++ lib.optionals ((p.tray or null) == "status-notifier") [
           (exactName "org.kde.StatusNotifierWatcher")
           (exactName "org.freedesktop.StatusNotifierWatcher")
         ];
-      firefoxBroadcasts =
-        lib.optionals ((p.dbus or null) == "firefox") [ (call firefoxName null null null) ]
-        ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") [
-          (call firefoxDeveloperName null null null)
-          (call firefoxName null null null)
-        ];
-      firefoxCallbacksFor =
-        ownedName:
-        map
-          (destination: {
-            sender = {
-              kind = "unique";
-            };
-            inherit destination;
-            path = exactPath "/org/mozilla/firefox/Remote";
-            interface = "org.mozilla.firefox";
-            member = "OpenURL";
-          })
-          [
-            { kind = "unique"; }
-            ownedName
-          ];
       busOwn =
-        lib.optional ((p.dbus or null) == "firefox") firefoxName
-        ++ lib.optionals ((p.dbus or null) == "firefox-developer-edition") [
-          firefoxDeveloperName
-          firefoxName
-        ]
+        (policy.bus.own or [ ])
         ++ lib.optionals ((p.tray or null) == "status-notifier") [
           (pidIdName "org.kde.StatusNotifierItem")
           (pidIdName "org.freedesktop.StatusNotifierItem")
         ];
+      busStartServices =
+        lib.unique (
+          (policy.bus.start_services or [ ])
+          ++ lib.optional ((p ? portal) || fileChooser || xdgOpen) "org.freedesktop.portal.Desktop"
+        );
       busProxy =
         if
           busCalls != [ ]
@@ -555,6 +537,7 @@ let
           || busUnicastSignals != [ ]
           || busTalk != [ ]
           || busOwn != [ ]
+          || busStartServices != [ ]
         then
           {
             backends = [
@@ -575,13 +558,14 @@ let
               broadcasts = busBroadcasts;
               callbacks = busCallbacks;
               unicast_signals = busUnicastSignals;
+              start_services = busStartServices;
             };
           }
         else
           null;
       environment = {
         HOME = home;
-        USER = if private then "chatgpt" else "app";
+        USER = sandboxIdentity.name;
         PATH =
           (if xdgOpen || fileManagerEnabled then "/run/app-bin:" else "")
           + (if fileManagerEnabled then "/run/app-tools:" else "")
@@ -731,7 +715,7 @@ let
       mounts =
         base
         ++ (
-          if private then
+          if sandboxIdentity.privateStore then
             [
               (volume "${store}/nix" "/nix")
               (volume "${store}/workspace" "/workspace")
@@ -895,7 +879,7 @@ let
       );
       runBase =
         common
-        // (lib.removeAttrs policy [ "fileManager" ])
+        // (lib.removeAttrs policy [ "bus" "fileManager" "sandboxIdentity" "launcherName" ])
         // {
           phase = "run";
           # Host-side logging settings do not enter sandbox permissions or mounts.
@@ -942,10 +926,10 @@ let
     {
       inherit run;
     }
-    // lib.optionalAttrs private { inherit bootstrap; };
+    // lib.optionalAttrs sandboxIdentity.privateStore { inherit bootstrap; };
   # Only the constructor can introduce children of these internal mounts.
   checked =
-    plan:
+    privateStore: plan:
     let
       targets = map (m: m.target) plan.mounts;
       home = plan.environment.HOME or null;
@@ -957,7 +941,7 @@ let
         "/usr"
         "${pkgs.glibc}/etc"
       ]
-      ++ lib.optional private "/nix"
+      ++ lib.optional privateStore "/nix"
       ++ lib.optional (home != null) home;
       valid =
         path:
@@ -972,7 +956,9 @@ let
     in
     assert lib.unique targets == targets && lib.all valid targets;
     plan;
-  plans = lib.mapAttrs (entry: policy: lib.mapAttrs (_: checked) (phases entry policy)) policies;
+  plans = lib.mapAttrs (
+    entry: policy: lib.mapAttrs (_: checked policy.sandboxIdentity.privateStore) (phases entry policy)
+  ) policies;
   fileManagerPlans = lib.mapAttrs (
     entry: fileManager:
     {
@@ -984,7 +970,7 @@ let
         command = [ "/run/app-bin/${fileManager.executableName}" ];
       };
     }
-    // lib.optionalAttrs private { inherit (plans.${entry}) bootstrap; }
+    // lib.optionalAttrs policies.${entry}.sandboxIdentity.privateStore { inherit (plans.${entry}) bootstrap; }
   ) (lib.filterAttrs (_: fileManager: fileManager != null) fileManagerRuntimes);
   wrapper =
     name: plan:
@@ -1012,18 +998,11 @@ let
     paths =
       lib.mapAttrsToList (
         entry: plan:
-        wrapper (
-          if entry == "app" then
-            id
-          else if entry == "steam-run" then
-            entry
-          else
-            "${id}-${entry}"
-        ) plan
+        wrapper policies.${entry}.launcherName plan
       ) plans
       ++ lib.mapAttrsToList (
         entry: plan:
-        wrapper (if entry == "app" then "${id}-file-manager" else "${id}-${entry}-file-manager") plan
+        wrapper "${policies.${entry}.launcherName}-file-manager" plan
       ) fileManagerPlans
       ++ [ keyFiles ]
       ++ map (

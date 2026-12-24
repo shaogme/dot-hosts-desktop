@@ -87,9 +87,14 @@ let
             ${trayProbePython}/bin/python3 ${./status-notifier-app-probe.py}
             exit 0
           fi
+          if [ "''${1-}" = bus-activation-denied ]; then
+            ${trayProbePython}/bin/python3 ${./bus-start-service-probe.py} org.kde.StatusNotifierWatcher
+            exit 0
+          fi
         ''}
         ${lib.optionalString (id == "clash-verge") ''
           case "''${1-}" in
+            portal-settings) exec ${trayProbePython}/bin/python3 ${./portal-settings-probe.py} ;;
             filechooser) exec ${trayProbePython}/bin/python3 ${./apps-filechooser-probe.py} ;;
             portal-uri) exec xdg-open "mailto:portal-probe@example.invalid" ;;
             portal-file) exec xdg-open "$HOME/portal-source" ;;
@@ -109,7 +114,7 @@ let
             /tmp/import/*|/tmp/app-import-inbox/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
           esac
         ''}
-        ${lib.optionalString (id == "firefox") ''
+        ${lib.optionalString (id == "firefox" || id == "firefox-developer-edition") ''
           if [ "''${1-}" = hold ]; then
             touch "$HOME/log-probe-ready"
             while [ ! -e "$HOME/log-probe-release" ]; do sleep .05; done
@@ -304,6 +309,7 @@ let
     };
   } { };
   portalApp = probe "clash-verge" { app.xdgOpen = "host"; } { };
+  portalSettingsProbe = probe "clash-verge" { app.portal = "desktop"; } { };
   fileChooserProbe = probe "clash-verge" { app.fileChooser = "desktop"; } { };
   loggingDisabledProbe = probe "clash-verge" { app.logging.enable = false; } { };
   textLoggingProbe = probe "clash-verge" {
@@ -311,6 +317,9 @@ let
     app.logging.format = "text";
   } { };
   firefoxLogProbe = probe "firefox" {
+    app.xdgOpen = "host";
+  } { };
+  firefoxDeveloperLogProbe = probe "firefox-developer-edition" {
     app.xdgOpen = "host";
   } { };
   file = probe "clash-verge" {
@@ -474,6 +483,10 @@ let
         ${v}/bin/v2rayn log-probe >log-probe.stdout 2>log-probe.stderr
         grep -Fx 'managed-app stdout probe' log-probe.stdout
         grep -Fx 'managed-app stderr probe' log-probe.stderr
+        for i in {1..50}; do
+          if test -f "$HOME/.local/state/managed-apps/v2rayn/app.log"; then break; fi
+          sleep .1
+        done
         grep -F 'managed-app stdout probe' "$HOME/.local/state/managed-apps/v2rayn/app.log"
         grep -F 'managed-app stderr probe' "$HOME/.local/state/managed-apps/v2rayn/app.log"
         grep -F '"schemaVersion":1' "$HOME/.local/state/managed-apps/v2rayn/app.log"
@@ -493,6 +506,7 @@ let
         printf '%s\n' 'export fixture' > \
           "$HOME/.sandboxes/telegram-desktop/Export source/Quarterly report.pdf"
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        systemctl --user import-environment XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY XAUTHORITY
         if ! script -q -e -c '${fileManagerProbe}/bin/clash-verge-file-manager "$HOME/File manager input/document.txt"' /dev/null >file-manager-launch.log 2>&1; then
           cat file-manager-launch.log
           exit 1
@@ -515,15 +529,9 @@ let
         mkdir -p "$HOME/.sandboxes/clash-verge"
         echo 'private app file' >"$HOME/.sandboxes/clash-verge/portal-source"
         mkdir "$HOME/.sandboxes/clash-verge/portal-directory"
-        ${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} \
-          ${downloads}/bin/telegram-desktop "$HOME/portal.log" >portal-mock.log 2>&1 &
-        portal_pid=$!
-        trap 'kill "$portal_pid" 2>/dev/null || true; wait "$portal_pid" 2>/dev/null || true' EXIT
-        for i in {1..100}; do
-          if test -e portal.log.ready; then break; fi
-          sleep .1
-        done
+        ${portalSettingsProbe}/bin/clash-verge portal-settings
         test -e portal.log.ready || { cat portal-mock.log; exit 1; }
+        ${vTray}/bin/v2rayn bus-activation-denied
         ${portalApp}/bin/clash-verge portal-help >portal-help.log
         grep -Fx 'Usage: xdg-open [--local-handler PATH] URI|FILE [URI|FILE ...]' portal-help.log
         if ${portalApp}/bin/clash-verge portal-empty >portal-empty.log 2>&1; then exit 1; fi
@@ -573,9 +581,6 @@ let
         if ${portalApp}/bin/clash-verge portal-stop >portal-stop.log 2>&1; then exit 1; fi
         grep -Fx 'URI mailto:first-error-probe@example.invalid' portal.log
         if grep -F 'URI mailto:should-not-open@example.invalid' portal.log; then exit 1; fi
-        kill "$portal_pid"
-        wait "$portal_pid" || true
-        trap - EXIT
         ${trayProbePython}/bin/python3 \
           ${./status-notifier-watcher.py} >watcher.log 2>&1 &
         watcher_pid=$!
@@ -757,7 +762,7 @@ let
       touch "$HOME/.sandboxes/firefox/log-probe-release"
       wait "$firefox_primary_pid"
       grep -F 'managed-app primary hold probe' "$firefox_log"
-      test_firefox_forwarding() {
+      test_real_firefox_open() {
         app_id="$1"
         label="$2"
         instance_key="$(cat "/run/current-system/sw/share/managed-apps/$app_id/app.key")"
@@ -767,7 +772,7 @@ let
         ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/https
         ${pkgs.xdg-utils}/bin/xdg-mime query default x-scheme-handler/https | grep -Fx "$app_id.desktop"
         ${pkgs.xdg-utils}/bin/xdg-open \
-          "http://127.0.0.1:18081/$label-first" >"$label-first-open.log" 2>&1 &
+          "http://192.0.2.44:18081/$label-first" >"$label-first-open.log" 2>&1 &
         first_open_pid=$!
         for i in {1..100}; do
           if test -f "$firefox_lock" && ! ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then break; fi
@@ -785,45 +790,73 @@ let
           sleep .1
         done
         grep -Fxq "/$label-first" /tmp/apps-vm-http-requests || {
-          cat "$label-first-open.log" sway.log
+          cat "$label-first-open.log" sway.log "$firefox_log"
+          ${pkgs.procps}/bin/pgrep -a firefox || true
+          ${pkgs.iproute2}/bin/ip route get 192.0.2.44 || true
+          cat /tmp/apps-vm-http-requests
           exit 1
         }
         if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
           cat "$label-first-open.log"
           exit 1
         fi
-        if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
-          cat "$label-first-open.log"
-          exit 1
-        fi
-        APP_LAUNCHER_TIMING=1 timeout 30 ${pkgs.xdg-utils}/bin/xdg-open \
-          "http://127.0.0.1:18081/$label-second" >"$label-second-open.log" 2>&1
-        grep -F '"message":"managed-app-timing"' "$label-second-open.log" | sed 's/^/forward timing: /' >&2
-        grep -F '"outcome":"forwarded"' "$label-second-open.log" >/dev/null
-        grep -F '"tree_scans":0' "$label-second-open.log" >/dev/null
-        grep -F '"tree_entries":0' "$label-second-open.log" >/dev/null
-        if grep -F 'Firefox is already running, but is not responding' "$label-second-open.log"; then
-          cat "$label-second-open.log"
-          exit 1
-        fi
-        for i in {1..300}; do
-          if grep -Fxq "/$label-second" /tmp/apps-vm-http-requests; then break; fi
+      }
+      test_reused_sandbox_forwarding() {
+        app_id="$1"
+        label="$2"
+        probe="$3"
+        instance_key="$(cat "$probe/share/managed-apps/$app_id/app.key")"
+        test "''${#instance_key}" -eq 24
+        firefox_lock="$XDG_RUNTIME_DIR/managed-apps/$instance_key/lock"
+        probe_home="$HOME/.sandboxes/$app_id"
+        rm -f "$probe_home/log-probe-ready" "$probe_home/log-probe-release"
+        "$probe/bin/$app_id" hold >"$label-primary.log" 2>&1 &
+        primary_pid=$!
+        for i in {1..100}; do
+          if test -e "$probe_home/log-probe-ready"; then break; fi
           sleep .1
         done
-        grep -Fxq "/$label-second" /tmp/apps-vm-http-requests || {
-          cat "$label-first-open.log" "$label-second-open.log"
+        test -e "$probe_home/log-probe-ready"
+        test -f "$firefox_lock"
+        if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+          cat "$label-primary.log"
           exit 1
-        }
-        sleep 2
+        fi
+        gc_root_dir="$XDG_RUNTIME_DIR/managed-apps/$instance_key/gc-roots"
+        for i in {1..50}; do
+          if test -L "$gc_root_dir/root-0000"; then break; fi
+          sleep .1
+        done
+        test -L "$gc_root_dir/root-0000"
+        rm -f "$probe_home/forwarded-$label-first" "$probe_home/forwarded-$label-second"
+        APP_LAUNCHER_TIMING=1 "$probe/bin/$app_id" forward-probe \
+          "$label-first" >"$label-first-open.log" 2>&1
+        grep -F '"outcome":"forwarded"' "$label-first-open.log" >/dev/null
+        grep -F '"tree_scans":0' "$label-first-open.log" >/dev/null
+        for i in {1..50}; do
+          if test -f "$probe_home/forwarded-$label-first"; then break; fi
+          sleep .1
+        done
+        test "$(cat "$probe_home/forwarded-$label-first")" = accepted
+        APP_LAUNCHER_TIMING=1 "$probe/bin/$app_id" forward-probe \
+          "$label-second" >"$label-second-open.log" 2>&1
+        grep -F '"outcome":"forwarded"' "$label-second-open.log" >/dev/null
+        grep -F '"tree_scans":0' "$label-second-open.log" >/dev/null
+        for i in {1..50}; do
+          if test -f "$probe_home/forwarded-$label-second"; then break; fi
+          sleep .1
+        done
+        test "$(cat "$probe_home/forwarded-$label-second")" = accepted
         if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
           cat "$label-second-open.log"
           exit 1
         fi
-        kill "$first_open_pid" 2>/dev/null || true
-        wait "$first_open_pid" 2>/dev/null || true
+        touch "$probe_home/log-probe-release"
+        wait "$primary_pid"
       }
-      test_firefox_forwarding firefox firefox
-      test_firefox_forwarding firefox-developer-edition firefox-developer-edition
+      test_real_firefox_open firefox firefox
+      test_reused_sandbox_forwarding firefox firefox ${firefoxLogProbe}
+      test_reused_sandbox_forwarding firefox-developer-edition firefox-developer-edition ${firefoxDeveloperLogProbe}
       kill "$pulse_pid"
       wait "$pulse_pid" || true
   '';
@@ -881,6 +914,7 @@ pkgs.testers.nixosTest {
       activation
       editor
       portalApp
+      portalSettingsProbe
       fileChooserProbe
       file
       disk
@@ -896,6 +930,7 @@ pkgs.testers.nixosTest {
       fileManagerProbe
       portalFileManagerProbe
       firefoxLogProbe
+      firefoxDeveloperLogProbe
     ];
     xdg.mime.defaultApplications = {
       "x-scheme-handler/http" = [ "firefox.desktop" ];
@@ -908,18 +943,17 @@ pkgs.testers.nixosTest {
     machine.succeed("ip address add 192.0.2.44/32 dev lo; mkdir -p /mnt/disk/dev; chmod 777 /mnt/disk/dev")
     machine.succeed("touch /tmp/apps-vm-http-requests; chmod 666 /tmp/apps-vm-http-requests")
     machine.succeed("systemd-run --unit=apps-vm-http python3 ${./apps-vm-http-server.py} /srv/fixture /tmp/apps-vm-http-requests")
+    machine.succeed("for i in {1..50}; do if curl --noproxy '*' --fail --silent --connect-timeout 1 http://192.0.2.44:18081/subscription >/dev/null; then break; fi; sleep .1; done; grep -Fx '/subscription' /tmp/apps-vm-http-requests")
     machine.succeed("systemctl start socks-tun; ip rule | grep 0x55")
     machine.succeed("nft 'add chain inet socks_tun_bypass verify { type filter hook output priority -149; }'")
     machine.succeed("nft add rule inet socks_tun_bypass verify ip daddr 192.0.2.44 tcp dport 18081 meta mark 0x55 counter")
     machine.succeed("for d in /mnt /media /data /run/media /dev/shm; do mkdir -p $d; touch $d/marker; chmod 666 $d/marker; done")
     machine.succeed("mkdir -p /data/downloads/telegram-desktop /data/files; echo 'download fixture' >/data/downloads/telegram-desktop/marker; echo 'shared fixture' >/data/files/outgoing; chown -R alice:users /data")
+    machine.succeed("install -d -o alice -g users /home/alice/.local /home/alice/.local/share /home/alice/.local/share/dbus-1 /home/alice/.local/share/dbus-1/services; cat >/home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service <<'EOF'\n[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} ${downloads}/bin/telegram-desktop /home/alice/portal.log\nEOF\nchown alice:users /home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service")
     machine.succeed("loginctl enable-linger alice; systemctl start user@1234.service")
     machine.fail("su - bob -c '${v}/bin/v2rayn first'")
     machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1234 ${check}'", timeout=360)
     machine.wait_until_succeeds("grep -Fx '/firefox-first' /tmp/apps-vm-http-requests", timeout=30)
-    machine.wait_until_succeeds("grep -Fx '/firefox-second' /tmp/apps-vm-http-requests", timeout=30)
-    machine.wait_until_succeeds("grep -Fx '/firefox-developer-edition-first' /tmp/apps-vm-http-requests", timeout=30)
-    machine.wait_until_succeeds("grep -Fx '/firefox-developer-edition-second' /tmp/apps-vm-http-requests", timeout=30)
     machine.succeed("nft list chain inet socks_tun_bypass verify | grep -E 'counter packets [1-9]'")
     machine.succeed("mkdir -p '/home/alice/开发 工作/nested'; mount -t tmpfs tmpfs '/home/alice/开发 工作/nested'")
     result = machine.succeed("su - alice -c '${editor}/bin/vscode write' 2>&1 || true")

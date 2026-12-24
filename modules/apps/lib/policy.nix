@@ -17,10 +17,6 @@ let
     portal = [ "desktop" ];
     fileChooser = [ "desktop" ];
     xdgOpen = [ "host" ];
-    dbus = [
-      "firefox"
-      "firefox-developer-edition"
-    ];
     notifications = [ "notify" ];
     tray = [ "status-notifier" ];
     inputMethod = [
@@ -143,9 +139,18 @@ let
       logging = default logging { };
     };
   };
+  sandboxIdentity = types.submodule {
+    options = {
+      name = default (types.addCheck types.str safeName) "app";
+      home = default (types.addCheck types.str rootPath) "/home/app";
+      privateStore = default types.bool false;
+    };
+  };
   budget = types.submodule {
     options = {
       optIn = default types.bool false;
+      bus = default (types.attrsOf types.anything) { };
+      launcherName = nullable (types.addCheck types.str safeName);
       repeatOpen = option repeatOpen;
       schemes = default (types.listOf name) [ ];
       required = default (types.submodule { options = selection; }) { };
@@ -179,6 +184,7 @@ let
             {
               options = {
                 id = option name;
+                sandboxIdentity = default sandboxIdentity { };
                 state.homeDirs = option (types.listOf (types.addCheck types.str relative));
                 entries = option (types.attrsOf budget);
               };
@@ -277,6 +283,13 @@ let
           requested = cfg.enable or null;
           enabled = if requested == null then !spec.optIn else requested;
           fileManager = cfg.fileManager or null;
+          launcherName =
+            if spec.launcherName != null then
+              spec.launcherName
+            else if key == "app" then
+              id
+            else
+              "${id}-${key}";
           loggingSettings = cfg.logging or { };
           logging = {
             enabled = loggingSettings.enable or true;
@@ -333,8 +346,11 @@ let
             grants
             deny
             fileManager
+            launcherName
             logging
             ;
+          inherit (policy) sandboxIdentity;
+          inherit (spec) bus;
           inherit (spec) schemes;
           repeatOpen = {
             inherit (spec.repeatOpen) strategy;

@@ -6,6 +6,8 @@
     ".cache"
   ];
   entries.app = {
+    optional.portal = [ "desktop" ];
+    reasons.portal = "读取桌面配色并接收深浅色切换通知";
     optional.fileChooser = [ "desktop" ];
     reasons.fileChooser = "向桌面文件选择器请求单项文档授权";
     repeatOpen.strategy = "reuse-sandbox";
@@ -41,6 +43,7 @@
     ];
   };
   entries.steam-run = {
+    launcherName = "steam-run";
     repeatOpen.strategy = "independent";
     optIn = true;
     optional.fonts = [ "system" ];

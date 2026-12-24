@@ -947,6 +947,15 @@ in
         };
       };
 
+      systemd.user.services.xdg-desktop-portal = mkIf cfg.portal.enable {
+        wantedBy = [ "graphical-session.target" ];
+        after = [ "graphical-session.target" ]
+          ++ optional ((config.desktop.theme.enable or false) && (config.desktop.theme.portal.enable or false)) "darkman.service";
+        partOf = [ "graphical-session.target" ];
+        unitConfig.ConditionEnvironment = "WAYLAND_DISPLAY";
+        environment.XDG_CURRENT_DESKTOP = "niri";
+      };
+
       # 5b. 主题切换快捷键
       desktop.windowManager.niri.extraBinds = mkIf (cfg.themeIntegration.enable && cfg.themeIntegration.themeToggleKeybind != "") {
         "${cfg.themeIntegration.themeToggleKeybind}" = {

@@ -60,6 +60,14 @@ impl BusProxyValidator {
         for selector in proxy.policy.see.iter().chain(&proxy.policy.talk) {
             Self::validate_name_selector(selector)?;
         }
+        let mut start_services = BTreeSet::new();
+        for name in &proxy.policy.start_services {
+            if !Self::valid_bus_name(name) || !start_services.insert(name.as_str()) {
+                return Err(
+                    "bus proxy start_services must contain unique well-known names".to_owned(),
+                );
+            }
+        }
         for pattern in &proxy.policy.own {
             Self::validate_name_pattern(pattern)?;
         }

@@ -6,6 +6,7 @@ let
   };
   rustRuntime = import ../modules/apps/lib/rust-runtime.nix { inherit pkgs; };
   inherit (pkgs) lib;
+  managedSource = lib.toLower (builtins.readFile ../modules/apps/lib/managed.nix);
   fhsBasesLib = import ../modules/apps/lib/mk-sandboxed-app/fhs-bases.nix { inherit lib; };
   mkSandboxedApp = import ../modules/apps/lib/mk-sandboxed-app { inherit pkgs; };
   hasPkg = expected: packages: lib.any (package: toString package == toString expected) packages;
@@ -137,6 +138,10 @@ let
       r.id == id
       && r.version == 8
       && r.entry == entry
+      && !(r ? bus)
+      && !(r ? fileManager)
+      && !(r ? launcherName)
+      && !(r ? sandboxIdentity)
       && r.grants == { }
       && builtins.length closureMounts == (if id == "chatgpt" then 0 else 1)
       && (
@@ -283,8 +288,11 @@ let
     desktop.apps."steam-run".enable = true;
     desktop.apps.firefox.enable = true;
     desktop.apps.firefox-developer-edition.enable = true;
+    desktop.apps.microsoft-edge.enable = true;
+    desktop.apps.microsoft-edge-dev.enable = true;
     desktop.apps.vscode.enable = true;
     desktop.apps.vscode-insiders.enable = true;
+    desktop.apps.peazip.enable = true;
     desktop.apps.telegram-desktop.enable = true;
     desktop.apps.clash-verge.enable = true;
     desktop.apps.qq.enable = true;
@@ -371,6 +379,50 @@ let
     (evaluate {
       desktop.apps.onlyoffice.entries.app.fonts = "system";
     }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
+  portalOnlyPlan = (evaluateWithDataDefaults {
+    desktop.apps.clash-verge.enable = true;
+    desktop.apps.clash-verge.entries.app = {
+      fileChooser = lib.mkForce null;
+      xdgOpen = lib.mkForce null;
+      tray = lib.mkForce null;
+    };
+  }).desktop.apps.clash-verge.package.passthru.plans.app.run;
+  fileChooserOnlyPlan = (evaluateWithDataDefaults {
+    desktop.apps.clash-verge.enable = true;
+    desktop.apps.clash-verge.entries.app = {
+      portal = lib.mkForce null;
+      xdgOpen = lib.mkForce null;
+      tray = lib.mkForce null;
+    };
+  }).desktop.apps.clash-verge.package.passthru.plans.app.run;
+  noPortalCapabilitiesPlan = (evaluateWithDataDefaults {
+    desktop.apps.clash-verge.enable = true;
+    desktop.apps.clash-verge.entries.app = {
+      portal = lib.mkForce null;
+      fileChooser = lib.mkForce null;
+      xdgOpen = lib.mkForce null;
+      tray = lib.mkForce null;
+    };
+  }).desktop.apps.clash-verge.package.passthru.plans.app.run;
+  deniedPortalDefaultsRejected =
+    let
+      data = evaluateWithDataDefaults {
+        desktop.apps.firefox.enable = true;
+        desktop.appPolicy.deny = [ "portal" ];
+      };
+    in
+    !(builtins.tryEval (builtins.deepSeq data.desktop.apps.firefox.package.passthru.plans true)).success;
+  portalRule = interface: member: {
+    name = {
+      kind = "exact";
+      base = "org.freedesktop.portal.Desktop";
+    };
+    path = {
+      kind = "exact";
+      value = "/org/freedesktop/portal/desktop";
+    };
+    inherit interface member;
+  };
 in
 assert mixedQtBasesRejected;
 assert mismatchedQtBaseRejected;
@@ -380,6 +432,7 @@ assert fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt5.qtMajor == 5;
 assert fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt6.qtMajor == 6;
 assert !(fhsBasesLib.fhsBases ? qt);
 assert !(fhsBasesLib.fhsBases ? desktop-gui-electron-media-xcb-qt);
+assert lib.all (appName: !(lib.hasInfix appName managedSource)) [ "firefox" "chatgpt" "steam-run" ];
 assert builtins.length (builtins.attrNames plans) == 16;
 assert builtins.deepSeq plans (lib.all lib.id (lib.mapAttrsToList inspect plans));
 assert proxy "v2rayn" && proxy "clash-verge";
@@ -440,6 +493,58 @@ assert configuredData.desktop.appPolicy.active.chatgpt.app.fileManager == "yazi"
 assert configuredData.desktop.appPolicy.active.chatgpt.shell.fileManager == "yazi";
 assert configuredData.desktop.appPolicy.active.chatgpt.container.fileManager == "yazi";
 assert configuredData.desktop.appPolicy.active.chatgpt.vm.fileManager == "yazi";
+assert lib.all (
+  id: configuredData.desktop.appPolicy.active.${id}.app.permissions.portal == "desktop"
+) [
+  "chatgpt"
+  "clash-verge"
+  "firefox"
+  "firefox-developer-edition"
+  "microsoft-edge"
+  "microsoft-edge-dev"
+  "onlyoffice"
+  "peazip"
+  "qq"
+  "steam"
+  "telegram-desktop"
+  "v2rayn"
+  "vscode"
+  "vscode-insiders"
+  "wechat"
+  "wine"
+];
+assert configuredChatGPTApp.selected.portal == "desktop";
+assert !(configuredChatGPTApp.required ? portal);
+assert !(configuredData.desktop.appPolicy.active.chatgpt.shell.permissions ? portal);
+assert !(configuredData.desktop.appPolicy.active.chatgpt.container.permissions ? portal);
+assert !(configuredData.desktop.appPolicy.active.chatgpt.vm.permissions ? portal);
+assert configuredSteamPlan.permissions.portal == "desktop";
+assert !(configuredData.desktop.appPolicy.active.steam."steam-run".permissions ? portal);
+assert portalOnlyPlan.busProxy.policy.start_services == [
+  "org.freedesktop.portal.Desktop"
+];
+assert lib.all (
+  member:
+  lib.elem (portalRule "org.freedesktop.portal.Settings" member) portalOnlyPlan.busProxy.policy.calls
+) [ "Read" "ReadAll" ];
+assert lib.elem
+  (portalRule "org.freedesktop.DBus.Properties" "Get")
+  portalOnlyPlan.busProxy.policy.calls;
+assert lib.elem
+  (portalRule "org.freedesktop.portal.Settings" "SettingChanged")
+  portalOnlyPlan.busProxy.policy.broadcasts;
+assert !(lib.any (
+  rule: rule.interface == "org.freedesktop.portal.Settings"
+) fileChooserOnlyPlan.busProxy.policy.calls);
+assert lib.elem
+  (portalRule "org.freedesktop.DBus.Properties" "Get")
+  fileChooserOnlyPlan.busProxy.policy.calls;
+assert fileChooserOnlyPlan.busProxy.policy.broadcasts == [ ];
+assert !(lib.any (
+  rule: rule.interface == "org.freedesktop.portal.Settings"
+) fileChooserOnlyPlan.busProxy.policy.calls);
+assert noPortalCapabilitiesPlan.busProxy == null;
+assert deniedPortalDefaultsRejected;
 assert configuredData.desktop.appPolicy.active.firefox.app.permissions.fileChooser == "desktop";
 assert !(configuredData.desktop.appPolicy.active.steam."steam-run".permissions ? fileChooser);
 assert unknownFileManagerRejected;
@@ -560,6 +665,23 @@ assert lib.any (
     kind = "namespace";
     base = "org.mozilla.firefox";
   }
+  && rule.path == {
+    kind = "exact";
+    value = "/org/mozilla/firefox/Remote";
+  }
+  && rule.interface == "org.mozilla.firefox"
+  && rule.member == "OpenURL"
+) configuredFirefoxPlan.busProxy.policy.calls;
+assert configuredFirefoxPlan.busProxy.policy.start_services == [
+  "org.mozilla.firefox"
+  "org.freedesktop.portal.Desktop"
+];
+assert lib.any (
+  rule:
+  rule.name == {
+    kind = "namespace";
+    base = "org.mozilla.firefox";
+  }
   && rule.interface == null
   && rule.member == null
   && rule.path == null
@@ -608,6 +730,29 @@ assert
       base = "org.mozilla.firefox";
     }
   ];
+assert configuredFirefoxDeveloperPlan.busProxy.policy.start_services == [
+  "org.mozilla.firefox_dev"
+  "org.mozilla.firefox"
+  "org.freedesktop.portal.Desktop"
+];
+assert lib.all
+  (
+    name:
+    lib.any (
+      rule:
+      rule.name == {
+        kind = "namespace";
+        base = name;
+      }
+      && rule.path == {
+        kind = "exact";
+        value = "/org/mozilla/firefox/Remote";
+      }
+      && rule.interface == "org.mozilla.firefox"
+      && rule.member == "OpenURL"
+    ) configuredFirefoxDeveloperPlan.busProxy.policy.calls
+  )
+  [ "org.mozilla.firefox_dev" "org.mozilla.firefox" ];
 assert lib.all
   (
     name:

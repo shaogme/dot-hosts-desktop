@@ -150,6 +150,19 @@ let
 
   # ── 主题回归门（theme-fix-solution §8） ─────────────────────────
   niriPortalEnabled = cfg.desktop.windowManager.niri.enable or false;
+  xdgDesktopPortalService = cfg.systemd.user.services.xdg-desktop-portal or null;
+  niriPortalServiceExpected = niriPortalEnabled && (cfg.desktop.windowManager.niri.portal.enable or false);
+  xdgPortalStartupOK = !niriPortalServiceExpected || (
+    xdgDesktopPortalService != null
+    && builtins.elem "graphical-session.target" (xdgDesktopPortalService.wantedBy or [ ])
+    && builtins.elem "graphical-session.target" (xdgDesktopPortalService.partOf or [ ])
+    && builtins.elem "graphical-session.target" (xdgDesktopPortalService.after or [ ])
+    && (xdgDesktopPortalService.unitConfig.ConditionEnvironment or null) == "WAYLAND_DISPLAY"
+    && (xdgDesktopPortalService.environment.XDG_CURRENT_DESKTOP or null) == "niri"
+    && (!(cfg.desktop.theme.enable or false)
+      || !(cfg.desktop.theme.portal.enable or false)
+      || builtins.elem "darkman.service" (xdgDesktopPortalService.after or [ ]))
+  );
   themePortalBackends = cfg.desktop.theme.portal.settingsBackends or [ ];
   normPortalVal = v:
     if v == null then "<missing>"
@@ -385,7 +398,42 @@ let
         portalName = exact "org.freedesktop.portal.Desktop";
         portalPath = { kind = "exact"; value = "/org/freedesktop/portal/desktop"; };
         hasLocalDefaults = lib.hasPrefix "/run/app-defaults:" run.environment.XDG_DATA_DIRS;
-    in run.grants == {} && proxy != null && proxy.backends == [
+        portalEnabled = (run.permissions.portal or null) == "desktop";
+        fileChooserEnabled = (run.permissions.fileChooser or null) == "desktop";
+        xdgOpenEnabled = (run.permissions.xdgOpen or null) == "host";
+        settingsCall = member: {
+          name = portalName;
+          interface = "org.freedesktop.portal.Settings";
+          inherit member;
+          path = portalPath;
+        };
+        propertiesGet = {
+          name = portalName;
+          interface = "org.freedesktop.DBus.Properties";
+          member = "Get";
+          path = portalPath;
+        };
+        fileChooserCall = member: {
+          name = portalName;
+          interface = "org.freedesktop.portal.FileChooser";
+          inherit member;
+          path = portalPath;
+        };
+        requestPath = { kind = "namespace"; value = "/org/freedesktop/portal/desktop/request"; };
+        requestClose = {
+          name = portalName;
+          interface = "org.freedesktop.portal.Request";
+          member = "Close";
+          path = requestPath;
+        };
+        chooserResponse = {
+          sender = portalName;
+          destination.kind = "unique";
+          path = requestPath;
+          interface = "org.freedesktop.portal.Request";
+          member = "Response";
+        };
+    in portalEnabled && !(run ? bus) && run.grants == {} && proxy != null && proxy.backends == [
       { name = "session"; address.kind = "session"; }
     ] && proxy.defaultBackend == "session" && proxy.routes == [] && proxy.deny == [] && proxy.aliases == []
       && proxy.policy.talk == [
@@ -396,8 +444,11 @@ let
         { kind = "pid_id"; base = "org.kde.StatusNotifierItem"; }
         { kind = "pid_id"; base = "org.freedesktop.StatusNotifierItem"; }
       ]
-      && proxy.policy.calls == (
-        [
+      && proxy.policy.calls == (lib.optionals portalEnabled [
+        (settingsCall "Read")
+        (settingsCall "ReadAll")
+      ]
+        ++ [
           { name = portalName; interface = "org.freedesktop.portal.OpenURI"; member = "OpenURI"; path = portalPath; }
         ]
         ++ lib.optional (!hasLocalDefaults) {
@@ -406,11 +457,23 @@ let
           member = "OpenFile";
           path = portalPath;
         }
-      )
-      && proxy.policy.broadcasts == [] && proxy.policy.callbacks == []
-      && proxy.policy.unicast_signals == [] && run.permissions.network == "host"
-      && ((run.permissions.xdgOpen or null) != "host" || (
-        (run.environment.GIO_USE_PORTALS or null) == (if hasLocalDefaults then null else "1")
+        ++ lib.optionals fileChooserEnabled [
+          (fileChooserCall "OpenFile")
+          (fileChooserCall "SaveFile")
+        ]
+        ++ lib.optional (portalEnabled || fileChooserEnabled) propertiesGet
+        ++ lib.optional fileChooserEnabled requestClose)
+      && proxy.policy.broadcasts == (lib.optional portalEnabled (settingsCall "SettingChanged"))
+      && (!(portalEnabled || fileChooserEnabled || xdgOpenEnabled)
+        || lib.elem "org.freedesktop.portal.Desktop" proxy.policy.start_services)
+      && proxy.policy.callbacks == []
+      && proxy.policy.unicast_signals == (lib.optional fileChooserEnabled chooserResponse)
+      && run.permissions.network == "host"
+      && (!xdgOpenEnabled || (
+        (run.environment.GIO_USE_PORTALS or null) == (
+          if fileChooserEnabled || !hasLocalDefaults then "1" else null
+        )
+        && (run.environment.GTK_USE_PORTAL or null) == (if fileChooserEnabled then "1" else null)
         && lib.any (mount:
           mount.target == "/run/app-bin/xdg-open"
           && mount.kind == "executable"
@@ -925,6 +988,10 @@ pkgs.runCommand "${name}-static-check" {
     fi
     if [ "${if commonHasFileChooser then "true" else "false"}" = "true" ]; then
       echo "错误: xdg.portal.config.common 不应含 FileChooser（已移交 niri 聚合器）"
+      exit 1
+    fi
+    if [ "${if xdgPortalStartupOK then "true" else "false"}" != "true" ]; then
+      echo "错误: Niri 图形会话应预启动 xdg-desktop-portal 并传入会话桌面环境"
       exit 1
     fi
     ${lib.optionalString (cfg.desktop.theme.portal.enable or false) ''

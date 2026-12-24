@@ -54,9 +54,8 @@
 | `fonts` | `system` | 将 NixOS `fonts.packages` 中的系统字体包加入应用闭包、Fontconfig 配置和 FHS 字体目录；不挂载宿主字体目录或用户 HOME 字体目录。 |
 | `drivers32` | `enabled` | 挂载 32 位 Mesa 驱动。 |
 | `nested` | `user` | 允许沙箱进程再创建用户命名空间，供 Chromium、容器等使用。 |
-| `portal` | `desktop` | 通过 D-Bus 代理开放桌面 Portal 的设置读取方法。 |
+| `portal` | `desktop` | 通过 D-Bus 代理开放 Settings `Read`、`ReadAll`、`SettingChanged` 和 Portal `Properties.Get`，用于读取桌面配色并接收动态切换。 |
 | `xdgOpen` | `host` | 通过 XDG Desktop Portal 调用宿主默认程序；URL 使用 `OpenURI`，本地文件以文件描述符交给 `OpenFile`。 |
-| `dbus` | `firefox` / `firefox-developer-edition` | 允许对应 Firefox 版本拥有自己的会话名称；使用精确的 D-Bus callback 规则把后续 `OpenURL` 请求交给已运行的实例。 |
 | `notifications` | `notify` | 通过 D-Bus 代理开放通知发送方法。 |
 | `tray` | `status-notifier` | 通过过滤后的用户会话 D-Bus 代理注册 StatusNotifierItem。watcher 只开放两个精确名称；item 只允许以 PID-ID 形式注册 `org.kde.StatusNotifierItem` 或 `org.freedesktop.StatusNotifierItem`，并核对名称中的 PID 与代理观察到的 owner PID。 |
 | `inputMethod` | `fcitx`、`ibus`、`fcitx-ibus`、`fcitx-xim`、`wayland-text-v3` | `fcitx` 始终加入 GTK 客户端模块；Qt 5 / Qt 6 应用只加入匹配主版本的 Fcitx Qt 模块，并设置对应版本的 `QT_PLUGIN_PATH`；非 Qt 应用不加入 Qt Fcitx 模块，也不设置 `QT_PLUGIN_PATH`。`ibus` 加入 IBus 客户端；`fcitx-ibus` 加入 GTK Fcitx 和 IBus 客户端，GTK 使用 Fcitx，Qt 使用 IBus；`fcitx-xim` 不开放输入法 D-Bus 接口、不设置 `QT_IM_MODULE`，改用 GTK 的 XIM 模块和 `XMODIFIERS`，并提供 Fcitx XIM 要求的 UTF-8 `LC_CTYPE`；`wayland-text-v3` 设置 `QT_IM_MODULE=text-input-unstable-v3`，由应用通过 Wayland 原生协议接入输入法，不注入 GTK/X11 输入法模块。 |
@@ -66,13 +65,15 @@
 | `tun` | `device` | 挂载 `/dev/net/tun`。 |
 | `gamepad` | `joystick` | 仅挂载配置并校验过的单个游戏手柄。 |
 
+应用专属的 D-Bus 规则在对应的 `policy.nix` 文件中声明为 `entries.<entry>.bus`，包括 `talk`、`own`、`calls`、`broadcasts`、`callbacks`、`unicast_signals` 和精确的 `start_services` 名单。公共策略编译器合并这些规则与由通用权限（例如 Portal、FileChooser、托盘）生成的规则。服务激活名单只允许启动列出的 well-known name，本身不会开放普通方法调用；入口设置不能覆盖应用策略里的这组规则。
+
 ### 各应用入口的默认策略
 
 下表中“必需”由模块策略固定；“可选”只有显式设置后才开放。文件用途还需通过下面的 `grants` 或一次性导入/导出流程授权。
 
 | 模块 ID / 入口 | 默认必需权限 | 可选权限及文件用途 |
 | --- | --- | --- |
-| `chatgpt.app` | Wayland、宿主网络、嵌套用户命名空间、渲染设备、Portal、开发 seccomp | 默认选择通知、StatusNotifier 托盘、Fcitx；`files.project`：目录，ro/rw；`files.shared`：只读目录 |
+| `chatgpt.app` | Wayland、宿主网络、嵌套用户命名空间、渲染设备、开发 seccomp | 默认选择 Portal、通知、StatusNotifier 托盘、Fcitx；`files.project`：目录，ro/rw；`files.shared`：只读目录 |
 | `chatgpt.shell` | 宿主网络、嵌套用户命名空间、开发 seccomp | `files.project`：目录，ro/rw；`files.shared`：只读目录；与 `app` 共用状态和完全相同的授权 |
 | `chatgpt.container`（opt-in） | 宿主网络、嵌套用户命名空间、开发 seccomp、只读 cgroup、TUN | 默认无文件用途 |
 | `chatgpt.vm`（opt-in） | 开发 seccomp、KVM | 默认无文件用途 |
@@ -107,9 +108,11 @@
 
 `independent` 每次调用都启动新沙箱。计划 schema 为 v8；v7 及更早版本 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
 
-启用应用时，`config/apps/default.nix` 会为图形入口默认选择 `graphics = "render"` 和 `fonts = "system"`；字体权限仅对各应用 `policy.nix` 声明了该可选权限的入口生效，可由主机配置覆盖。字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、Telegram Desktop、Firefox、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；QQ、Firefox Developer Edition 和微信默认使用原生 Wayland text-input-v3，避免向这些 Wayland 输入路径注入 GTK/X11 输入法模块。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限；这些入口的默认值使用 `lib.mkDefault`，可由主机配置覆盖。托盘权限只在用户会话 D-Bus 代理上开放两个精确 watcher 名称，并允许 `org.kde.StatusNotifierItem` 与 `org.freedesktop.StatusNotifierItem` 的 PID-ID 形式；不开放整个 `org.kde.*` 或 `org.freedesktop.*` 名称空间。QQ clipboard bridge 优先使用 `ext-data-control-v1`，其次使用 wlr data-control；合成器未提供这两种协议时按原 X11 selection 路径回退。单次传输限制为 32 MiB；当前不支持 X11 INCR selection transfer。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。Steam 与 ChatGPT 主入口已在策略中要求该权限。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+启用应用时，`config/apps/default.nix` 会为图形 `app` 入口默认选择 `portal = "desktop"`、`graphics = "render"` 和 `fonts = "system"`；这些默认使用 `lib.mkDefault`，可由主机配置覆盖为 `null`。Portal 权限只加在图形 `app`，不会传给 ChatGPT 的 `shell`、`container`、`vm` 或 Steam 的 `steam-run`。Settings `Read` / `ReadAll` 和广播 `SettingChanged` 都由 Portal 权限单独控制；Portal 权限或 FileChooser 权限任一启用时才开放精确 Portal 对象上的 `Properties.Get`。客户端可通过这些方法读取 `org.freedesktop.appearance/color-scheme` 并接收配色变更。Portal 路由由宿主 Niri 会话配置；图形会话启动时会预启动 `xdg-desktop-portal`，服务环境设置 `XDG_CURRENT_DESKTOP=niri`，启用 darkman Settings 后端时门户服务排在 darkman 之后。
 
-图形 `app` 入口默认还选择独立的 `fileChooser = "desktop"` 能力。它只允许精确的 FileChooser `OpenFile` / `SaveFile`、Request `Close` 和发往当前应用的单播 Request `Response`，并把当前用户的 `${XDG_RUNTIME_DIR}/doc` 以读写方式挂入沙箱；实际文件访问仍由 Document Portal 按文档授权。该能力与 Settings `portal`、`xdgOpen` 及启动器的 `files.import` / `files.export` 分开配置。GTK/GIO 会收到 `GTK_USE_PORTAL=1` 和 `GIO_USE_PORTALS=1`；这不会强制 Qt、Electron 或应用自带对话框改用 Portal。关闭某个入口的 `fileManager` 不会改变 `fileChooser`。
+字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、Telegram Desktop、Firefox、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；QQ、Firefox Developer Edition 和微信默认使用原生 Wayland text-input-v3，避免向这些 Wayland 输入路径注入 GTK/X11 输入法模块。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限。托盘权限只在用户会话 D-Bus 代理上开放两个精确 watcher 名称，并允许 `org.kde.StatusNotifierItem` 与 `org.freedesktop.StatusNotifierItem` 的 PID-ID 形式；不开放整个 `org.kde.*` 或 `org.freedesktop.*` 名称空间。QQ clipboard bridge 优先使用 `ext-data-control-v1`，其次使用 wlr data-control；合成器未提供这两种协议时按原 X11 selection 路径回退。单次传输限制为 32 MiB；当前不支持 X11 INCR selection transfer。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+
+图形 `app` 入口默认还选择独立的 `fileChooser = "desktop"` 能力。它允许精确 Portal 对象上的 `Properties.Get`（供客户端读取 FileChooser 版本；代理无法按请求参数限制属性名）、FileChooser `OpenFile` / `SaveFile`、Request `Close` 和发往当前应用的单播 Request `Response`，并把当前用户的 `${XDG_RUNTIME_DIR}/doc` 以读写方式挂入沙箱；实际文件访问仍由 Document Portal 按文档授权。Settings Portal 与 FileChooser 的 D-Bus 方法仍各自受自己的能力控制。GTK/GIO 会收到 `GTK_USE_PORTAL=1` 和 `GIO_USE_PORTALS=1`；这不会强制 Qt、Electron 或应用自带对话框改用 Portal。关闭某个入口的 `fileManager` 不会改变 `fileChooser`。
 
 ### 托管应用输出日志
 
@@ -201,7 +204,7 @@ desktop.apps.vscode.entries.app.grants.repo = {
 
 ### XDG 应用互相调用
 
-图形入口默认获得可选权限 `xdgOpen = "host"`。它在沙箱私有目录提供 `xdg-open`，放在 `PATH` 最前端。未声明默认文件处理器的入口会代理 Portal `OpenURI` 和 `OpenFile`，并强制 GIO 使用 Portal；启用本地默认文件处理器的入口只代理 `OpenURI`，`xdg-open` 的本地路径和本机 `file:` URI 会在当前沙箱调用该处理器，其它 URI 继续交给宿主 Portal。D-Bus 权限以类型化计划传给代理，launcher 在 0700 runtime 子目录中独占创建 0600 JSON 配置并使用上游 v1 schema 启动代理。
+图形入口默认获得可选权限 `xdgOpen = "host"`。它在沙箱私有目录提供 `xdg-open`，放在 `PATH` 最前端。未声明默认文件处理器的入口会代理 Portal `OpenURI` 和 `OpenFile`，并强制 GIO 使用 Portal；启用本地默认文件处理器的入口只代理 `OpenURI`，`xdg-open` 的本地路径和本机 `file:` URI 会在当前沙箱调用该处理器，其它 URI 继续交给宿主 Portal。Portal Settings、FileChooser 或 `xdgOpen` 任一功能会将 `org.freedesktop.portal.Desktop` 精确加入服务激活 allowlist；这不会开放 Portal 方法或 `talk`。`talk` 只授权普通 D-Bus 访问，不能单独启动服务；服务激活名单也不会代替各功能的窄 `calls` 和广播规则。D-Bus 权限以类型化计划传给代理，launcher 在 0700 runtime 子目录中独占创建 0600 JSON 配置并使用上游 v1 schema 启动代理。
 
 本地默认处理器的入口不开放 `org.freedesktop.portal.OpenFile`。应用直接调用该 Portal 方法会被拒绝；经 `xdg-open` 打开的本地路径仍沿用当前入口已有的 HOME 和文件授权。入口未选择带默认打开能力的 backend，或将 `fileManager` 设为 `null` 时，保留原有 Portal `OpenFile` 行为。宿主 MIME 默认项、宿主 `applications` 目录和 URI scheme handler 不会进入沙箱。
 

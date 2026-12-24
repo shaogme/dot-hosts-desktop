@@ -122,6 +122,10 @@ elif action == "write":
     Path(args[0], "written").touch()
 elif action == "repeat-open-argument":
     Path(home, "repeat-open-argument").write_text(args[0])
+elif action == "forward-probe":
+    assert len(args) == 1
+    assert args[0] and "/" not in args[0]
+    Path(home, f"forwarded-{args[0]}").write_text("accepted")
 else:
     assert os.getegid() == 1992
     assert not Path("/grants").exists()

@@ -5,6 +5,73 @@
     ".mozilla"
   ];
   entries.app = {
+    bus = {
+      talk = [
+        { kind = "namespace"; base = "org.mozilla.firefox_dev"; }
+        { kind = "namespace"; base = "org.mozilla.firefox"; }
+      ];
+      start_services = [
+        "org.mozilla.firefox_dev"
+        "org.mozilla.firefox"
+      ];
+      calls = [
+        {
+          name = { kind = "namespace"; base = "org.mozilla.firefox_dev"; };
+          path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+          interface = "org.mozilla.firefox";
+          member = "OpenURL";
+        }
+        {
+          name = { kind = "namespace"; base = "org.mozilla.firefox"; };
+          path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+          interface = "org.mozilla.firefox";
+          member = "OpenURL";
+        }
+      ];
+      own = [
+        { kind = "namespace"; base = "org.mozilla.firefox_dev"; }
+        { kind = "namespace"; base = "org.mozilla.firefox"; }
+      ];
+      broadcasts = [
+        {
+          name = { kind = "namespace"; base = "org.mozilla.firefox_dev"; };
+          interface = null;
+          member = null;
+          path = null;
+        }
+        {
+          name = { kind = "namespace"; base = "org.mozilla.firefox"; };
+          interface = null;
+          member = null;
+          path = null;
+        }
+      ];
+      callbacks = [
+        {
+          sender.kind = "unique";
+          destination.kind = "unique";
+          path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+          interface = "org.mozilla.firefox";
+          member = "OpenURL";
+        }
+        {
+          sender.kind = "unique";
+          destination = { kind = "namespace"; base = "org.mozilla.firefox_dev"; };
+          path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+          interface = "org.mozilla.firefox";
+          member = "OpenURL";
+        }
+        {
+          sender.kind = "unique";
+          destination = { kind = "namespace"; base = "org.mozilla.firefox"; };
+          path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+          interface = "org.mozilla.firefox";
+          member = "OpenURL";
+        }
+      ];
+    };
+    optional.portal = [ "desktop" ];
+    reasons.portal = "读取桌面配色并接收深浅色切换通知";
     optional.fileChooser = [ "desktop" ];
     reasons.fileChooser = "向桌面文件选择器请求单项文档授权";
     repeatOpen.strategy = "reuse-sandbox";
@@ -12,7 +79,6 @@
     required.network = "host";
     required.audio = "pulse";
     required.nested = "user";
-    required.dbus = "firefox-developer-edition";
     optional.graphics = [ "render" ];
     optional.fonts = [ "system" ];
     optional.notifications = [ "notify" ];
@@ -30,7 +96,6 @@
     reasons."network" = "连接远程服务或下载依赖";
     reasons."audio" = "媒体播放或通话，可能录音";
     reasons."nested" = "内部沙箱或隔离构建";
-    reasons."dbus" = "让 Developer Edition 在同一沙箱会话内转发后续打开链接请求";
     reasons."graphics" = "GPU 加速网页渲染";
     reasons."fonts" = "读取系统统一字体包以渲染网页";
     reasons."notifications" = "网页通知";

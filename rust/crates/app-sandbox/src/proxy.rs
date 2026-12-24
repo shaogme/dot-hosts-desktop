@@ -142,6 +142,7 @@ impl BusProxy {
                 "policy": {
                     "see": plan.policy.see,
                     "talk": plan.policy.talk,
+                    "start_services": plan.policy.start_services,
                     "own": plan.policy.own,
                     "calls": plan.policy.calls,
                     "broadcasts": plan.policy.broadcasts,
@@ -263,6 +264,7 @@ mod tests {
             "policy": {
                 "see": [],
                 "talk": [],
+                "start_services": ["org.freedesktop.portal.Desktop"],
                 "own": [],
                 "calls": [],
                 "broadcasts": [{
@@ -306,6 +308,10 @@ mod tests {
             "unix:path=/run/container/bus"
         );
         assert_eq!(config["proxies"][0]["default_backend"], "session");
+        assert_eq!(
+            config["proxies"][0]["policy"]["start_services"],
+            json!(["org.freedesktop.portal.Desktop"])
+        );
         assert_eq!(config["proxies"][0]["routes"][0]["backend"], "container");
         assert_eq!(
             config["proxies"][0]["routes"][0]["name"]["base"],
