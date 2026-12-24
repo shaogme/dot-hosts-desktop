@@ -405,7 +405,7 @@ in
     {
       assertions = [
         {
-          assertion = !effectiveTerminalKeybind.enable || terminalKeybindCommand != "";
+          assertion = !configBuilder.terminalKeybindEnabled || configBuilder.terminalKeybindCommand != "";
           message = "desktop.fileManager.yazi.terminalKeybind 已启用，但未指定 terminal 终端命令。";
         }
         {

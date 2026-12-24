@@ -106,6 +106,7 @@ let
       effectiveTerminalKeybind.terminal
     else
       effectiveTerminalKeybind.command;
+  terminalKeybindEnabled = effectiveTerminalKeybind.enable;
   terminalKeybindEntry =
     optional (terminalKeybinds && effectiveTerminalKeybind.enable && terminalKeybindCommand != "")
       {
@@ -207,6 +208,8 @@ in
     finalPackage
     hmConfigFiles
     keymapTomlFile
+    terminalKeybindCommand
+    terminalKeybindEnabled
     themeTomlFile
     vfsTomlFile
     yaziTomlFile
