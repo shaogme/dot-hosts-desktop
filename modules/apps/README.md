@@ -114,6 +114,8 @@
 
 图形 `app` 入口默认还选择独立的 `fileChooser = "desktop"` 能力。它允许精确 Portal 对象上的 `Properties.Get`（供客户端读取 FileChooser 版本；代理无法按请求参数限制属性名）、FileChooser `OpenFile` / `SaveFile`、Request `Close` 和发往当前应用的单播 Request `Response`，并把当前用户的 `${XDG_RUNTIME_DIR}/doc` 以读写方式挂入沙箱；实际文件访问仍由 Document Portal 按文档授权。Settings Portal 与 FileChooser 的 D-Bus 方法仍各自受自己的能力控制。GTK/GIO 会收到 `GTK_USE_PORTAL=1` 和 `GIO_USE_PORTALS=1`；这不会强制 Qt、Electron 或应用自带对话框改用 Portal。关闭某个入口的 `fileManager` 不会改变 `fileChooser`。
 
+托管 FileChooser 使用 `desktop.fileChooser.backend` 选中的通用后端。每个开启 FileChooser 权限的入口都有独立 Bubblewrap chooser 计划，沿用该入口的私有 HOME、授权、状态域和显示权限。宿主 dispatcher 根据 Portal 解析出的应用与入口身份启动对应计划，并只接受入口 HOME 或显式 grants 内符合读写模式的结果；未知托管身份、越界路径、符号链接路径及不支持的结果数量会被拒绝。非托管桌面应用继续使用系统 Portal chooser。`--app-import` 和 `--app-export` 则继续通过后端声明的宿主 chooser 运行，不进入入口 chooser 计划。
+
 ### 托管应用输出日志
 
 每个托管入口默认把 Rust 运行时 JSON Lines 事件、应用 stdout/stderr 和 `APP_LAUNCHER_TIMING=1` 记录写入 `~/.local/state/managed-apps/<应用 ID>/<入口名>.log`。运行时事件包含 schema 版本、时间戳、级别、target、组件、PID、消息及可选入口上下文；应用原始输出仍按原样转发，不解析为事件。单个日志文件有字节上限，超过时会原子截去较旧内容并留下截断标记。日志目录使用 0700 权限，日志及锁文件使用 0600 权限；启动器会拒绝符号链接、错误 owner 和非普通文件。日志目录位于应用沙箱外，不会作为权限或挂载提供给应用。
@@ -200,7 +202,7 @@ desktop.apps.vscode.entries.app.grants.repo = {
 - `share`：显式标记跨状态域共享的目录；相同来源必须使用相同模式和标识。
 - `files.shared`：持续只读访问一个共享目录；与一次性 `files.import` 不同。
 - `files.import`：入口支持 `--app-import`；也可将命令行传入的未授权文件交由文件选择器导入，文件在沙箱内只读。
-- `files.export`：入口支持 `--app-export`，由宿主 Yazi 依次选择私有 HOME 的源文件和宿主 HOME 的目标目录，再确认沿用源 basename 的最终路径后复制导出；提交不覆盖已存在的目标。
+- `files.export`：入口支持 `--app-export`，由宿主 chooser 依次选择私有 HOME 的源文件和宿主 HOME 的目标目录，再确认沿用源 basename 的最终路径后复制导出；提交不覆盖已存在的目标。
 
 ### XDG 应用互相调用
 
@@ -279,9 +281,9 @@ desktop.apps.firefox.entries.app.fileManager = lib.mkForce null;
 
 后端在 `desktop.fileManager.backends.<id>` 注册启动 argv、命令名、运行依赖、环境变量、可选配置生成函数、配置挂载目标和额外闭包根。后端可选声明默认打开元数据；声明后，模块会为每个应用入口生成独立的 Desktop Entry 和 `mimeapps.list`。该入口将 `inode/directory`、共享 MIME 数据库中的普通文件类型和 `application/octet-stream` 默认交给所选处理器。配置生成函数可根据入口是否允许宿主 `xdgOpen` 调整行为。文件管理器仍只能访问入口 HOME 和已有授权路径；选择后端不会增加文件授权。
 
-后端的默认打开元数据缺省为 `null`，自定义后端不会自动获得 MIME 关联。无 TTY 时使用元数据中的 argv 启动处理器，所需 Store 闭包会随入口保留。沙箱用户配置目录中的 `mimeapps.list` 仍可覆盖这些默认项。当前 Yazi backend 为普通文件和目录声明默认打开能力，因此已知文本、图片、压缩包以及未知类型都会默认交给该入口内的 Yazi。
+后端的默认打开元数据缺省为 `null`，自定义后端不会自动获得 MIME 关联。无 TTY 时使用元数据中的 argv 启动处理器，所需 Store 闭包会随入口保留。沙箱用户配置目录中的 `mimeapps.list` 仍可覆盖这些默认项。
 
-启动器的 `app-host-chooser` 是独立的宿主 Yazi wrapper，由全局 Yazi 模块提供。`--app-import` 固定为单文件模式；`--app-export` 使用文件选择、目录选择和终端确认。它不依赖沙箱内的 `/run/app-bin/yazi`，也不跟随入口的 `fileManager` 设置。
+启动器的 `app-host-chooser` 是后端声明的宿主命令。`--app-import` 固定为单文件模式；`--app-export` 使用文件选择、目录选择和终端确认。宿主传输 chooser 不依赖入口内的文件管理器命令，也不跟随入口的 `fileManager` 设置。
 
 文件管理器后端自己的配置选项、配置内容和运行依赖由对应的 `modules/fileManager` 模块说明。设为 `null` 的入口不会生成文件管理器包装器、专用启动计划、默认 MIME 关联、闭包根、PATH 项或挂载。
 

@@ -131,6 +131,8 @@ let
 
 in
 {
+  desktop.fileChooser.backend = lib.mkDefault "yazi";
+
   # Host logs stay outside the sandbox and are not an application permission.
   desktop.appPolicy.logging.maxBytes = lib.mkDefault (16 * 1024 * 1024);
   desktop.appPolicy.logging.level = lib.mkDefault "info";
@@ -215,6 +217,7 @@ in
           };
         };
         steam-run = {
+          fileChooser = lib.mkIf config.desktop.apps."steam-run".enable (lib.mkDefault "desktop");
           fileManager = fileManagerDefault config.desktop.apps."steam-run".enable;
           fonts = systemFonts config.desktop.apps."steam-run".enable;
         };
@@ -238,6 +241,7 @@ in
           };
         };
         shell = {
+          fileChooser = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "desktop");
           fileManager = fileManagerDefault config.desktop.apps.chatgpt.enable;
           grants = lib.mkIf config.desktop.apps.chatgpt.enable {
             coding = codingGrant;

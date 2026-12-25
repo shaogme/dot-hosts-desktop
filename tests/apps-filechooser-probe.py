@@ -2,7 +2,7 @@ import asyncio
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from dbus_next import Message, MessageType
+from dbus_next import Message, MessageType, Variant
 from dbus_next.aio import MessageBus
 
 
@@ -21,39 +21,85 @@ async def main():
         )
         if version.message_type != MessageType.METHOD_RETURN or version.body[0].value != 1:
             raise RuntimeError(f"FileChooser Properties.Get failed: {version}")
-        reply = await bus.call(
-            Message(
-                destination="org.freedesktop.portal.Desktop",
-                path="/org/freedesktop/portal/desktop",
-                interface="org.freedesktop.portal.FileChooser",
-                member="OpenFile",
-                signature="ssa{sv}",
-                body=["", "AppsVM file chooser", {}],
+
+        async def request(member, title, options):
+            reply = await bus.call(
+                Message(
+                    destination="org.freedesktop.portal.Desktop",
+                    path="/org/freedesktop/portal/desktop",
+                    interface="org.freedesktop.portal.FileChooser",
+                    member=member,
+                    signature="ssa{sv}",
+                    body=["", title, options],
+                )
             )
-        )
-        if reply.message_type != MessageType.METHOD_RETURN:
-            raise RuntimeError(f"FileChooser.OpenFile failed: {reply.error_name}")
-        request_path = reply.body[0]
-        loop = asyncio.get_running_loop()
-        response = loop.create_future()
+            if reply.message_type != MessageType.METHOD_RETURN:
+                raise RuntimeError(f"FileChooser.{member} failed: {reply.error_name}")
+            request_path = reply.body[0]
+            loop = asyncio.get_running_loop()
+            response = loop.create_future()
 
-        def receive(message):
-            if (
-                message.message_type == MessageType.SIGNAL
-                and message.path == request_path
-                and message.interface == "org.freedesktop.portal.Request"
-                and message.member == "Response"
-            ):
-                response.set_result(message.body)
-            return False
+            def receive(message):
+                if (
+                    message.message_type == MessageType.SIGNAL
+                    and message.path == request_path
+                    and message.interface == "org.freedesktop.portal.Request"
+                    and message.member == "Response"
+                ):
+                    response.set_result(message.body)
+                return False
 
-        bus.add_message_handler(receive)
-        status, results = await asyncio.wait_for(response, timeout=5)
+            bus.add_message_handler(receive)
+            result = await asyncio.wait_for(response, timeout=10)
+            close_reply = await bus.call(
+                Message(
+                    destination="org.freedesktop.portal.Desktop",
+                    path=request_path,
+                    interface="org.freedesktop.portal.Request",
+                    member="Close",
+                )
+            )
+            if close_reply.message_type != MessageType.METHOD_RETURN:
+                raise RuntimeError("Request.Close failed")
+            return result
+
+        status, results = await request("OpenFile", "single", {})
         if status != 0 or len(results["uris"].value) != 1:
-            raise RuntimeError("FileChooser did not return one selected document")
+            raise RuntimeError("single FileChooser selection failed")
         selected = Path(unquote(urlparse(results["uris"].value[0]).path))
         if selected.read_text(encoding="utf-8").rstrip("\n") != "private app file":
             raise RuntimeError("selected document contents do not match")
+
+        status, results = await request(
+            "OpenFile", "multiple", {"multiple": Variant("b", True)}
+        )
+        if status != 0 or len(results["uris"].value) != 2:
+            raise RuntimeError("multiple FileChooser selection failed")
+
+        status, results = await request(
+            "OpenFile", "directory", {"directory": Variant("b", True)}
+        )
+        if status != 0 or len(results["uris"].value) != 1:
+            raise RuntimeError("directory FileChooser selection failed")
+        directory = Path(unquote(urlparse(results["uris"].value[0]).path))
+        if not directory.is_dir():
+            raise RuntimeError("directory chooser result was not a directory")
+
+        status, results = await request("SaveFile", "save", {})
+        if status != 0 or len(results["uris"].value) != 1:
+            raise RuntimeError("SaveFile selection failed")
+        save_path = Path(unquote(urlparse(results["uris"].value[0]).path))
+        save_path.write_text("saved through portal", encoding="utf-8")
+
+        for member, title, options in [
+            ("OpenFile", "outside", {}),
+            ("SaveFile", "readonly-save", {}),
+            ("OpenFile", "cancel", {}),
+        ]:
+            status, results = await request(member, title, options)
+            if status == 0 or results.get("uris", Variant("as", [])).value:
+                raise RuntimeError(f"{title} chooser request should have been cancelled")
+
         try:
             Path("/run/user/1234/doc/unselected/secret.txt").read_text(encoding="utf-8")
         except PermissionError:

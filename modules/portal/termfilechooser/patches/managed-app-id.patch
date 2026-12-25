@@ -1,0 +1,39 @@
+--- a/src/filechooser/filechooser.c
++++ b/src/filechooser/filechooser.c
+@@ -40,7 +40,7 @@
+ 
+ static int exec_filechooser(void *data, bool writing, bool multiple,
+                             bool directory, char *path, char ***selected_files,
+-                            size_t *num_selected_files)
++                            size_t *num_selected_files, const char *app_id)
+ {
+     struct xdptf_state *state = data;
+     char *cmd_script = state->config->cmd;
+@@ -83,7 +83,8 @@
+                     writing ? "1" : "0",
+                     path ? path : "",
+                     filename,
+-                    get_logger_level() >= DEBUG ? "1" : "0"};
++                    get_logger_level() >= DEBUG ? "1" : "0",
++                    (char *)(app_id ? app_id : "")};
+ 
+     struct environment *env = state->config->env;
+     for (int i = 0, ret = 0; i < env->num_vars; i++) {
+@@ -589,7 +590,7 @@
+ 
+     char *escaped_path = escape_path(current_folder);
+     ret = exec_filechooser(data, false, multiple, directory, escaped_path,
+-                           &selected_files, &num_selected_files);
++                           &selected_files, &num_selected_files, app_id);
+ 
+     free(current_folder);
+     if (ret) {
+@@ -813,7 +814,7 @@
+     char *escaped_path = escape_path(path);
+ 
+     ret = exec_filechooser(data, true, false, false, escaped_path,
+-                           &selected_files, &num_selected_files);
++                           &selected_files, &num_selected_files, app_id);
+ 
+     logprint(INFO, "filechooser: (SaveFile) Number of selected files: %d",
+              num_selected_files);

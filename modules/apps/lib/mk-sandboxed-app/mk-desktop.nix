@@ -224,6 +224,8 @@ rec {
       iconsDrv ? null,
       aliasesDrv ? null,
       fileManagerPlans ? { },
+      fileChooserPlans ? { },
+      fileChooserLaunchers ? { },
       desktopLauncher ? null,
       postBuildHooks ? [ ],
       windowRules ? [ ],
@@ -252,6 +254,8 @@ rec {
           windowRules
           plans
           fileManagerPlans
+          fileChooserPlans
+          fileChooserLaunchers
           desktopLauncher
           ;
       };

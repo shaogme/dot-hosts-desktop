@@ -52,6 +52,7 @@
   };
   entries.shell = {
     repeatOpen.strategy = "independent";
+    optional.fileChooser = [ "desktop" ];
     required = {
       network = "host";
       nested = "user";
@@ -72,6 +73,7 @@
       network = "开发依赖";
       nested = "严格构建";
       seccomp = "限制内核调用";
+      fileChooser = "向桌面文件选择器请求单项文档授权";
       "files.project" = "编辑指定项目";
       "files.shared" = "读取待上传或发送的共享文件";
     };

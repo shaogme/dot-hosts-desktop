@@ -23,5 +23,5 @@ let
     ++ (map (name: dir + "/${name}") singleFileModules);
 in
 {
-  imports = allModuleImports;
+  imports = [ ../fileChooser ] ++ allModuleImports;
 }

@@ -77,7 +77,7 @@ let
         })
         {
           system.stateVersion = "26.05";
-          desktop.fileManager.yazi.enable = lib.mkForce false;
+          desktop.fileManager.yazi.enable = lib.mkForce true;
           desktop.fileManager.yazi.terminal = lib.mkForce "${pkgs.rio}/bin/rio";
           desktop.fileManager.yazi.editor = "hx";
           desktop.portal.termfilechooser.enable = lib.mkForce false;
@@ -313,9 +313,19 @@ let
       };
     in
     !(builtins.tryEval (builtins.deepSeq data.desktop.apps.firefox.package.passthru.plans true)).success;
+  unknownFileChooserRejected =
+    let
+      data = evaluateWithDataDefaults {
+        desktop.apps.firefox.enable = true;
+        desktop.fileChooser.backend = lib.mkForce "missing-backend";
+      };
+    in
+    !(builtins.tryEval (builtins.deepSeq data.desktop.apps.firefox.package.passthru.fileChooserPlans true)).success;
   configuredFirefoxPlan = configuredData.desktop.apps.firefox.package.passthru.plans.app.run;
   configuredFirefoxFileManagerPlan =
     configuredData.desktop.apps.firefox.package.passthru.fileManagerPlans.app.run;
+  configuredFirefoxFileChooserPlan =
+    configuredData.desktop.apps.firefox.package.passthru.fileChooserPlans.app.run;
   configuredFirefoxDefaultOpenData =
     (lib.findFirst (mount: mount.target == "/run/app-defaults") { } configuredFirefoxPlan.mounts).source;
   configuredFirefoxDeveloperPlan =
@@ -333,6 +343,8 @@ let
   configuredChatGPTShell = configuredData.desktop.apps.chatgpt.package.passthru.plans.shell.run;
   configuredChatGPTFileManagerPlans =
     configuredData.desktop.apps.chatgpt.package.passthru.fileManagerPlans;
+  configuredChatGPTFileChooserPlans =
+    configuredData.desktop.apps.chatgpt.package.passthru.fileChooserPlans;
   configuredChatGPTShellFileManagerPlan = configuredChatGPTFileManagerPlans.shell.run;
   configuredFirefoxYaziConfig =
     (lib.findFirst (mount: mount.target == "/run/yazi") { } configuredFirefoxFileManagerPlan.mounts)
@@ -546,8 +558,30 @@ assert !(lib.any (
 assert noPortalCapabilitiesPlan.busProxy == null;
 assert deniedPortalDefaultsRejected;
 assert configuredData.desktop.appPolicy.active.firefox.app.permissions.fileChooser == "desktop";
-assert !(configuredData.desktop.appPolicy.active.steam."steam-run".permissions ? fileChooser);
+assert configuredData.desktop.appPolicy.active.steam."steam-run".permissions.fileChooser == "desktop";
+assert configuredData.desktop.appPolicy.active.chatgpt.shell.permissions.fileChooser == "desktop";
+assert configuredData.desktop.fileChooser.backend == "yazi";
+assert configuredData.desktop.fileChooser.portalWrapper != null;
+assert configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app".launcher
+  == "${configuredData.desktop.apps.firefox.package.passthru.fileChooserLaunchers.app}/bin/firefox-file-chooser";
+assert configuredFirefoxFileChooserPlan.command == [ "/run/app-bin/managed-filechooser" ];
+assert configuredFirefoxFileChooserPlan.repeatOpen.strategy == "independent";
+assert configuredFirefoxFileChooserPlan.instance == null;
+assert lib.any (
+  mount: mount.kind == "executable" && mount.target == "/run/app-bin/managed-filechooser"
+) configuredFirefoxFileChooserPlan.mounts;
+assert lib.any (
+  mount: mount.kind == "link" && mount.target == "/run/filechooser-config/yazi"
+) configuredFirefoxFileChooserPlan.mounts;
+assert lib.any (
+  mount: mount.kind == "link" && mount.target == "/run/filechooser-tools"
+) configuredFirefoxFileChooserPlan.mounts;
+assert lib.all (
+  entry: entry.run.repeatOpen.strategy == "independent" && entry.run.instance == null
+) (builtins.attrValues configuredChatGPTFileChooserPlans);
 assert unknownFileManagerRejected;
+assert unknownFileChooserRejected;
+assert builtins.hasAttr "app" disabledFileManagerPackage.passthru.fileChooserPlans;
 assert !(configuredFirefoxPlan ? fileManager);
 assert !(configuredFirefoxPlan.permissions ? fileManager);
 assert configuredFirefoxFileManagerPlan.command == [ "/run/app-bin/yazi" ];
@@ -843,7 +877,12 @@ assert
       base = "org.freedesktop.StatusNotifierItem";
     }
   ];
-assert configuredChatGPTShell.busProxy == null;
+assert configuredChatGPTShell.permissions.fileChooser == "desktop";
+assert lib.elem (portalRule "org.freedesktop.portal.FileChooser" "OpenFile") configuredChatGPTShell.busProxy.policy.calls;
+assert lib.elem (portalRule "org.freedesktop.portal.FileChooser" "SaveFile") configuredChatGPTShell.busProxy.policy.calls;
+assert lib.any (
+  call: call.interface == "org.freedesktop.portal.Request" && call.member == "Close"
+) configuredChatGPTShell.busProxy.policy.calls;
 assert configuredSteamPlan.permissions.tray == "status-notifier";
 assert configuredQQPlan.permissions.tray == "status-notifier";
 assert configuredWeChatPlan.permissions.tray == "status-notifier";

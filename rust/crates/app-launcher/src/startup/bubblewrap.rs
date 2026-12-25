@@ -45,6 +45,8 @@ impl Bubblewrap {
             ProxySettings {
                 executable: paths.proxy.clone(),
                 bus_proxy: bus_proxy.clone(),
+                managed_app_id: phase.id.clone(),
+                managed_app_entry: phase.entry.clone(),
                 timeout_millis: 10_000,
             },
             &account.runtime_directory,

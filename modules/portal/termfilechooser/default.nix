@@ -10,6 +10,7 @@ with lib;
 
 let
   cfg = config.desktop.portal.termfilechooser;
+  managedPortalWrapper = config.desktop.fileChooser.portalWrapper;
 
   activeWrapperExecutable =
     if cfg.cmd != null then
@@ -52,6 +53,7 @@ in
     package = mkOption {
       type = types.package;
       default = pkgs.xdg-desktop-portal-termfilechooser.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./patches/managed-app-id.patch ];
         mesonFlags = [
           "--sysconfdir=/etc"
           "-Dsd-bus-provider=libsystemd"
@@ -63,7 +65,7 @@ in
 
     cmd = mkOption {
       type = types.nullOr types.str;
-      default = null;
+      default = if managedPortalWrapper == null then null else "${managedPortalWrapper}/bin/managed-filechooser";
       description = "直接指定文件选择器包装脚本的可执行命令或路径。若设置则优先于 wrapperScript。";
     };
 
@@ -104,7 +106,7 @@ in
 
     createHelpFile = mkOption {
       type = types.bool;
-      default = true;
+      default = false;
       description = "保存文件时是否预先在目标路径创建占位文件，以便在终端中直接选中并确认保存。";
     };
 
@@ -143,6 +145,14 @@ in
 
   config = mkIf cfg.enable (mkMerge [
     {
+      nixpkgs.overlays = [
+        (final: prev: {
+          xdg-desktop-portal = prev.xdg-desktop-portal.overrideAttrs (old: {
+            patches = (old.patches or [ ]) ++ [ ./patches/managed-app-identity.patch ];
+          });
+        })
+      ];
+
       # 校验：必须配置有效的包装脚本或执行命令与终端
       assertions = [
         {

@@ -53,6 +53,8 @@ impl BusProxy {
             .arg(format!("--config={config_path}"))
             .arg(format!("--fd={}", write_descriptor.as_raw_fd()))
             .env_clear()
+            .env("MANAGED_APP_ID", &settings.managed_app_id)
+            .env("MANAGED_APP_ENTRY", &settings.managed_app_entry)
             .stdin(Stdio::null());
         let raw_write_descriptor = write_descriptor.as_raw_fd();
         // The proxy readiness protocol needs the write end to survive exec; all other descriptors stay close-on-exec.
@@ -289,6 +291,8 @@ mod tests {
         let settings = ProxySettings {
             executable: "/nix/store/proxy/bin/xdg-dbus-proxy".to_owned(),
             bus_proxy,
+            managed_app_id: "fixture".to_owned(),
+            managed_app_entry: "app".to_owned(),
             timeout_millis: 10_000,
         };
         let config = BusProxy::configuration(
@@ -359,6 +363,8 @@ mod tests {
         let settings = ProxySettings {
             executable: "/nix/store/proxy/bin/xdg-dbus-proxy".to_owned(),
             bus_proxy,
+            managed_app_id: "fixture".to_owned(),
+            managed_app_entry: "app".to_owned(),
             timeout_millis: 10_000,
         };
         let config = BusProxy::configuration(

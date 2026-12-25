@@ -215,6 +215,44 @@ let
       for argument in "$@"; do echo "terminal-arg=$argument"; done
     } >> "$FM_DEFAULT_OPEN_LOG"
   '';
+  fileChooserEntryProbe = pkgs.writeShellScriptBin "managed-filechooser" ''
+    [ "$#" = 1 ] || exit 2
+    case "$1" in --managed-filechooser-request=*) ;; *) exit 2 ;; esac
+    exec ${pkgs.python3}/bin/python3 - "''${1#*=}" <<'PY'
+    import base64
+    import json
+    import os
+    import sys
+
+    token = sys.argv[1]
+    token += "=" * ((4 - len(token) % 4) % 4)
+    request = json.loads(base64.urlsafe_b64decode(token).decode("utf-8"))
+    mode = request["mode"]
+    multiple = request["multiple"]
+    initial_path = request["path"]
+    result_file = request["result"]
+    with open(os.path.join(os.environ["HOME"], "filechooser-mountinfo"), "wb") as output:
+        output.write(open("/proc/self/mountinfo", "rb").read())
+    if initial_path == "/home/app/filechooser-cancel":
+        raise SystemExit(1)
+    if initial_path == "/home/app/filechooser-outside":
+        selected = ["/tmp/chooser-outside"]
+    elif mode == "save" and initial_path == "/grants/input":
+        selected = ["/grants/input"]
+    elif mode == "open" and multiple:
+        selected = [os.path.join(os.environ["HOME"], "portal-source"), "/grants/input"]
+    elif mode == "open":
+        selected = [os.path.join(os.environ["HOME"], "portal-source")]
+    elif mode == "directory":
+        selected = [os.path.join(os.environ["HOME"], "portal-directory")]
+    elif mode == "save":
+        selected = [os.path.join(os.environ["HOME"], "portal-save-target")]
+    else:
+        raise SystemExit(2)
+    with open(result_file, "w", encoding="utf-8") as output:
+        output.write("".join(path + "\n" for path in selected))
+    PY
+  '';
   fileManagerProbe =
     probe "clash-verge"
       {
@@ -310,7 +348,67 @@ let
   } { };
   portalApp = probe "clash-verge" { app.xdgOpen = "host"; } { };
   portalSettingsProbe = probe "clash-verge" { app.portal = "desktop"; } { };
-  fileChooserProbe = probe "clash-verge" { app.fileChooser = "desktop"; } { };
+  fileChooserProbe = probe "clash-verge" {
+    app.fileChooser = "desktop";
+    app.grants.input = {
+      purpose = "import";
+      mode = "ro";
+      source.home = "Chooser input.txt";
+      reason = "FileChooser VM test";
+    };
+  } {
+    fileChooserBackend = "probe";
+    fileChooserBackends.probe = {
+      command = [ "${fileChooserEntryProbe}/bin/managed-filechooser" ];
+      executableName = "managed-filechooser";
+      runtimePackages = [ pkgs.coreutils ];
+      capabilities = {
+        multiple = true;
+        directory = true;
+        save = true;
+        initialDirectory = true;
+      };
+    };
+  };
+  directChooserTerminal = pkgs.writeShellScriptBin "apps-vm-chooser-terminal" ''
+    exec "$@"
+  '';
+  fileChooserDispatcher =
+    (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+      inherit pkgs;
+      modules = [
+        ../modules/fileChooser
+        {
+          desktop.fileChooser = {
+            backend = "probe";
+            backends.probe = {
+              command = [ "${pkgs.hello}/bin/hello" ];
+              executableName = "probe-chooser";
+              capabilities = {
+                multiple = true;
+                directory = true;
+                save = true;
+                initialDirectory = true;
+              };
+            };
+            managedEntries."managed-app-filechooser-clash-verge-app" = {
+              launcher = "${fileChooserProbe}/bin/clash-verge-file-chooser";
+              domain = "clash-verge";
+              home = "/home/app";
+              grants = [
+                {
+                  internal = "/grants/input";
+                  base = "HOME";
+                  path = "Chooser input.txt";
+                  mode = "ro";
+                  kind = "file";
+                }
+              ];
+            };
+          };
+        }
+      ];
+    }).config.desktop.fileChooser.portalWrapper;
   loggingDisabledProbe = probe "clash-verge" { app.logging.enable = false; } { };
   textLoggingProbe = probe "clash-verge" {
     app.logging.level = "debug";
@@ -528,6 +626,7 @@ let
         grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
         mkdir -p "$HOME/.sandboxes/clash-verge"
         echo 'private app file' >"$HOME/.sandboxes/clash-verge/portal-source"
+        echo 'chooser grant file' >"$HOME/Chooser input.txt"
         mkdir "$HOME/.sandboxes/clash-verge/portal-directory"
         ${portalSettingsProbe}/bin/clash-verge portal-settings
         test -e portal.log.ready || { cat portal-mock.log; exit 1; }
@@ -571,9 +670,19 @@ let
         chmod 000 "$XDG_RUNTIME_DIR/doc/unselected"
         if ! ${fileChooserProbe}/bin/clash-verge filechooser >filechooser.log 2>&1; then
           cat filechooser.log
+          cat portal.log.filechooser || true
+          cat "$HOME/.local/state/managed-apps/clash-verge/app.log" || true
           exit 1
         fi
         grep -Fx 'Selected portal document: private app file' filechooser.log
+        grep -F ' /run/app-bin/managed-filechooser ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
+        grep -Fx 'OpenFile single status=0 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile multiple status=0 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile directory status=0 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'SaveFile save status=0 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile outside status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'SaveFile readonly-save status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile cancel status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
         chmod 700 "$XDG_RUNTIME_DIR/doc/unselected"
         ${portalApp}/bin/clash-verge portal-localhost
         ${portalApp}/bin/clash-verge portal-directory
@@ -916,6 +1025,8 @@ pkgs.testers.nixosTest {
       portalApp
       portalSettingsProbe
       fileChooserProbe
+      fileChooserDispatcher
+      directChooserTerminal
       file
       disk
       archive
@@ -949,7 +1060,7 @@ pkgs.testers.nixosTest {
     machine.succeed("nft add rule inet socks_tun_bypass verify ip daddr 192.0.2.44 tcp dport 18081 meta mark 0x55 counter")
     machine.succeed("for d in /mnt /media /data /run/media /dev/shm; do mkdir -p $d; touch $d/marker; chmod 666 $d/marker; done")
     machine.succeed("mkdir -p /data/downloads/telegram-desktop /data/files; echo 'download fixture' >/data/downloads/telegram-desktop/marker; echo 'shared fixture' >/data/files/outgoing; chown -R alice:users /data")
-    machine.succeed("install -d -o alice -g users /home/alice/.local /home/alice/.local/share /home/alice/.local/share/dbus-1 /home/alice/.local/share/dbus-1/services; cat >/home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service <<'EOF'\n[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} ${downloads}/bin/telegram-desktop /home/alice/portal.log\nEOF\nchown alice:users /home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service")
+    machine.succeed("install -d -o alice -g users /home/alice/.local /home/alice/.local/share /home/alice/.local/share/dbus-1 /home/alice/.local/share/dbus-1/services; cat >/home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service <<'EOF'\n[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} ${downloads}/bin/telegram-desktop /home/alice/portal.log ${fileChooserDispatcher}/bin/managed-filechooser ${directChooserTerminal}/bin/apps-vm-chooser-terminal\nEOF\nchown alice:users /home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service")
     machine.succeed("loginctl enable-linger alice; systemctl start user@1234.service")
     machine.fail("su - bob -c '${v}/bin/v2rayn first'")
     machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1234 ${check}'", timeout=360)

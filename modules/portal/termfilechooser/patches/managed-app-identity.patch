@@ -1,0 +1,75 @@
+diff --git a/src/xdp-app-info-host.c b/src/xdp-app-info-host.c
+index 5c0d55a..7c2304b 100644
+--- a/src/xdp-app-info-host.c
++++ b/src/xdp-app-info-host.c
+@@ -23,6 +23,7 @@
+ #if HAVE_LIBSYSTEMD
+ #include <systemd/sd-login.h>
+ #include "sd-escape.h"
+ #endif
++#include <string.h>
+ 
+ #include "xdp-app-info-host-private.h"
+ #include "xdp-usb-query.h"
+@@ -162,6 +163,67 @@ _xdp_app_info_host_parse_app_id_from_unit_name (const char *unit)
+   return g_steal_pointer (&app_id);
+ }
+ #endif /* HAVE_LIBSYSTEMD */
+ 
++#if HAVE_LIBSYSTEMD
++static gboolean
++get_managed_app_from_pid (pid_t pid,
++                          char **app_id_out)
++{
++  g_autofree char *filename = g_strdup_printf ("/proc/%d/environ", pid);
++  g_autofree char *contents = NULL;
++  g_autofree char *managed_id = NULL;
++  g_autofree char *managed_entry = NULL;
++  gsize length = 0;
++  gsize offset = 0;
++
++  if (!g_file_get_contents (filename, &contents, &length, NULL))
++    return FALSE;
++
++  while (offset < length)
++    {
++      const char *value = contents + offset;
++      const char *end = memchr (value, '\0', length - offset);
++      gsize item_length;
++
++      if (!end)
++        break;
++      item_length = end - value;
++      if (g_str_has_prefix (value, "MANAGED_APP_ID="))
++        managed_id = g_strndup (value + strlen ("MANAGED_APP_ID="), item_length - strlen ("MANAGED_APP_ID="));
++      else if (g_str_has_prefix (value, "MANAGED_APP_ENTRY="))
++        managed_entry = g_strndup (value + strlen ("MANAGED_APP_ENTRY="), item_length - strlen ("MANAGED_APP_ENTRY="));
++      offset += item_length + 1;
++    }
++
++  if (!managed_id || !managed_entry || !*managed_id || !*managed_entry)
++    return FALSE;
++
++  for (const char *value = managed_id; *value; value++)
++    if (!g_ascii_isalnum (*value) && *value != '.' && *value != '_' && *value != '-')
++      return FALSE;
++  for (const char *value = managed_entry; *value; value++)
++    if (!g_ascii_isalnum (*value) && *value != '.' && *value != '_' && *value != '-')
++      return FALSE;
++
++  *app_id_out = g_strdup_printf ("managed-app-filechooser-%s-%s", managed_id, managed_entry);
++  return TRUE;
++}
++#endif
++
+ static gboolean
+ get_app_from_pid (pid_t      pid,
+                   char     **app_id_out,
+@@ -177,6 +239,9 @@ get_app_from_pid (pid_t      pid,
+   g_autoptr(GDesktopAppInfo) desktop_app_info = NULL;
+   int res;
+ 
++  if (app_id_out && get_managed_app_from_pid (pid, app_id_out))
++    return TRUE;
++
+   res = sd_pid_get_user_unit (pid, &unit);

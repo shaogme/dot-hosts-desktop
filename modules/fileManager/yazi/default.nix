@@ -17,6 +17,73 @@ let
   finalPackage = configBuilder.finalPackage;
   allEtcFiles = configBuilder.etcFiles;
   allHmConfigFiles = configBuilder.hmConfigFiles;
+  fileChooserConfig = import ./config.nix {
+    inherit pkgs lib;
+    cfg = config.desktop.fileManager.yazi;
+    portalOpen = false;
+    terminalKeybinds = false;
+    chooserMode = true;
+  };
+  fileChooserEntryPkg = pkgs.writeShellScriptBin "managed-filechooser" ''
+    [ "$#" = 1 ] || exit 2
+    case "$1" in --managed-filechooser-request=*) ;; *) exit 2 ;; esac
+    exec ${pkgs.python3}/bin/python3 - "''${1#*=}" <<'PY'
+    import base64
+    import json
+    import os
+    import re
+    import subprocess
+    import sys
+
+    token = sys.argv[1]
+    token += "=" * ((4 - len(token) % 4) % 4)
+    request = json.loads(base64.urlsafe_b64decode(token).decode("utf-8"))
+    mode = request.get("mode")
+    multiple = request.get("multiple")
+    initial_path = request.get("path")
+    result_file = request.get("result")
+    if mode not in ("open", "directory", "save") or not isinstance(multiple, bool):
+        raise SystemExit(2)
+    if (mode == "directory" or mode == "save") and multiple:
+        raise SystemExit(2)
+    expected_prefix = os.path.join(os.environ["HOME"], ".local/state/managed-app-filechooser/")
+    if not isinstance(result_file, str) or not result_file.startswith(expected_prefix):
+        raise SystemExit(2)
+    if re.fullmatch(r"[a-f0-9]{32}", os.path.basename(result_file)) is None:
+        raise SystemExit(2)
+    if not isinstance(initial_path, str) or not initial_path.startswith("/"):
+        initial_path = os.environ["HOME"]
+    if mode == "save" and not os.path.lexists(initial_path):
+        descriptor = os.open(
+            initial_path,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+        )
+        os.close(descriptor)
+    if mode == "directory":
+        cwd_file = result_file + ".cwd"
+        command = [
+            "${finalPackage}/bin/yazi",
+            f"--chooser-file={result_file}",
+            f"--cwd-file={cwd_file}",
+            initial_path,
+        ]
+    else:
+        cwd_file = None
+        command = ["${finalPackage}/bin/yazi", f"--chooser-file={result_file}", initial_path]
+    status = subprocess.run(command, check=False).returncode
+    if cwd_file is not None:
+        if status == 0 and not os.path.getsize(result_file) and os.path.getsize(cwd_file):
+            with open(cwd_file, "rb") as source, open(result_file, "wb") as destination:
+                destination.write(source.read())
+        try:
+            os.unlink(cwd_file)
+        except FileNotFoundError:
+            pass
+    if status != 0 or not os.path.getsize(result_file):
+        raise SystemExit(status or 1)
+    PY
+  '';
 
   chooserRunner = ''
     run_yazi_chooser() {
@@ -108,6 +175,7 @@ let
     path="$4"
     out="$5"
     debug="$6"
+    shift 7 # the portal caller id follows the request flags
 
     if [ "$debug" = "1" ]; then
         set -x
@@ -154,13 +222,6 @@ let
 in
 {
   options.desktop.fileManager.yazi = {
-    hostChooser = mkOption {
-      type = types.package;
-      readOnly = true;
-      default = hostChooserPkg;
-      description = "由宿主 Yazi 提供的托管应用文件选择与导出确认入口。";
-    };
-
     enable = mkOption {
       type = types.bool;
       default = true;
@@ -436,14 +497,6 @@ in
       };
     };
 
-    termfilechooser = {
-      enable = mkOption {
-        type = types.bool;
-        default = true;
-        description = "是否自动为 xdg-desktop-portal-termfilechooser 提供 Yazi 包装脚本作为文件选择器后端。";
-      };
-    };
-
     desktopEntry = {
       enable = mkOption {
         type = types.bool;
@@ -463,6 +516,23 @@ in
 
   config = mkMerge [
     {
+      desktop.fileChooser.backends.yazi = mkIf cfg.enable {
+        command = [ "${fileChooserEntryPkg}/bin/managed-filechooser" ];
+        executableName = "managed-filechooser";
+        runtimePackages = cfg.extraPackages ++ cfg.sandbox.extraPackages;
+        configFor = _: fileChooserConfig.configDirectory;
+        configTarget = "/run/filechooser-config/yazi";
+        environment.XDG_CONFIG_HOME = "/run/filechooser-config";
+        hostChooser = hostChooserPkg;
+        portalChooser = [ "${yaziWrapperPkg}/bin/yazi-wrapper.sh" ];
+        capabilities = {
+          multiple = true;
+          directory = true;
+          save = true;
+          initialDirectory = true;
+        };
+        rootPaths = [ finalPackage fileChooserEntryPkg ];
+      };
       desktop.fileManager.backends.yazi = {
         command = [ "${finalPackage}/bin/yazi" ];
         executableName = "yazi";
@@ -510,24 +580,8 @@ in
       ]
       ++ cfg.extraPackages;
 
-      # 2. 系统级配置文件部署 (/etc/xdg/yazi/... 与 termfilechooser 包装脚本)
-      environment.etc =
-        allEtcFiles
-        // (optionalAttrs
-          (
-            config ? desktop
-            && config.desktop ? portal
-            && config.desktop.portal ? termfilechooser
-            && config.desktop.portal.termfilechooser.enable
-            && cfg.termfilechooser.enable
-          )
-          {
-            "xdg/xdg-desktop-portal-termfilechooser/yazi-wrapper.sh" = {
-              source = "${yaziWrapperPkg}/bin/yazi-wrapper.sh";
-              mode = "0755";
-            };
-          }
-        );
+      # 2. 系统级配置文件部署 (/etc/xdg/yazi/...)
+      environment.etc = allEtcFiles;
 
       # 3. Shell 环境变量与集成函数
       programs.zsh.interactiveShellInit = mkIf cfg.shellIntegration.enableZsh shellWrapperCode;
@@ -551,19 +605,6 @@ in
             };
           };
 
-      # 5. 联动向 termfilechooser 注册 Yazi 文件选择器包装脚本
-      desktop.portal.termfilechooser =
-        mkIf
-          (
-            config ? desktop
-            && config.desktop ? portal
-            && config.desktop.portal ? termfilechooser
-            && config.desktop.portal.termfilechooser.enable
-            && cfg.termfilechooser.enable
-          )
-          {
-            wrapperScript = mkDefault yaziWrapperPkg;
-          };
     }
 
     # 6. Home Manager 自动联动
@@ -576,23 +617,7 @@ in
             ]
             ++ cfg.extraPackages;
 
-            xdg.configFile =
-              allHmConfigFiles
-              // (optionalAttrs
-                (
-                  config ? desktop
-                  && config.desktop ? portal
-                  && config.desktop.portal ? termfilechooser
-                  && config.desktop.portal.termfilechooser.enable
-                  && cfg.termfilechooser.enable
-                )
-                {
-                  "xdg-desktop-portal-termfilechooser/yazi-wrapper.sh" = {
-                    source = "${yaziWrapperPkg}/bin/yazi-wrapper.sh";
-                    executable = true;
-                  };
-                }
-              );
+            xdg.configFile = allHmConfigFiles;
 
             programs.zsh.initContent = mkIf cfg.shellIntegration.enableZsh shellWrapperCode;
             programs.bash.initExtra = mkIf cfg.shellIntegration.enableBash shellWrapperCode;

@@ -4,6 +4,7 @@
   cfg,
   portalOpen ? true,
   terminalKeybinds ? true,
+  chooserMode ? false,
 }:
 
 with lib;
@@ -128,6 +129,10 @@ let
   presetTheme = themes.presets.${cfg.themePreset} or { };
   mergedTheme = recursiveUpdate presetTheme cfg.theme;
   mergedSettings = recursiveUpdate defaultSettings cfg.settings;
+  effectiveSettings = if chooserMode then recursiveUpdate mergedSettings {
+    opener = { };
+    open.rules = [ ];
+  } else mergedSettings;
   baseMergedKeymap = recursiveUpdate defaultKeymap cfg.keymap;
   mergedKeymap =
     if cfg.keymap ? mgr && cfg.keymap.mgr ? prepend_keymap then
@@ -137,7 +142,7 @@ let
     else
       baseMergedKeymap;
 
-  baseYaziToml = tomlFormat.generate "yazi-base.toml" mergedSettings;
+  baseYaziToml = tomlFormat.generate "yazi-base.toml" effectiveSettings;
   yaziTomlFile =
     if cfg.extraConfig != "" then
       pkgs.runCommand "yazi.toml" { } ''

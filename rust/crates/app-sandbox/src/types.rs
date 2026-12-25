@@ -71,6 +71,8 @@ pub struct BubblewrapArgs {
 pub struct ProxySettings {
     pub executable: String,
     pub bus_proxy: BusProxyPlan,
+    pub managed_app_id: String,
+    pub managed_app_entry: String,
     pub timeout_millis: u64,
 }
 

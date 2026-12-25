@@ -46,6 +46,8 @@
     launcherName = "steam-run";
     repeatOpen.strategy = "independent";
     optIn = true;
+    optional.fileChooser = [ "desktop" ];
+    reasons.fileChooser = "向桌面文件选择器请求单项文档授权";
     optional.fonts = [ "system" ];
     reasons.fonts = "读取系统统一字体包以渲染运行程序界面";
   };

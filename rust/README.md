@@ -72,6 +72,8 @@ app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --chooser CHOOSER 
 
 `app-host-chooser --mode file|directory --initial-path ABSOLUTE-PATH --result-file ABSOLUTE-PATH` 是启动器使用的宿主接口。正常结果必须是一条绝对 UTF-8 路径；取消写入空结果，多条结果和格式错误会被拒绝。Yazi 结果通过私有临时文件返回，不经过 stdout。确认接口为 `app-host-chooser --confirm-export --source ABSOLUTE-PATH --destination ABSOLUTE-PATH`。
 
+Portal FileChooser 使用单独的宿主 dispatcher。Portal 后端传入调用者身份、打开/保存/目录/多选参数和结果文件；dispatcher 只从 Nix 生成的托管入口注册表选择入口内 launcher。该 launcher 以独立 Bubblewrap 计划复用入口授权与 HOME，dispatcher 会拒绝越界路径、符号链接路径、只读 grant 上的保存请求以及不符合选择数量的结果。`--app-import` 和 `--app-export` 继续使用上面的宿主 transfer chooser，不调用 Portal FileChooser launcher。此桥接不改变 app-plan schema。
+
 ### `app-instance-runner`
 
 ```text

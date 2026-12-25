@@ -55,7 +55,7 @@ let
       mimeTypes = [ "x-scheme-handler/codex" ];
     };
   };
-  inherit (managed) launcher plans fileManagerPlans;
+  inherit (managed) launcher plans fileManagerPlans fileChooserPlans fileChooserLaunchers;
   managed = import ./launcher.nix {
     inherit
       pkgs
@@ -78,6 +78,8 @@ pkgs.runCommand "chatgpt-${version}"
         launcher
         plans
         fileManagerPlans
+        fileChooserPlans
+        fileChooserLaunchers
         ;
     };
     meta = {
