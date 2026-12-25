@@ -360,6 +360,7 @@ impl Launcher {
                     .map_err(|error| Self::failure(run, &active_rule.label(), error))?,
             };
             if let Some(relay) = spawned.relay {
+                relay.child_exited();
                 relay.wait();
             }
             Ok(Self::exit_code(status))
@@ -624,6 +625,7 @@ impl Launcher {
         let mut spawned = bubblewrap::Bubblewrap::spawn_bubblewrap(paths, request, logger)?;
         let status = spawned.child.wait()?;
         if let Some(relay) = spawned.relay {
+            relay.child_exited();
             relay.wait();
         }
         let status = Self::exit_code(status);

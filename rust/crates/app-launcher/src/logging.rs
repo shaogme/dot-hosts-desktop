@@ -1,44 +1,33 @@
-use app_logging::{init_from_env, EventSink};
+mod terminal;
+pub(super) use terminal::{OutputRelay, TerminalRelay};
+
+use app_logging::EventSink;
 use app_safe_fs::{FsRoot, PathExpectation, WalkOptions};
 use rustix::{
-    event::{poll, PollFd, PollFlags, Timespec},
-    fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
+    fd::OwnedFd,
     fs::{
-        fchmod, fcntl_getfl, flock, fstat, open, openat, renameat, unlinkat, AtFlags, FileType,
-        FlockOperation, Mode, OFlags,
+        fchmod, flock, fstat, openat, renameat, unlinkat, AtFlags, FileType, FlockOperation, Mode,
+        OFlags,
     },
-    io::{dup, fcntl_setfd, Errno, FdFlags},
-    pipe::{pipe_with, PipeFlags},
-    process::{getpid, getuid, kill_process_group, setsid, Pid, Signal},
-    pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags},
-    termios::{tcgetattr, tcgetwinsize, tcsetattr, tcsetwinsize, OptionalActions, Termios},
-};
-use signal_hook::{
-    consts::{SIGCONT, SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH},
-    flag,
+    io::dup,
+    process::{getpid, getuid},
 };
 use std::{
-    env,
-    ffi::OsString,
-    fs::{read_to_string, File},
-    io::{self, Error, ErrorKind, IsTerminal, Read, Result, Seek, SeekFrom, Write},
-    mem::take,
-    os::unix::process::CommandExt,
-    process::{Child, Command, Stdio},
+    fs::File,
+    io::{Error, ErrorKind, Read, Result, Seek, SeekFrom, Write},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        Mutex,
     },
-    thread::{self, JoinHandle},
     time::{SystemTime, UNIX_EPOCH},
 };
-use tracing::{error, warn};
+use tracing::warn;
 
 const TRUNCATION_MARKER: &[u8] = b"[managed-app log truncated: older output removed]\n";
 
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
-pub struct LogWriter {
+pub(super) struct LogWriter {
     directory: OwnedFd,
     lock: OwnedFd,
     file_name: String,
@@ -47,39 +36,6 @@ pub struct LogWriter {
     entry_name: String,
     max_bytes: u64,
     local_lock: Mutex<()>,
-}
-
-struct CopyContext {
-    writer: Arc<LogWriter>,
-    standard_output: bool,
-    completed: Arc<AtomicU64>,
-    wrote_output: Arc<AtomicBool>,
-    finish_on_eof: bool,
-}
-
-struct ForwardSignal {
-    signal: Signal,
-    raised: Arc<AtomicBool>,
-}
-
-struct RelaySignals {
-    forward: Vec<ForwardSignal>,
-    resize: Arc<AtomicBool>,
-}
-
-pub struct OutputRelay {
-    threads: Vec<JoinHandle<()>>,
-}
-
-pub(super) struct TerminalRelay {
-    master: Option<OwnedFd>,
-    original: Option<Termios>,
-    writer: Option<Arc<LogWriter>>,
-    signals: RelaySignals,
-}
-
-struct TerminalRestore {
-    original: Option<Termios>,
 }
 
 impl LogWriter {
@@ -130,6 +86,15 @@ impl LogWriter {
 
     pub fn finish(&self, status: i32) -> Result<()> {
         self.append_mark("exit", &format!(" status={status}"))
+    }
+
+    pub(super) fn report_write_error(&self, error: &Error) {
+        warn!(
+            app_id = self.application_id.as_str(),
+            entry = self.entry_name.as_str(),
+            error = %error,
+            message = "managed log write failed"
+        );
     }
 
     pub fn append(&self, bytes: &[u8]) -> Result<()> {
@@ -196,9 +161,15 @@ impl LogWriter {
             return file.write_all(bytes);
         }
 
-        let keep_bytes = usize::try_from(self.max_bytes)
+        let capacity = usize::try_from(self.max_bytes)
             .map_err(|_| Error::new(ErrorKind::InvalidInput, "log size is too large"))?
             .saturating_sub(TRUNCATION_MARKER.len());
+        let reserve_bytes = capacity.saturating_mul(3) / 4;
+        let keep_bytes = if bytes.len() >= capacity {
+            capacity
+        } else {
+            reserve_bytes.max(bytes.len())
+        };
         let mut newest = Vec::with_capacity(keep_bytes);
         if bytes.len() >= keep_bytes {
             newest.extend_from_slice(&bytes[bytes.len() - keep_bytes..]);
@@ -317,509 +288,6 @@ impl EventSink for LogWriter {
     }
 }
 
-impl RelaySignals {
-    fn register() -> Result<Self> {
-        let signals = [
-            (SIGHUP, Signal::HUP),
-            (SIGINT, Signal::INT),
-            (SIGQUIT, Signal::QUIT),
-            (SIGTERM, Signal::TERM),
-            (SIGTSTP, Signal::TSTP),
-            (SIGCONT, Signal::CONT),
-        ];
-        let mut forward = Vec::with_capacity(signals.len());
-        for (number, signal) in signals {
-            let raised = Arc::new(AtomicBool::new(false));
-            flag::register(number, Arc::clone(&raised))?;
-            forward.push(ForwardSignal { signal, raised });
-        }
-        let resize = Arc::new(AtomicBool::new(false));
-        flag::register(SIGWINCH, Arc::clone(&resize))?;
-        Ok(Self { forward, resize })
-    }
-}
-
-impl Default for RelaySignals {
-    fn default() -> Self {
-        Self {
-            forward: Vec::new(),
-            resize: Arc::new(AtomicBool::new(false)),
-        }
-    }
-}
-
-impl TerminalRelay {
-    pub(super) fn prepare(
-        command: &mut Command,
-        writer: Option<Arc<LogWriter>>,
-    ) -> Result<Option<Self>> {
-        let input = io::stdin();
-        let output = io::stdout();
-        let error = io::stderr();
-        if !input.is_terminal() || !output.is_terminal() || !error.is_terminal() {
-            return Ok(None);
-        }
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
-        grantpt(&master)?;
-        unlockpt(&master)?;
-        let device = ptsname(&master, Vec::new())?;
-        let slave = open(
-            device.as_c_str(),
-            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
-        let winsize = tcgetwinsize(output.as_fd())?;
-        tcsetwinsize(&master, winsize)?;
-        tcsetwinsize(&slave, winsize)?;
-        command
-            .stdin(Stdio::from(dup(&slave)?))
-            .stdout(Stdio::from(dup(&slave)?))
-            .stderr(Stdio::from(dup(&slave)?));
-        let original = tcgetattr(input.as_fd())?;
-        let signals = RelaySignals::register()?;
-        let mut raw = original.clone();
-        raw.make_raw();
-        tcsetattr(input.as_fd(), OptionalActions::Now, &raw)?;
-        Ok(Some(Self {
-            master: Some(master),
-            original: Some(original),
-            writer,
-            signals,
-        }))
-    }
-
-    pub(super) fn start(mut self, process_id: u32) -> OutputRelay {
-        let master = self.master.take().expect("prepared PTY master");
-        let original = self.original.take().expect("saved terminal state");
-        let writer = self.writer.take();
-        let signals = take(&mut self.signals);
-        OutputRelay {
-            threads: vec![thread::spawn(move || {
-                let _restore = TerminalRestore {
-                    original: Some(original),
-                };
-                Self::relay(master, writer, process_id, signals);
-            })],
-        }
-    }
-
-    fn relay(
-        master_descriptor: OwnedFd,
-        writer: Option<Arc<LogWriter>>,
-        process_id: u32,
-        signals: RelaySignals,
-    ) {
-        let Some(process_group) = Pid::from_raw(process_id as i32) else {
-            error!(message = "invalid bubblewrap process ID for PTY relay");
-            return;
-        };
-        let mut master = File::from(master_descriptor);
-        let mut input = io::stdin();
-        let output = io::stdout();
-        let mut input_open = true;
-        let mut output_open = true;
-        let mut reported_log_error = false;
-        let mut last_size = tcgetwinsize(output.as_fd()).ok();
-        loop {
-            for signal in &signals.forward {
-                if signal.raised.swap(false, Ordering::AcqRel) {
-                    let _ = kill_process_group(process_group, signal.signal);
-                }
-            }
-            let size = tcgetwinsize(output.as_fd()).ok();
-            if size.is_some() && size != last_size {
-                if let Some(size) = size {
-                    let _ = tcsetwinsize(&master, size);
-                    let _ = kill_process_group(process_group, Signal::WINCH);
-                }
-                last_size = size;
-            }
-            signals.resize.store(false, Ordering::Release);
-
-            let input_events = if input_open {
-                PollFlags::IN
-            } else {
-                PollFlags::empty()
-            };
-            let timeout = Timespec {
-                tv_sec: 0,
-                tv_nsec: 100_000_000,
-            };
-            let (master_events, input_events) = {
-                let mut descriptors = [
-                    PollFd::new(&master, PollFlags::IN),
-                    PollFd::new(&input, input_events),
-                ];
-                match poll(&mut descriptors, Some(&timeout)) {
-                    Ok(_) => (descriptors[0].revents(), descriptors[1].revents()),
-                    Err(error) if error == Errno::INTR => continue,
-                    Err(error) => {
-                        error!(error = %error, message = "PTY relay poll failed");
-                        break;
-                    }
-                }
-            };
-            if master_events
-                .intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
-            {
-                let mut buffer = [0_u8; 8192];
-                match master.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(count) => {
-                        if let Some(writer) = writer.as_ref() {
-                            if let Err(error) = writer.append(&buffer[..count]) {
-                                if !reported_log_error {
-                                    warn!(
-                                        app_id = writer.application_id.as_str(),
-                                        entry = writer.entry_name.as_str(),
-                                        error = %error,
-                                        message = "managed log write failed"
-                                    );
-                                    reported_log_error = true;
-                                }
-                            }
-                        }
-                        if output_open {
-                            if let Err(error) = output.lock().write_all(&buffer[..count]) {
-                                output_open = false;
-                                if error.kind() != ErrorKind::BrokenPipe {
-                                    warn!(error = %error, message = "terminal output forwarding failed");
-                                }
-                            }
-                        }
-                    }
-                    Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-                    Err(error) if error.raw_os_error() == Some(5) => break,
-                    Err(error) => {
-                        error!(error = %error, message = "PTY relay read failed");
-                        break;
-                    }
-                }
-            }
-            if input_open && input_events.contains(PollFlags::IN) {
-                let mut buffer = [0_u8; 8192];
-                match input.read(&mut buffer) {
-                    Ok(0) => input_open = false,
-                    Ok(count) => {
-                        if let Err(error) = master.write_all(&buffer[..count]) {
-                            if error.raw_os_error() != Some(5) {
-                                warn!(error = %error, message = "PTY input forwarding failed");
-                            }
-                            input_open = false;
-                        }
-                    }
-                    Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                    Err(error) => {
-                        warn!(error = %error, message = "terminal input read failed");
-                        input_open = false;
-                    }
-                }
-            }
-        }
-    }
-}
-
-impl Drop for TerminalRelay {
-    fn drop(&mut self) {
-        if let Some(original) = self.original.take() {
-            let input = io::stdin();
-            let _ = tcsetattr(input.as_fd(), OptionalActions::Now, &original);
-        }
-    }
-}
-
-impl Drop for TerminalRestore {
-    fn drop(&mut self) {
-        if let Some(original) = self.original.take() {
-            let input = io::stdin();
-            let _ = tcsetattr(input.as_fd(), OptionalActions::Now, &original);
-        }
-    }
-}
-
-impl OutputRelay {
-    pub fn capture(child: &mut Child, writer: Arc<LogWriter>) -> Result<Self> {
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| Error::other("bubblewrap stdout pipe is missing"))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| Error::other("bubblewrap stderr pipe is missing"))?;
-        Ok(Self::capture_streams(stdout, stderr, writer, false))
-    }
-
-    pub fn capture_files(
-        stdout: File,
-        stderr: File,
-        writer: Arc<LogWriter>,
-        finish_on_eof: bool,
-    ) -> Self {
-        Self::capture_streams(stdout, stderr, writer, finish_on_eof)
-    }
-
-    fn capture_streams<Stdout, Stderr>(
-        stdout: Stdout,
-        stderr: Stderr,
-        writer: Arc<LogWriter>,
-        finish_on_eof: bool,
-    ) -> Self
-    where
-        Stdout: Read + Send + 'static,
-        Stderr: Read + Send + 'static,
-    {
-        let stdout_writer = Arc::clone(&writer);
-        let stderr_writer = Arc::clone(&writer);
-        let completed = Arc::new(AtomicU64::new(0));
-        let wrote_output = Arc::new(AtomicBool::new(false));
-        let stdout_completed = Arc::clone(&completed);
-        let stderr_completed = Arc::clone(&completed);
-        let stdout_wrote_output = Arc::clone(&wrote_output);
-        let stderr_wrote_output = Arc::clone(&wrote_output);
-        Self {
-            threads: vec![
-                thread::spawn(move || {
-                    Self::copy_stream(
-                        stdout,
-                        CopyContext {
-                            writer: stdout_writer,
-                            standard_output: true,
-                            completed: stdout_completed,
-                            wrote_output: stdout_wrote_output,
-                            finish_on_eof,
-                        },
-                    )
-                }),
-                thread::spawn(move || {
-                    Self::copy_stream(
-                        stderr,
-                        CopyContext {
-                            writer: stderr_writer,
-                            standard_output: false,
-                            completed: stderr_completed,
-                            wrote_output: stderr_wrote_output,
-                            finish_on_eof,
-                        },
-                    )
-                }),
-            ],
-        }
-    }
-
-    pub fn spawn_detached(
-        manifest_path: &str,
-        home_path: &str,
-        application_id: &str,
-        entry_name: &str,
-        max_bytes: u64,
-    ) -> Result<Vec<OwnedFd>> {
-        let (stdout_read, stdout_write) = pipe_with(PipeFlags::CLOEXEC)?;
-        let (stderr_read, stderr_write) = pipe_with(PipeFlags::CLOEXEC)?;
-        let stdout_descriptor = stdout_read.as_raw_fd();
-        let stderr_descriptor = stderr_read.as_raw_fd();
-        let executable = env::current_exe()?;
-        let mut command = Command::new(executable);
-        command
-            .env_clear()
-            .args([
-                "--log-relay",
-                manifest_path,
-                home_path,
-                application_id,
-                entry_name,
-            ])
-            .arg(max_bytes.to_string())
-            .arg(stdout_descriptor.to_string())
-            .arg(stderr_descriptor.to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit());
-        // SAFETY: Both inherited pipe descriptors are open in this process and the hook only
-        // clears their close-on-exec flags before creating a private relay session.
-        unsafe {
-            command.pre_exec(move || {
-                fcntl_setfd(BorrowedFd::borrow_raw(stdout_descriptor), FdFlags::empty())
-                    .map_err(Error::from)?;
-                fcntl_setfd(BorrowedFd::borrow_raw(stderr_descriptor), FdFlags::empty())
-                    .map_err(Error::from)?;
-                setsid().map(|_| ()).map_err(Error::from)
-            });
-        }
-        command.spawn()?;
-        drop(stdout_read);
-        drop(stderr_read);
-        Ok(vec![stdout_write, stderr_write])
-    }
-
-    pub fn run_private(arguments: &[OsString]) -> i32 {
-        if let Err(error) = init_from_env("launcher-log-relay") {
-            eprintln!("managed-app log relay logging initialization failed: {error}");
-        }
-        match Self::run_private_inner(arguments) {
-            Ok(()) => 0,
-            Err(_) => {
-                error!(message = "managed-app log relay failed");
-                1
-            }
-        }
-    }
-
-    fn run_private_inner(arguments: &[OsString]) -> Result<()> {
-        use app_plan::ManifestValidator;
-
-        if arguments.len() != 7 {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "invalid log relay arguments",
-            ));
-        }
-        let manifest_path = arguments[0]
-            .to_str()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "invalid manifest path"))?;
-        let home_path = arguments[1]
-            .to_str()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "invalid HOME path"))?;
-        let application_id = arguments[2]
-            .to_str()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "invalid application ID"))?;
-        let entry_name = arguments[3]
-            .to_str()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "invalid entry name"))?;
-        let max_bytes = arguments[4]
-            .to_str()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "invalid log limit"))?
-            .parse::<u64>()
-            .map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid log limit"))?;
-        let stdout_descriptor = arguments[5]
-            .to_str()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "invalid stdout descriptor"))?
-            .parse::<i32>()
-            .map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid stdout descriptor"))?;
-        let stderr_descriptor = arguments[6]
-            .to_str()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "invalid stderr descriptor"))?
-            .parse::<i32>()
-            .map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid stderr descriptor"))?;
-        let manifest_text = read_to_string(manifest_path)?;
-        let manifest = ManifestValidator::parse_json(&manifest_text)
-            .map_err(|error| Error::new(ErrorKind::InvalidData, error.to_string()))?;
-        let phase = manifest.run();
-        let logging = phase
-            .logging
-            .as_ref()
-            .filter(|logging| logging.enabled && logging.max_bytes == max_bytes)
-            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "log relay plan mismatch"))?;
-        if phase.id != application_id || phase.entry != entry_name || logging.max_bytes != max_bytes
-        {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "log relay plan mismatch",
-            ));
-        }
-        let writer = Arc::new(LogWriter::open(
-            home_path,
-            application_id,
-            entry_name,
-            max_bytes,
-            getuid().as_raw(),
-        )?);
-        let stdout = Self::owned_pipe_reader(stdout_descriptor)?;
-        let stderr = Self::owned_pipe_reader(stderr_descriptor)?;
-        Self::capture_files(stdout, stderr, writer, true).wait();
-        Ok(())
-    }
-
-    fn owned_pipe_reader(descriptor: i32) -> Result<File> {
-        if descriptor < 3 {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "invalid log relay descriptor",
-            ));
-        }
-        let file = File::open(format!("/proc/self/fd/{descriptor}"))?;
-        let stat = fstat(file.as_fd())?;
-        let flags = fcntl_getfl(file.as_fd())?;
-        if !FileType::from_raw_mode(stat.st_mode).is_fifo()
-            || flags.contains(OFlags::WRONLY)
-            || flags.contains(OFlags::RDWR)
-        {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "log relay input is not a pipe",
-            ));
-        }
-        Ok(file)
-    }
-
-    pub fn wait(self) {
-        for thread in self.threads {
-            if thread.join().is_err() {
-                error!(message = "application output relay thread panicked");
-            }
-        }
-    }
-
-    fn copy_stream<R: Read>(mut input: R, context: CopyContext) {
-        let mut buffer = [0_u8; 8192];
-        let mut reported_log_error = false;
-        let mut output_available = true;
-        loop {
-            let count = match input.read(&mut buffer) {
-                Ok(0) => {
-                    if context.finish_on_eof
-                        && context.completed.fetch_add(1, Ordering::AcqRel) == 1
-                        && context.wrote_output.load(Ordering::Acquire)
-                    {
-                        if let Err(error) = context.writer.finish(0) {
-                            warn!(
-                                app_id = context.writer.application_id.as_str(),
-                                entry = context.writer.entry_name.as_str(),
-                                error = %error,
-                                message = "managed log final marker failed"
-                            );
-                        }
-                    }
-                    return;
-                }
-                Ok(count) => count,
-                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-                Err(error) => {
-                    warn!(error = %error, message = "application output read failed");
-                    return;
-                }
-            };
-            context.wrote_output.store(true, Ordering::Release);
-            if let Err(error) = context.writer.append(&buffer[..count]) {
-                if !reported_log_error {
-                    warn!(
-                        app_id = context.writer.application_id.as_str(),
-                        entry = context.writer.entry_name.as_str(),
-                        error = %error,
-                        message = "managed log write failed"
-                    );
-                    reported_log_error = true;
-                }
-            }
-            if output_available {
-                let output_result = if context.standard_output {
-                    io::stdout().lock().write_all(&buffer[..count])
-                } else {
-                    io::stderr().lock().write_all(&buffer[..count])
-                };
-                if let Err(error) = output_result {
-                    if error.kind() == ErrorKind::BrokenPipe {
-                        output_available = false;
-                    } else {
-                        warn!(error = %error, message = "application output forwarding failed");
-                        output_available = false;
-                    }
-                }
-            }
-        }
-    }
-}
-
 fn getuid_raw() -> u32 {
     getuid().as_raw()
 }
@@ -867,7 +335,7 @@ mod tests {
         let path = home.join(".local/state/managed-apps/fixture-app/app.log");
         let bytes = read(&path).expect("read managed app log");
         let file_metadata = metadata(&path).expect("log metadata");
-        assert_eq!(bytes.len(), 4096);
+        assert!(bytes.len() <= 4096);
         assert!(bytes.starts_with(b"[managed-app log truncated: older output removed]\n"));
         assert!(bytes.ends_with(b" status=7]\n"));
         assert_eq!(file_metadata.uid(), getuid().as_raw());
@@ -975,8 +443,41 @@ mod tests {
         }
         let bytes = read(home.join(".local/state/managed-apps/fixture-app/app.log"))
             .expect("read managed app log");
-        assert_eq!(bytes.len(), 4096);
+        assert!(bytes.len() <= 4096);
         assert!(bytes.starts_with(b"[managed-app log truncated: older output removed]\n"));
+        remove_dir_all(home).expect("remove temporary HOME");
+    }
+
+    #[test]
+    fn rollover_releases_reserved_space_for_small_appends() {
+        let home = temporary_home();
+        let logger = LogWriter::open(
+            home.to_string_lossy().as_ref(),
+            "fixture-app",
+            "app",
+            4096,
+            getuid().as_raw(),
+        )
+        .expect("open managed app log");
+        let path = home.join(".local/state/managed-apps/fixture-app/app.log");
+        logger.append(&vec![b'a'; 4096]).expect("fill managed log");
+        logger.append(b"b").expect("trigger log rollover");
+        let first_rollover_size = metadata(&path).expect("rolled log metadata").len();
+        assert!(first_rollover_size < 4096 * 4 / 5);
+
+        for _ in 0..3 {
+            logger
+                .append(&[b'c'; 256])
+                .expect("append into rollover reserve");
+        }
+        let filled_reserve_size = metadata(&path).expect("reserved log metadata").len();
+        assert_eq!(filled_reserve_size, first_rollover_size + 3 * 256);
+        logger
+            .append(&[b'd'; 256])
+            .expect("trigger the next log rollover");
+        let bytes = read(&path).expect("read rolled managed log");
+        assert!(bytes.len() < usize::try_from(filled_reserve_size).expect("log size fits usize"));
+        assert!(bytes.ends_with(&[b'd'; 256]));
         remove_dir_all(home).expect("remove temporary HOME");
     }
 }

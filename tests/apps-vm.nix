@@ -266,6 +266,41 @@ let
             check=False,
         ).returncode
         raise SystemExit(status or (0 if os.path.getsize(result_file) else 1))
+    if initial_path in (
+        "/home/app/filechooser-latency-under-cap",
+        "/home/app/filechooser-latency-at-cap",
+    ):
+        import threading
+        import tty
+
+        record_path = os.path.join(os.environ["HOME"], "filechooser-latency-record")
+        stop = threading.Event()
+        tty.setraw(0)
+        with open(record_path, "w", encoding="utf-8", buffering=1) as output:
+            output.write("ready\n")
+
+            def redraw():
+                screen = b"\x1b[HPTY_LATENCY_FLOOD " + b"chooser redraw " * 256 + b"\n"
+                while not stop.is_set():
+                    try:
+                        os.write(1, screen)
+                    except OSError:
+                        return
+
+            threading.Thread(target=redraw, daemon=True).start()
+            pending = bytearray()
+            while True:
+                pending.extend(os.read(0, 8192))
+                while b"\n" in pending:
+                    line, _, remaining = pending.partition(b"\n")
+                    pending[:] = remaining
+                    if line == b"stop":
+                        stop.set()
+                        with open(result_file, "w", encoding="utf-8") as result:
+                            result.write(os.path.join(os.environ["HOME"], "portal-source") + "\n")
+                        raise SystemExit(0)
+                    sequence, _sent = line.split(b" ", 1)
+                    output.write(f"{sequence.decode()} {time.monotonic_ns()}\n")
     if initial_path == "/home/app/filechooser-resize":
         resized = [False]
 
@@ -713,8 +748,8 @@ let
         grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
         grep -F 'managed-app tty stdout probe' file-manager-launch.log
         grep -F 'managed-app tty stderr probe' file-manager-launch.log
-        grep -F 'managed-app tty stdout probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"
-        grep -F 'managed-app tty stderr probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"
+        if grep -aF 'managed-app tty stdout probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
+        if grep -aF 'managed-app tty stderr probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
         if ! script -q -e -c '${portalFileManagerProbe}/bin/clash-verge-file-manager "$HOME/File manager input/document.txt"' /dev/null >file-manager-portal-launch.log 2>&1; then
           cat file-manager-portal-launch.log
           exit 1
@@ -823,7 +858,8 @@ let
         grep -Fx 'OpenFile interrupt status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
         grep -Fx 'OpenFile yazi-cancel status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
         grep -F 'ctty=ok session=' "$HOME/.sandboxes/clash-verge/filechooser-tty-report"
-        grep -F 'managed chooser tty-probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"
+        if grep -aF 'managed chooser tty-probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
+        grep -aF '"component":"launcher"' "$HOME/.local/state/managed-apps/clash-verge/app.log"
         grep -F 'path=/home/app/filechooser-resize raw=1 restored=1 resized=1 interrupted=0' apps-vm-terminal-report
         grep -F 'path=/home/app/filechooser-interrupt raw=1 restored=1 resized=0 interrupted=1' apps-vm-terminal-report
         no_log_result="$HOME/.sandboxes/clash-verge/.local/state/managed-app-filechooser/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -838,6 +874,28 @@ let
         test "$(<"$no_log_result")" = /home/app/yazi-keys/z-keyboard-target.txt
         test "$(stat -c '%s' "$HOME/.local/state/managed-apps/clash-verge/app.log")" = "$log_bytes_before"
         grep -F 'path=/home/app/yazi-keys raw=1 restored=1 resized=0 interrupted=0' apps-vm-terminal-report
+        latency_log="$HOME/.local/state/managed-apps/clash-verge/app.log"
+        latency_result="$HOME/.sandboxes/clash-verge/.local/state/managed-app-filechooser/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        mkdir -p "$(dirname "$latency_result")"
+        : >"$latency_result"
+        chmod 600 "$latency_result"
+        latency_under_token="$(${pkgs.python3}/bin/python3 -c 'import base64,json; print(base64.urlsafe_b64encode(json.dumps({"mode":"open","multiple":False,"path":"/home/app/filechooser-latency-under-cap","result":"/home/app/.local/state/managed-app-filechooser/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},separators=(",", ":")).encode()).decode().rstrip("="))')"
+        : >"$latency_log"
+        ${directChooserTerminal}/bin/apps-vm-chooser-terminal \
+          ${fileChooserProbe}/bin/clash-verge-file-chooser \
+          "--managed-filechooser-request=$latency_under_token"
+        latency_at_token="$(${pkgs.python3}/bin/python3 -c 'import base64,json; print(base64.urlsafe_b64encode(json.dumps({"mode":"open","multiple":False,"path":"/home/app/filechooser-latency-at-cap","result":"/home/app/.local/state/managed-app-filechooser/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},separators=(",", ":")).encode()).decode().rstrip("="))')"
+        ${pkgs.coreutils}/bin/truncate -s 16777216 "$latency_log"
+        ${directChooserTerminal}/bin/apps-vm-chooser-terminal \
+          ${fileChooserProbe}/bin/clash-verge-file-chooser \
+          "--managed-filechooser-request=$latency_at_token"
+        test "$(stat -c '%s' "$latency_log")" -le 16777216
+        grep -aF '[managed-app log truncated: older output removed]' "$latency_log"
+        if grep -aF 'PTY_LATENCY_FLOOD' "$latency_log"; then exit 1; fi
+        ${pkgs.python3}/bin/python3 -c 'import sys; from pathlib import Path; assert b"\x1b" not in Path(sys.argv[1]).read_bytes(), "raw PTY escape bytes reached the app log"' "$latency_log"
+        grep -F 'latency=under-cap' apps-vm-terminal-report
+        grep -F 'latency=at-cap' apps-vm-terminal-report
+        ${pkgs.python3}/bin/python3 -c 'from pathlib import Path; home=Path.home(); under=float((home/"filechooser-latency-under-cap.stats").read_text().splitlines()[0].split("=")[1]); capped=float((home/"filechooser-latency-at-cap.stats").read_text().splitlines()[0].split("=")[1]); difference=abs(under-capped); print(f"FileChooser PTY latency p95: under-cap={under:.3f}ms at-cap={capped:.3f}ms diff={difference:.3f}ms"); assert difference <= 20, f"log-cap latency delta exceeded 20ms p95: {difference:.3f}ms"'
         chmod 700 "$XDG_RUNTIME_DIR/doc/unselected"
         ${portalApp}/bin/clash-verge portal-localhost
         ${portalApp}/bin/clash-verge portal-directory

@@ -27,6 +27,101 @@ def append_report(path, raw_seen, restored, resized, interrupted, status):
         )
 
 
+def run_latency_probe(master, slave, child, path, original):
+    record_path = os.path.join(os.environ["HOME"], ".sandboxes/clash-verge/filechooser-latency-record")
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            lines = open(record_path, encoding="utf-8").read().splitlines()
+        except FileNotFoundError:
+            lines = []
+        if lines and lines[0] == "ready":
+            break
+        time.sleep(0.005)
+    else:
+        os.kill(child, signal.SIGTERM)
+        raise SystemExit("latency probe did not become ready")
+
+    latencies = []
+    for sequence in range(100):
+        sent = time.monotonic_ns()
+        payload = f"{sequence} {sent}\n".encode()
+        offset = 0
+        while offset < len(payload):
+            try:
+                offset += os.write(master, payload[offset:])
+            except BlockingIOError:
+                time.sleep(0.001)
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                lines = open(record_path, encoding="utf-8").read().splitlines()
+            except FileNotFoundError:
+                lines = []
+            for line in lines[1:]:
+                recorded_sequence, received = line.split()
+                if int(recorded_sequence) == sequence:
+                    latencies.append(int(received) - sent)
+                    break
+            else:
+                time.sleep(0.001)
+                continue
+            break
+        else:
+            os.kill(child, signal.SIGTERM)
+            raise SystemExit(f"latency probe did not receive input sequence {sequence}")
+
+    stop = b"stop\n"
+    try:
+        os.write(master, stop)
+    except BlockingIOError:
+        raise SystemExit("latency probe input queue remained full")
+
+    screen = bytearray()
+    process_status = None
+    deadline = time.monotonic() + 15
+    while process_status is None:
+        try:
+            chunk = os.read(master, 65536)
+            if chunk:
+                screen.extend(chunk)
+                if len(screen) > 262144:
+                    del screen[:-131072]
+        except BlockingIOError:
+            pass
+        except OSError as error:
+            if error.errno != 5:
+                raise
+
+        waited, status = os.waitpid(child, os.WNOHANG)
+        if waited:
+            process_status = os.waitstatus_to_exitcode(status)
+            break
+        if time.monotonic() >= deadline:
+            os.kill(child, signal.SIGTERM)
+            raise SystemExit("latency probe did not exit after stop")
+        time.sleep(0.002)
+
+    try:
+        restored = termios.tcgetattr(slave) == original
+    except OSError:
+        restored = False
+    append_report(path, b"PTY_LATENCY_FLOOD" in screen, restored, False, False, process_status)
+    ordered = sorted(latencies)
+    p95 = ordered[94] / 1_000_000
+    p99 = ordered[98] / 1_000_000
+    if process_status != 0 or not restored or b"PTY_LATENCY_FLOOD" not in screen:
+        raise SystemExit("latency probe failed forwarding, exit, or termios restoration")
+    if p95 >= 50 or p99 >= 100:
+        raise SystemExit(f"PTY input latency exceeded budget: p95={p95:.3f}ms p99={p99:.3f}ms")
+    label = "at-cap" if path.endswith("at-cap") else "under-cap"
+    stats_path = os.path.join(os.environ["HOME"], f"filechooser-latency-{label}.stats")
+    with open(stats_path, "w", encoding="utf-8") as stats:
+        stats.write(f"p95_ms={p95:.6f}\np99_ms={p99:.6f}\n")
+    with open(os.path.join(os.environ["HOME"], "apps-vm-terminal-report"), "a", encoding="utf-8") as report:
+        report.write(f"latency={label} p95_ms={p95:.3f} p99_ms={p99:.3f} samples={len(latencies)}\n")
+
+
 def main():
     command = sys.argv[1:]
     if not command:
@@ -35,6 +130,12 @@ def main():
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     original = termios.tcgetattr(slave)
+    if path.startswith("/home/app/filechooser-latency-"):
+        record_path = os.path.join(os.environ["HOME"], ".sandboxes/clash-verge/filechooser-latency-record")
+        try:
+            os.unlink(record_path)
+        except FileNotFoundError:
+            pass
     pid = os.fork()
     if pid == 0:
         os.close(master)
@@ -48,6 +149,11 @@ def main():
         os.execv(command[0], command)
 
     os.set_blocking(master, False)
+    if path.startswith("/home/app/filechooser-latency-"):
+        run_latency_probe(master, slave, pid, path, original)
+        os.close(master)
+        os.close(slave)
+        raise SystemExit(0)
     started = time.monotonic()
     input_state = "waiting"
     raw_seen = False

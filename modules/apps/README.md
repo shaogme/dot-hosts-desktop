@@ -120,7 +120,7 @@
 
 ### 托管应用输出日志
 
-每个托管入口默认把 Rust 运行时 JSON Lines 事件、应用 stdout/stderr 和 `APP_LAUNCHER_TIMING=1` 记录写入 `~/.local/state/managed-apps/<应用 ID>/<入口名>.log`。运行时事件包含 schema 版本、时间戳、级别、target、组件、PID、消息及可选入口上下文；应用原始输出仍按原样转发，不解析为事件。单个日志文件有字节上限，超过时会原子截去较旧内容并留下截断标记。日志目录使用 0700 权限，日志及锁文件使用 0600 权限；启动器会拒绝符号链接、错误 owner 和非普通文件。日志目录位于应用沙箱外，不会作为权限或挂载提供给应用。
+每个托管入口默认把 Rust 运行时 JSON Lines 事件、无 TTY 时的应用 stdout/stderr 和 `APP_LAUNCHER_TIMING=1` 记录写入 `~/.local/state/managed-apps/<应用 ID>/<入口名>.log`。运行时事件包含 schema 版本、时间戳、级别、target、组件、PID、消息及可选入口上下文；无 TTY 时应用原始输出仍按原样记录和转发，不解析为事件。交互 TTY 的专用 PTY 只转发终端字节，不把 ANSI 屏幕绘制序列写入日志；Rust 结构化运行时事件仍正常落盘。单个日志文件有字节上限，超过时会原子截去较旧内容并留下截断标记，并一次留出追加空间，避免持续输出时逐块重写接近上限的文件。日志目录使用 0700 权限，日志及锁文件使用 0600 权限；启动器会拒绝符号链接、错误 owner 和非普通文件。日志目录位于应用沙箱外，不会作为权限或挂载提供给应用。
 
 默认上限是 16 MiB，可设置主机默认值，并按入口覆盖或关闭：
 
@@ -139,7 +139,7 @@ desktop.apps.firefox.entries.app.logging = {
 desktop.apps.chatgpt.entries.shell.logging.enable = false;
 ~~~
 
-`maxBytes = null`、`level = null` 和 `format = null` 时分别继承主机策略值。级别可选 `trace`、`debug`、`info`、`warn`、`error` 或 `off`；格式可选 `json` 或 `text`。上限有效范围为 4 KiB 到 1 GiB，必须是整数。关闭文件日志后，Rust 事件仍写到 stderr，应用 stdio 保持原行为。无 TTY 时启动器直接转发并记录 stdout/stderr；连接交互终端时，无论日志开关如何，都会通过专用 PTY 转发输入和输出，并为沙箱进程建立 controlling TTY。启用文件日志时 PTY 输出也会落盘。Rust helper 在沙箱内读取保留环境变量 `MANAGED_APP_LOG_LEVEL` 和 `MANAGED_APP_LOG_FORMAT`；直接运行时默认使用 `info` / `json`。
+`maxBytes = null`、`level = null` 和 `format = null` 时分别继承主机策略值。级别可选 `trace`、`debug`、`info`、`warn`、`error` 或 `off`；格式可选 `json` 或 `text`。上限有效范围为 4 KiB 到 1 GiB，必须是整数。关闭文件日志后，Rust 事件仍写到 stderr，应用 stdio 保持原行为。无 TTY 时启动器直接转发并记录 stdout/stderr；连接交互终端时，无论日志开关如何，都会通过专用 PTY 独立转发输入和输出，并为沙箱进程建立 controlling TTY。PTY 原始输出不会落盘。Rust helper 在沙箱内读取保留环境变量 `MANAGED_APP_LOG_LEVEL` 和 `MANAGED_APP_LOG_FORMAT`；直接运行时默认使用 `info` / `json`。
 
 ### 授予可选权限和文件路径
 

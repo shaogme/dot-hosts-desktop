@@ -131,7 +131,7 @@ impl Bubblewrap {
     ) -> Result<BubblewrapChild> {
         let mut command = Command::new(&paths.bubblewrap);
         command.env_clear().current_dir("/");
-        let terminal = TerminalRelay::prepare(&mut command, logger.clone())?;
+        let terminal = TerminalRelay::prepare(&mut command)?;
         let session_mode = if terminal.is_some() {
             SessionMode::InteractiveTerminal
         } else {
