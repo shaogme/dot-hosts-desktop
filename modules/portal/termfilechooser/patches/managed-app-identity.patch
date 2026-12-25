@@ -1,21 +1,17 @@
 diff --git a/src/xdp-app-info-host.c b/src/xdp-app-info-host.c
-index 5c0d55a..7c2304b 100644
 --- a/src/xdp-app-info-host.c
 +++ b/src/xdp-app-info-host.c
-@@ -23,6 +23,7 @@
- #if HAVE_LIBSYSTEMD
- #include <systemd/sd-login.h>
- #include "sd-escape.h"
- #endif
+@@ -20,3 +20,5 @@
+ #include "config.h"
+-
++
 +#include <string.h>
- 
- #include "xdp-app-info-host-private.h"
- #include "xdp-usb-query.h"
-@@ -162,6 +163,67 @@ _xdp_app_info_host_parse_app_id_from_unit_name (const char *unit)
-   return g_steal_pointer (&app_id);
- }
++
+ #if HAVE_LIBSYSTEMD
+@@ -162,4 +164,50 @@
  #endif /* HAVE_LIBSYSTEMD */
- 
+-
++
 +#if HAVE_LIBSYSTEMD
 +static gboolean
 +get_managed_app_from_pid (pid_t pid,
@@ -64,12 +60,14 @@ index 5c0d55a..7c2304b 100644
 +
  static gboolean
  get_app_from_pid (pid_t      pid,
-                   char     **app_id_out,
-@@ -177,6 +239,9 @@ get_app_from_pid (pid_t      pid,
+@@ -173,6 +221,9 @@
    g_autoptr(GDesktopAppInfo) desktop_app_info = NULL;
    int res;
- 
+-
++
 +  if (app_id_out && get_managed_app_from_pid (pid, app_id_out))
 +    return TRUE;
 +
    res = sd_pid_get_user_unit (pid, &unit);
+   /*
+    * The session might not be managed by systemd or there could be an error
