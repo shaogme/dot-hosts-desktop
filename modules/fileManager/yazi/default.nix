@@ -17,6 +17,10 @@ let
   finalPackage = configBuilder.finalPackage;
   allEtcFiles = configBuilder.etcFiles;
   allHmConfigFiles = configBuilder.hmConfigFiles;
+  fileChooserLauncher = pkgs.writeShellScript "managed-filechooser-launcher" ''
+    export XDG_CONFIG_HOME=/run
+    exec /run/app-bin/terminal --app-id=termfilechooser --title-placeholder=termfilechooser -e /run/app-bin/yazi "$@"
+  '';
   chooserRunner = ''
     run_yazi_chooser() {
       terminal_command="$1"
@@ -451,6 +455,16 @@ in
       desktop.fileChooser.backends.yazi = mkIf cfg.enable {
         hostChooser = hostChooserPkg;
         portalChooser = [ "${yaziWrapperPkg}/bin/yazi-wrapper.sh" ];
+        launcher = fileChooserLauncher;
+        terminalExecutable = cfg.terminal;
+        rootPaths = [ config.desktop.terminal.rio.package config.desktop.terminal.rio.configDirectory ]
+          ++ config.desktop.terminal.rio.rootPaths;
+        configMounts = [
+          {
+            source = config.desktop.terminal.rio.configDirectory;
+            target = "/run/rio";
+          }
+        ];
         capabilities = {
           multiple = true;
           directory = true;
@@ -471,14 +485,18 @@ in
           cfg.extraPackages
           ++ cfg.sandbox.extraPackages
           ++ optional (cfg.editor == "hx") pkgs.helix;
-        configFor =
+        configMountsFor =
           portalOpen:
-          (import ./config.nix {
-            inherit pkgs lib;
-            inherit cfg portalOpen;
-            terminalKeybinds = false;
-          }).configDirectory;
-        configTarget = "/run/yazi";
+          [
+            {
+              source = (import ./config.nix {
+                inherit pkgs lib;
+                inherit cfg portalOpen;
+                terminalKeybinds = false;
+              }).configDirectory;
+              target = "/run/yazi";
+            }
+          ];
         environment.XDG_CONFIG_HOME = "/run";
       };
     }

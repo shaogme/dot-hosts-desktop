@@ -135,7 +135,7 @@ impl Runner {
                         .map_err(|error| RunnerError::Socket(error.to_string()))?
                     {
                         if active_choosers.load(Ordering::Acquire) >= 16 {
-                            let _ = FileChooserTransport::send_terminal(&connection, None);
+                            let _ = FileChooserTransport::send_completion(&connection, -1);
                         } else {
                             active_choosers.fetch_add(1, Ordering::AcqRel);
                             let active = Arc::clone(&active_choosers);

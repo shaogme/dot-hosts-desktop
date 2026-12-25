@@ -1,5 +1,5 @@
 use rustix::fd::OwnedFd;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Deserialize)]
@@ -37,8 +37,6 @@ pub(super) struct DispatcherConfig {
     pub(super) version: u32,
     pub(super) registry: BTreeMap<String, ManagedEntry>,
     pub(super) fallback_command: Option<Vec<String>>,
-    #[serde(rename = "clientCommand")]
-    pub(super) client_command: Vec<String>,
     pub(super) capabilities: Capabilities,
 }
 
@@ -75,17 +73,29 @@ pub(super) struct PortalArguments {
     pub(super) app_id: AppId,
 }
 
-pub(super) type RequestPath = String;
+#[derive(Clone, Copy)]
+pub(super) enum ChooserMode {
+    Open,
+    Directory,
+    Save,
+}
 
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct ChooserRequest {
-    pub(super) app_id: String,
-    pub(super) entry: String,
-    pub(super) session_id: String,
-    pub(super) request_id: String,
-    pub(super) mode: String,
-    pub(super) multiple: bool,
-    pub(super) path: String,
-    pub(super) result: RequestPath,
+impl ChooserMode {
+    pub(super) fn from_portal(request: &PortalArguments) -> Self {
+        if request.save {
+            Self::Save
+        } else if request.directory {
+            Self::Directory
+        } else {
+            Self::Open
+        }
+    }
+
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Directory => "directory",
+            Self::Save => "save",
+        }
+    }
 }

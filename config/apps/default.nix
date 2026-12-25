@@ -245,7 +245,6 @@ in
           };
         };
         shell = {
-          fileChooser = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "desktop");
           fileManager = fileManagerDefault config.desktop.apps.chatgpt.enable;
           grants = lib.mkIf config.desktop.apps.chatgpt.enable {
             coding = codingGrant;

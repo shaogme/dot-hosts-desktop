@@ -20,10 +20,9 @@ let
       let
         portalChooser = chooserBackend.portalChooser or null;
         configFile = pkgs.writeText "managed-filechooser-config.json" (builtins.toJSON {
-          version = 2;
+          version = 3;
           registry = cfg.managedEntries;
           fallbackCommand = portalChooser;
-          clientCommand = [ "${rustRuntime}/bin/managed-filechooser-client" ];
           capabilities = {
             multiple = chooserBackend.capabilities.multiple;
             directory = chooserBackend.capabilities.directory;
@@ -52,6 +51,33 @@ in
           portalChooser = mkOption {
             type = types.nullOr (types.addCheck (types.listOf types.str) (argv: argv != [ ] && hasPrefix "/nix/store/" (head argv)));
             default = null;
+          };
+          launcher = mkOption {
+            type = types.nullOr types.package;
+            default = null;
+            description = "Fixed launcher executed by the active app-instance-runner for managed chooser requests.";
+          };
+          terminalExecutable = mkOption {
+            type = types.nullOr (types.addCheck types.str (
+              value: hasPrefix "/nix/store/" value
+            ));
+            default = null;
+            description = "Store-backed terminal executable exposed at /run/app-bin/terminal in chooser-enabled app sandboxes.";
+          };
+          rootPaths = mkOption {
+            type = types.listOf types.package;
+            default = [ ];
+            description = "Store roots needed by the in-sandbox FileChooser launcher, terminal, and configuration.";
+          };
+          configMounts = mkOption {
+            type = types.listOf (types.submodule {
+              options = {
+                source = mkOption { type = types.package; };
+                target = mkOption { type = types.addCheck types.str absoluteTarget; };
+              };
+            });
+            default = [ ];
+            description = "Additional read-only configuration mounts used by the in-sandbox chooser.";
           };
           capabilities = mkOption {
             type = types.submodule {
