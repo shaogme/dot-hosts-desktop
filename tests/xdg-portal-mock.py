@@ -161,6 +161,11 @@ async def main():
                     "oversize-result": "/home/app/filechooser-oversize",
                     "unsafe-result-mode": "/home/app/filechooser-unsafe-result-mode",
                     "cancel": "/home/app/filechooser-cancel",
+                    "resize": "/home/app/filechooser-resize",
+                    "interrupt": "/home/app/filechooser-interrupt",
+                    "keys": "/home/app/yazi-keys",
+                    "mouse": "/home/app/yazi-mouse",
+                    "yazi-cancel": "/home/app/yazi-cancel",
                 }.get(title, "/home/app")
                 command = [dispatcher, *flags, initial_path, str(output_path), "0", app_id]
                 result = subprocess.run(command, env=environment, check=False)

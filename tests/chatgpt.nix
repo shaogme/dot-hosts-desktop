@@ -51,6 +51,7 @@ in
       virtualisation.memorySize = 4096;
     };
     testScript = ''
+      import json
       import shlex
 
       machine.wait_for_unit("multi-user.target")
@@ -63,11 +64,17 @@ in
 
       cold_timing_log = "/home/alice/startup-timing-cold.log"
       sandbox("test ! -e /home/alice/secret; test ! -S /nix/var/nix/daemon-socket/socket; test ! -e /run/current-system; touch /grants/repo/shared; touch ~/.private", cold_timing_log)
-      cold_timing = machine.succeed("cat " + cold_timing_log).strip()
-      assert "managed-app-timing" in cold_timing
-      assert "bootstrap_mode=executed" in cold_timing
-      def timing_number(report: str, field: str) -> int:
-          return int(next(value.split("=", 1)[1] for value in report.split() if value.startswith(field + "=")))
+      def timing_fields(path: str):
+          output = machine.succeed("cat " + path)
+          return next(
+              event["fields"]
+              for event in (json.loads(line) for line in output.splitlines())
+              if event.get("message") == "managed-app-timing"
+          )
+      cold_timing = timing_fields(cold_timing_log)
+      assert cold_timing["bootstrap_mode"] == "executed", cold_timing
+      def timing_number(fields, field: str) -> int:
+          return int(fields[field])
       stage_fields = [
           "tree_scans",
           "transfer_forward_us",
@@ -79,7 +86,7 @@ in
       assert cold_tree_entries >= 2
       for field in ["enabled_entries"] + stage_fields:
           assert timing_number(cold_timing, field) >= 0
-      print("cold startup metrics: " + cold_timing)
+      print("cold startup metrics: " + str(cold_timing))
       marker = "/home/alice/.sandboxes/chatgpt-nix/bootstrap-generation"
       expected_generation = "${cfg.package.plans.shell.bootstrap.generation}"
       machine.succeed("test \"$(cat " + marker + ")\" = " + expected_generation)
@@ -88,14 +95,13 @@ in
       machine.sleep(1)
       warm_timing_log = "/home/alice/startup-timing-warm.log"
       sandbox("true", warm_timing_log)
-      warm_timing = machine.succeed("cat " + warm_timing_log).strip()
-      assert "managed-app-timing" in warm_timing
-      assert "bootstrap_mode=warm" in warm_timing
+      warm_timing = timing_fields(warm_timing_log)
+      assert warm_timing["bootstrap_mode"] == "warm", warm_timing
       assert timing_number(warm_timing, "enabled_entries") >= 1
       assert timing_number(warm_timing, "tree_entries") > cold_tree_entries
       for field in stage_fields:
           assert timing_number(warm_timing, field) >= 0
-      print("warm startup metrics: " + warm_timing)
+      print("warm startup metrics: " + str(warm_timing))
       second_marker_mtime = machine.succeed("stat -c %Y " + marker).strip()
       assert first_marker_mtime == second_marker_mtime
       machine.succeed("test -f /home/alice/Projects/shared && test ! -e /home/alice/.private")

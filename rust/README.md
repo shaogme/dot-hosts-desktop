@@ -115,6 +115,8 @@ aliasCommands, packageEnvironment, instance, seccomp, conflictGrants, logging
 
 `run.logging` 是必需对象，包含 `enabled`、`maxBytes`、`level` 和 `format`。级别为 `trace`、`debug`、`info`、`warn`、`error` 或 `off`；格式为 `json` 或 `text`。上限范围为 4 KiB 到 1 GiB，Nix 默认值是 16 MiB，默认级别和格式为 `info` / `json`。启用时，launcher 将统一 Rust 事件及应用 stdout/stderr 写入 `$HOME/.local/state/managed-apps/<id>/<entry>.log`，并限制文件大小；bootstrap 阶段不含 logging 字段。日志目录权限为 0700，日志和锁文件为 0600，路径组件以目录 FD 安全打开且拒绝符号链接。日志文件不可用时，launcher 通过 stderr 告警并继续启动应用。
 
+当 stdin、stdout 和 stderr 都连接到 TTY 时，launcher 始终创建专用 PTY 并转发输入、输出、信号和窗口大小。PTY 生命周期独立于文件日志开关；启用日志时，终端输出也会追加写入日志，关闭日志时仍保留完整交互终端语义。launcher 在 Bubblewrap 子进程中创建 session 并把 PTY 设为 controlling terminal，使应用的 stdio、`/dev/tty`、session ID 和前台 process group 对应同一个交互终端。无 TTY 时沿用普通 stdio 路径。
+
 `conflictGrants` 按 `base`、`path`、`kind`、`mode`、`share` 和 `device` 聚合等价授权，每项以 `ids` 保存对应应用入口和 grant ID。授权解析只将明确的 `NotFound` 作为缺失冲突源；符号链接、mount boundary、设备不匹配和其它 I/O 错误都会失败并列出聚合 ID。
 
 常见字段约束：
@@ -155,7 +157,7 @@ aliasCommands, packageEnvironment, instance, seccomp, conflictGrants, logging
 
 ### 沙箱与授权路径
 
-- bubblewrap 参数会启用全套隔离、用户命名空间、独立 session、父进程退出时终止及清空环境，并丢弃 capabilities。计划不声明 `net` 时会共享宿主网络；计划声明 `net` 时保留网络命名空间隔离。除 `permissions` 含 `nested` 外会禁用嵌套 user namespace。
+- bubblewrap 参数会启用全套隔离、用户命名空间、父进程退出时终止及清空环境，并丢弃 capabilities。无交互终端时由 Bubblewrap `--new-session` 建立独立 session；连接交互终端时，launcher 为专用 PTY 的子进程先调用 `setsid()` 和 `TIOCSCTTY`，再启动 Bubblewrap，Bubblewrap 不重复创建 session。两种路径都保持独立 session 和 process group。计划不声明 `net` 时会共享宿主网络；计划声明 `net` 时保留网络命名空间隔离。除 `permissions` 含 `nested` 外会禁用嵌套 user namespace。
 - 挂载源通过已验证的文件描述符绑定。文件系统遍历使用 `O_NOFOLLOW` 并检查 mount ID、owner 和文件身份；授权目录还会检查树内端点、子挂载以及不同授权之间的重叠。外部挂载授权需要声明匹配的设备号。
 - 应用环境通过 `--clearenv` 重建。X11 模式会查找当前 display 对应的本地 `MIT-MAGIC-COOKIE-1` 记录，并生成只含所需 cookie 的沙箱 Xauthority 数据。
 - 图形设备挂载会核对字符设备 major/minor 与 `/sys/devices` 下的 sysfs 目标，只构造对应设备及必要 PCI/driver 路径。

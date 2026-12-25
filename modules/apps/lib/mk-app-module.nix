@@ -141,33 +141,37 @@ in
     (mkIf enabled {
       desktop.appPolicy.active.${name} = policy.compile name activeSettings;
       environment.pathsToLink = [ "/share/managed-apps" ];
-      desktop.fileChooser.managedEntries =
-        let
-          active = config.desktop.appPolicy.active.${name} or { };
-          plans = resolved.fileChooserPlans or { };
-          launchers = resolved.fileChooserLaunchers or { };
-          entries = filterAttrs (
-            entry: entryPolicy:
-            builtins.hasAttr entry plans
-            && (entryPolicy.permissions.fileChooser or null) == "desktop"
-          ) active;
-        in
-        mapAttrs' (
-          entry: policy:
-          nameValuePair "managed-app-filechooser-${name}-${entry}" {
-            launcher = "${launchers.${entry}}/bin/${policy.launcherName}-file-chooser";
-            inherit (plans.${entry}.run) domain;
-            home = plans.${entry}.run.environment.HOME;
-            grants = mapAttrsToList (
-              grantName: grant: {
-                internal = if grant.target.home == null then "/grants/${grantName}" else "${plans.${entry}.run.environment.HOME}/${grant.target.home}";
-                inherit (grant) mode kind;
-                inherit (grant) base path;
-              }
-            ) plans.${entry}.run.grants;
-          }
-        ) entries;
     })
+    (if hasAttrByPath [ "desktop" "fileChooser" "managedEntries" ] options then
+      (mkIf enabled {
+        desktop.fileChooser.managedEntries =
+          let
+            active = config.desktop.appPolicy.active.${name} or { };
+            plans = resolved.fileChooserPlans or { };
+            launchers = resolved.fileChooserLaunchers or { };
+            entries = filterAttrs (
+              entry: entryPolicy:
+              builtins.hasAttr entry plans
+              && (entryPolicy.permissions.fileChooser or null) == "desktop"
+            ) active;
+          in
+          mapAttrs' (
+            entry: policy:
+            nameValuePair "managed-app-filechooser-${name}-${entry}" {
+              launcher = "${launchers.${entry}}/bin/${policy.launcherName}-file-chooser";
+              inherit (plans.${entry}.run) domain;
+              home = plans.${entry}.run.environment.HOME;
+              grants = mapAttrsToList (
+                grantName: grant: {
+                  internal = if grant.target.home == null then "/grants/${grantName}" else "${plans.${entry}.run.environment.HOME}/${grant.target.home}";
+                  inherit (grant) mode kind;
+                  inherit (grant) base path;
+                }
+              ) plans.${entry}.run.grants;
+            }
+          ) entries;
+      })
+    else { })
     (mkIf cfg.enable (mkMerge [
       {
         environment.systemPackages = [ cfg.package ];

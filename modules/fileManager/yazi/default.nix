@@ -38,6 +38,10 @@ let
     token = sys.argv[1]
     token += "=" * ((4 - len(token) % 4) % 4)
     request = json.loads(base64.urlsafe_b64decode(token).decode("utf-8"))
+    tty_descriptor = os.open("/dev/tty", os.O_RDONLY | os.O_CLOEXEC)
+    os.dup2(tty_descriptor, 0)
+    if tty_descriptor > 2:
+        os.close(tty_descriptor)
     mode = request.get("mode")
     multiple = request.get("multiple")
     initial_path = request.get("path")

@@ -74,7 +74,7 @@ pub struct OutputRelay {
 pub(super) struct TerminalRelay {
     master: Option<OwnedFd>,
     original: Option<Termios>,
-    writer: Arc<LogWriter>,
+    writer: Option<Arc<LogWriter>>,
     signals: RelaySignals,
 }
 
@@ -349,7 +349,10 @@ impl Default for RelaySignals {
 }
 
 impl TerminalRelay {
-    pub(super) fn prepare(command: &mut Command, writer: Arc<LogWriter>) -> Result<Option<Self>> {
+    pub(super) fn prepare(
+        command: &mut Command,
+        writer: Option<Arc<LogWriter>>,
+    ) -> Result<Option<Self>> {
         let input = io::stdin();
         let output = io::stdout();
         let error = io::stderr();
@@ -388,7 +391,7 @@ impl TerminalRelay {
     pub(super) fn start(mut self, process_id: u32) -> OutputRelay {
         let master = self.master.take().expect("prepared PTY master");
         let original = self.original.take().expect("saved terminal state");
-        let writer = Arc::clone(&self.writer);
+        let writer = self.writer.take();
         let signals = take(&mut self.signals);
         OutputRelay {
             threads: vec![thread::spawn(move || {
@@ -402,7 +405,7 @@ impl TerminalRelay {
 
     fn relay(
         master_descriptor: OwnedFd,
-        writer: Arc<LogWriter>,
+        writer: Option<Arc<LogWriter>>,
         process_id: u32,
         signals: RelaySignals,
     ) {
@@ -463,15 +466,17 @@ impl TerminalRelay {
                 match master.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(count) => {
-                        if let Err(error) = writer.append(&buffer[..count]) {
-                            if !reported_log_error {
-                                warn!(
-                                    app_id = writer.application_id.as_str(),
-                                    entry = writer.entry_name.as_str(),
-                                    error = %error,
-                                    message = "managed log write failed"
-                                );
-                                reported_log_error = true;
+                        if let Some(writer) = writer.as_ref() {
+                            if let Err(error) = writer.append(&buffer[..count]) {
+                                if !reported_log_error {
+                                    warn!(
+                                        app_id = writer.application_id.as_str(),
+                                        entry = writer.entry_name.as_str(),
+                                        error = %error,
+                                        message = "managed log write failed"
+                                    );
+                                    reported_log_error = true;
+                                }
                             }
                         }
                         if output_open {

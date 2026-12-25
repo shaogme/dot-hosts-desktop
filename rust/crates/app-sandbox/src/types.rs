@@ -5,6 +5,12 @@ use app_transfer::ImportedFile;
 use rustix::fd::OwnedFd;
 use std::ffi::OsString;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionMode {
+    Isolated,
+    InteractiveTerminal,
+}
+
 #[derive(Debug)]
 pub struct OpenMountSource {
     pub descriptor: OwnedFd,

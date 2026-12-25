@@ -1036,7 +1036,7 @@ let
       chooserPath = "/run/app-bin/${backend.executableName}";
       environment = run.environment // backend.environment // {
         PATH = "/run/app-bin:"
-          + lib.optionalString (backend.tools != null) "/run/filechooser-tools/bin:"
+          + lib.optionalString (backend.tools != null) "/run/filechooser-tools:"
           + (run.environment.PATH or "/usr/bin:/usr/sbin");
       };
     in

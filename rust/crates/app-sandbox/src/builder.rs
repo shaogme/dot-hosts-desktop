@@ -3,6 +3,7 @@ mod helpers;
 
 use crate::types::{
     BubblewrapArgs, BubblewrapRequest, DataDescriptor, InstanceDescriptors, OpenMountSource,
+    SessionMode,
 };
 use app_plan::{AccessMode, Mount, MountKind, MountSource, Nullable, PhaseKind, PhasePlan};
 use app_safe_fs::{
@@ -68,7 +69,7 @@ struct DeviceContext<'a> {
 pub struct BubblewrapBuilder;
 
 impl BubblewrapBuilder {
-    pub fn build(request: BubblewrapRequest) -> Result<BubblewrapArgs> {
+    pub fn build(request: BubblewrapRequest, session_mode: SessionMode) -> Result<BubblewrapArgs> {
         let BubblewrapRequest {
             phase,
             command,
@@ -104,7 +105,7 @@ impl BubblewrapBuilder {
             data_descriptors: Vec::new(),
             bound_sources: BTreeSet::new(),
         };
-        Self::add_namespace_arguments(&mut state, &phase)?;
+        Self::add_namespace_arguments(&mut state, &phase, session_mode)?;
         Self::add_environment(&mut state, &phase, &environment)?;
         for mount in &phase.mounts {
             let target = environment.expand(&mount.target);
@@ -208,16 +209,22 @@ impl BubblewrapBuilder {
         Ok(grants)
     }
 
-    fn add_namespace_arguments(state: &mut BuilderState, phase: &PhasePlan) -> Result<()> {
+    fn add_namespace_arguments(
+        state: &mut BuilderState,
+        phase: &PhasePlan,
+        session_mode: SessionMode,
+    ) -> Result<()> {
         state.arguments.extend([
             OsString::from("--unshare-all"),
             OsString::from("--unshare-user"),
             OsString::from("--die-with-parent"),
-            OsString::from("--new-session"),
             OsString::from("--cap-drop"),
             OsString::from("ALL"),
             OsString::from("--clearenv"),
         ]);
+        if session_mode == SessionMode::Isolated {
+            state.arguments.push(OsString::from("--new-session"));
+        }
         if !phase.namespaces.iter().any(|name| name == "net") {
             state.arguments.push(OsString::from("--share-net"));
         }
@@ -807,15 +814,15 @@ impl BuilderState {
 pub struct SandboxRunner;
 
 impl SandboxRunner {
-    pub fn build(request: BubblewrapRequest) -> Result<BubblewrapArgs> {
-        BubblewrapBuilder::build(request)
+    pub fn build(request: BubblewrapRequest, session_mode: SessionMode) -> Result<BubblewrapArgs> {
+        BubblewrapBuilder::build(request, session_mode)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{BubblewrapBuilder, BuilderState};
-    use crate::{BubblewrapRequest, ImportedDescriptor};
+    use crate::{BubblewrapRequest, ImportedDescriptor, SessionMode};
     use app_plan::{Nullable, PhasePlan};
     use app_safe_fs::{FsRoot, GrantResolver};
     use rustix::{
@@ -990,6 +997,64 @@ mod tests {
         .expect("fixture phase")
     }
 
+    fn namespace_arguments(session_mode: SessionMode) -> Result<Vec<Vec<u8>>> {
+        let fixture = FixtureDirectory::new()?;
+        let phase = fixture_phase();
+        let grants = GrantResolver::new(fixture.path(), getuid().as_raw())?.resolve_mounts(
+            &phase.mounts,
+            phase.conflict_grants.as_deref().unwrap_or_default(),
+        )?;
+        let request = BubblewrapRequest {
+            phase,
+            command: vec!["/bin/true".into()],
+            arguments: Vec::new(),
+            home_path: fixture.path().to_owned(),
+            runtime_directory: format!("/run/user/{}", getuid().as_raw()),
+            user_id: getuid().as_raw(),
+            group_id: getegid().as_raw(),
+            inherited_environment: Vec::new(),
+            proxy_socket: None,
+            imports: Vec::new(),
+            instance: None,
+            grants,
+        };
+        let built = BubblewrapBuilder::build(request, session_mode)?;
+        let batch_fd = built
+            .arguments
+            .get(1)
+            .expect("arguments file descriptor")
+            .to_string_lossy()
+            .parse::<i32>()
+            .expect("numeric arguments file descriptor");
+        let batch = built
+            .data_descriptors
+            .iter()
+            .find(|descriptor| descriptor.descriptor.as_raw_fd() == batch_fd)
+            .expect("arguments descriptor is retained by the builder");
+        let mut content = vec![0; 64 * 1024];
+        let length = read(&batch.descriptor, &mut content)?;
+        content.truncate(length);
+        Ok(content
+            .split(|byte| *byte == 0)
+            .map(<[u8]>::to_vec)
+            .collect())
+    }
+
+    #[test]
+    fn bubblewrap_session_flag_matches_the_requested_session_mode() -> Result<()> {
+        let isolated = namespace_arguments(SessionMode::Isolated)?;
+        let interactive = namespace_arguments(SessionMode::InteractiveTerminal)?;
+        assert!(isolated.iter().any(|argument| argument == b"--new-session"));
+        assert!(!interactive
+            .iter()
+            .any(|argument| argument == b"--new-session"));
+        assert!(isolated.iter().any(|argument| argument == b"--unshare-all"));
+        assert!(interactive
+            .iter()
+            .any(|argument| argument == b"--unshare-all"));
+        Ok(())
+    }
+
     #[test]
     fn captures_bubblewrap_arguments_and_their_live_descriptors() -> Result<()> {
         let fixture = FixtureDirectory::new()?;
@@ -1016,7 +1081,8 @@ mod tests {
             instance: None,
             grants,
         };
-        let built = BubblewrapBuilder::build(request).expect("build bwrap arguments");
+        let built = BubblewrapBuilder::build(request, SessionMode::Isolated)
+            .expect("build bwrap arguments");
         let batch_fd = built
             .arguments
             .get(1)
@@ -1125,7 +1191,7 @@ mod tests {
             instance: None,
             grants,
         };
-        let built = BubblewrapBuilder::build(request)?;
+        let built = BubblewrapBuilder::build(request, SessionMode::Isolated)?;
         let batch_fd = built
             .arguments
             .get(1)

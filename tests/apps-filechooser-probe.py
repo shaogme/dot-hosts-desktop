@@ -104,6 +104,23 @@ async def main():
             if status == 0 or results.get("uris", Variant("as", [])).value:
                 raise RuntimeError(f"{title} chooser request should have been cancelled")
 
+        for title, expected_contents in [
+            ("keys", "keyboard-target"),
+            ("mouse", "mouse-target"),
+            ("resize", "private app file"),
+        ]:
+            status, results = await request("OpenFile", title, {})
+            if status != 0 or len(results["uris"].value) != 1:
+                raise RuntimeError(f"{title} interactive chooser selection failed")
+            selected = Path(unquote(urlparse(results["uris"].value[0]).path))
+            if selected.read_text(encoding="utf-8").rstrip("\n") != expected_contents:
+                raise RuntimeError(f"{title} selected the wrong file")
+
+        for title in ["interrupt", "yazi-cancel"]:
+            status, results = await request("OpenFile", title, {})
+            if status == 0 or results.get("uris", Variant("as", [])).value:
+                raise RuntimeError(f"{title} chooser request should have been cancelled")
+
         try:
             Path("/run/user/1234/doc/unselected/secret.txt").read_text(encoding="utf-8")
         except PermissionError:

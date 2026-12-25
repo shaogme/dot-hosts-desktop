@@ -114,7 +114,7 @@
 
 图形 `app` 入口默认还选择独立的 `fileChooser = "desktop"` 能力。它允许精确 Portal 对象上的 `Properties.Get`（供客户端读取 FileChooser 版本；代理无法按请求参数限制属性名）、FileChooser `OpenFile` / `SaveFile`、Request `Close` 和发往当前应用的单播 Request `Response`，并把当前用户的 `${XDG_RUNTIME_DIR}/doc` 以读写方式挂入沙箱；实际文件访问仍由 Document Portal 按文档授权。Settings Portal 与 FileChooser 的 D-Bus 方法仍各自受自己的能力控制。GTK/GIO 会收到 `GTK_USE_PORTAL=1` 和 `GIO_USE_PORTALS=1`；这不会强制 Qt、Electron 或应用自带对话框改用 Portal。关闭某个入口的 `fileManager` 不会改变 `fileChooser`。
 
-托管 FileChooser 使用 `desktop.fileChooser.backend` 选中的通用后端。每个开启 FileChooser 权限的入口都有独立 Bubblewrap chooser 计划，沿用该入口的私有 HOME、授权、状态域和显示权限。宿主 Rust dispatcher 从 Nix 生成的版本化 JSON 注册表中按 Portal 应用与入口身份启动对应计划，并只接受入口 HOME 或显式 grants 内符合读写模式的结果；未知托管身份、越界路径、符号链接路径、替换过的结果文件及不支持的结果数量会被拒绝。`initialDirectory` capability 关闭时，chooser 起始路径回退到入口 HOME；非托管桌面应用使用 backend 的完整 `portalChooser` argv 作为系统 Portal fallback。`--app-import` 和 `--app-export` 则继续通过后端声明的宿主 chooser 运行，不进入入口 chooser 计划。
+托管 FileChooser 使用 `desktop.fileChooser.backend` 选中的通用后端。每个开启 FileChooser 权限的入口都有独立 Bubblewrap chooser 计划，沿用该入口的私有 HOME、授权、状态域和显示权限。宿主 Rust dispatcher 从 Nix 生成的版本化 JSON 注册表中按 Portal 应用与入口身份启动对应计划，并只接受入口 HOME 或显式 grants 内符合读写模式的结果；未知托管身份、越界路径、符号链接路径、替换过的结果文件及不支持的结果数量会被拒绝。交互终端总是通过专用 PTY 启动入口 chooser launcher；关闭文件日志不会关闭 PTY，也不会改变 chooser 权限或结果校验。`initialDirectory` capability 关闭时，chooser 起始路径回退到入口 HOME；非托管桌面应用使用 backend 的完整 `portalChooser` argv 作为系统 Portal fallback。`--app-import` 和 `--app-export` 则继续通过后端声明的宿主 chooser 运行，不进入入口 chooser 计划。
 
 ### 托管应用输出日志
 
@@ -137,7 +137,7 @@ desktop.apps.firefox.entries.app.logging = {
 desktop.apps.chatgpt.entries.shell.logging.enable = false;
 ~~~
 
-`maxBytes = null`、`level = null` 和 `format = null` 时分别继承主机策略值。级别可选 `trace`、`debug`、`info`、`warn`、`error` 或 `off`；格式可选 `json` 或 `text`。上限有效范围为 4 KiB 到 1 GiB，必须是整数。关闭文件日志后，Rust 事件仍写到 stderr，应用 stdio 保持原行为。无 TTY 时启动器直接转发并记录 stdout/stderr；连接交互终端时通过 PTY 转发输入和输出，同时保留终端行为。Rust helper 在沙箱内读取保留环境变量 `MANAGED_APP_LOG_LEVEL` 和 `MANAGED_APP_LOG_FORMAT`；直接运行时默认使用 `info` / `json`。
+`maxBytes = null`、`level = null` 和 `format = null` 时分别继承主机策略值。级别可选 `trace`、`debug`、`info`、`warn`、`error` 或 `off`；格式可选 `json` 或 `text`。上限有效范围为 4 KiB 到 1 GiB，必须是整数。关闭文件日志后，Rust 事件仍写到 stderr，应用 stdio 保持原行为。无 TTY 时启动器直接转发并记录 stdout/stderr；连接交互终端时，无论日志开关如何，都会通过专用 PTY 转发输入和输出，并为沙箱进程建立 controlling TTY。启用文件日志时 PTY 输出也会落盘。Rust helper 在沙箱内读取保留环境变量 `MANAGED_APP_LOG_LEVEL` 和 `MANAGED_APP_LOG_FORMAT`；直接运行时默认使用 `info` / `json`。
 
 ### 授予可选权限和文件路径
 

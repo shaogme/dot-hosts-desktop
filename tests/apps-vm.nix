@@ -220,9 +220,15 @@ let
     case "$1" in --managed-filechooser-request=*) ;; *) exit 2 ;; esac
     exec ${pkgs.python3}/bin/python3 - "''${1#*=}" <<'PY'
     import base64
+    import fcntl
     import json
     import os
+    import signal
+    import subprocess
+    import struct
     import sys
+    import termios
+    import time
 
     token = sys.argv[1]
     token += "=" * ((4 - len(token) % 4) % 4)
@@ -231,8 +237,54 @@ let
     multiple = request["multiple"]
     initial_path = request["path"]
     result_file = request["result"]
+    tty_descriptor = os.open("/dev/tty", os.O_RDONLY | os.O_CLOEXEC)
+    os.dup2(tty_descriptor, 0)
+    if tty_descriptor > 2:
+        os.close(tty_descriptor)
     with open(os.path.join(os.environ["HOME"], "filechooser-mountinfo"), "wb") as output:
         output.write(open("/proc/self/mountinfo", "rb").read())
+    tty_descriptor = os.open("/dev/tty", os.O_RDONLY | os.O_CLOEXEC)
+    tty_session = struct.unpack("i", fcntl.ioctl(tty_descriptor, 0x5429, struct.pack("i", 0)))[0]
+    foreground_group = os.tcgetpgrp(tty_descriptor)
+    descriptors = [os.readlink(f"/proc/self/fd/{descriptor}") for descriptor in range(4)]
+    session = os.getsid(0)
+    process_group = os.getpgrp()
+    if not os.isatty(0) or not os.isatty(1) or not os.isatty(2) or tty_session != session or foreground_group != process_group:
+        raise SystemExit(
+            f"chooser controlling terminal mismatch: pid={os.getpid()} stdio={os.isatty(0)} "
+            f"stdout={os.isatty(1)} stderr={os.isatty(2)} tty={os.isatty(tty_descriptor)} "
+            f"tty_session={tty_session} session={session} "
+            f"foreground_group={foreground_group} process_group={process_group} "
+            f"fds={descriptors}"
+        )
+    with open(os.path.join(os.environ["HOME"], "filechooser-tty-report"), "a", encoding="utf-8") as output:
+        output.write(f"ctty=ok session={tty_session} foreground={foreground_group}\n")
+    print("managed chooser tty-probe", flush=True)
+    if initial_path in ("/home/app/yazi-keys", "/home/app/yazi-mouse", "/home/app/yazi-cancel"):
+        status = subprocess.run(
+            ["/run/filechooser-tools/yazi", f"--chooser-file={result_file}", initial_path],
+            check=False,
+        ).returncode
+        raise SystemExit(status or (0 if os.path.getsize(result_file) else 1))
+    if initial_path == "/home/app/filechooser-resize":
+        resized = [False]
+
+        def receive_resize(_number, _frame):
+            resized[0] = True
+
+        signal.signal(signal.SIGWINCH, receive_resize)
+        deadline = time.monotonic() + 4
+        while not resized[0] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if not resized[0]:
+            raise SystemExit("chooser did not receive terminal resize")
+        selected = [os.path.join(os.environ["HOME"], "portal-source")]
+        with open(result_file, "w", encoding="utf-8") as output:
+            output.write("".join(path + "\n" for path in selected))
+        raise SystemExit(0)
+    if initial_path == "/home/app/filechooser-interrupt":
+        while True:
+            time.sleep(30)
     if initial_path == "/home/app/filechooser-cancel":
         raise SystemExit(1)
     if initial_path == "/home/app/filechooser-replace":
@@ -361,7 +413,7 @@ let
   } { };
   portalApp = probe "clash-verge" { app.xdgOpen = "host"; } { };
   portalSettingsProbe = probe "clash-verge" { app.portal = "desktop"; } { };
-  fileChooserProbe = probe "clash-verge" {
+  fileChooserProbeSettings = {
     app.fileChooser = "desktop";
     app.grants.input = {
       purpose = "import";
@@ -369,12 +421,14 @@ let
       source.home = "Chooser input.txt";
       reason = "FileChooser VM test";
     };
-  } {
+  };
+  fileChooserProbeBackend = {
     fileChooserBackend = "probe";
     fileChooserBackends.probe = {
       command = [ "${fileChooserEntryProbe}/bin/managed-filechooser" ];
       executableName = "managed-filechooser";
-      runtimePackages = [ pkgs.coreutils ];
+      runtimePackages = [ pkgs.coreutils pkgs.yazi ];
+      environment.TERM = "xterm-256color";
       capabilities = {
         multiple = true;
         directory = true;
@@ -383,8 +437,12 @@ let
       };
     };
   };
+  fileChooserProbe = probe "clash-verge" fileChooserProbeSettings fileChooserProbeBackend;
+  fileChooserNoLogProbe = probe "clash-verge"
+    (lib.recursiveUpdate fileChooserProbeSettings { app.logging.enable = false; })
+    fileChooserProbeBackend;
   directChooserTerminal = pkgs.writeShellScriptBin "apps-vm-chooser-terminal" ''
-    exec "$@"
+    exec ${pkgs.python3}/bin/python3 ${./apps-vm-chooser-terminal.py} "$@"
   '';
   fallbackChooser = pkgs.writeShellScriptBin "filechooser-fallback-probe" ''
     printf '%s\n' "$@" > "$FILECHOOSER_FALLBACK_LOG"
@@ -668,6 +726,11 @@ let
         ln -s portal-source "$HOME/.sandboxes/clash-verge/portal-symlink"
         echo 'chooser grant file' >"$HOME/Chooser input.txt"
         mkdir "$HOME/.sandboxes/clash-verge/portal-directory"
+        mkdir -p "$HOME/.sandboxes/clash-verge/yazi-keys" "$HOME/.sandboxes/clash-verge/yazi-mouse"
+        printf '%s\n' 'first navigation item' >"$HOME/.sandboxes/clash-verge/yazi-keys/a-navigation.txt"
+        printf '%s\n' 'keyboard-target' >"$HOME/.sandboxes/clash-verge/yazi-keys/z-keyboard-target.txt"
+        printf '%s\n' 'mouse-target' >"$HOME/.sandboxes/clash-verge/yazi-mouse/mouse-target.txt"
+        : >apps-vm-terminal-report
         ${portalSettingsProbe}/bin/clash-verge portal-settings
         test -e portal.log.ready || { cat portal-mock.log; exit 1; }
         fallback_log="$XDG_RUNTIME_DIR/filechooser-fallback.log"
@@ -738,6 +801,7 @@ let
           cat filechooser.log
           cat portal.log.filechooser || true
           cat "$HOME/.local/state/managed-apps/clash-verge/app.log" || true
+          cat apps-vm-terminal-report || true
           exit 1
         fi
         grep -Fx 'Selected portal document: private app file' filechooser.log
@@ -753,6 +817,27 @@ let
         grep -Fx 'OpenFile oversize-result status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
         grep -Fx 'OpenFile unsafe-result-mode status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
         grep -Fx 'OpenFile cancel status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile keys status=0 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile mouse status=0 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile resize status=0 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile interrupt status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile yazi-cancel status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -F 'ctty=ok session=' "$HOME/.sandboxes/clash-verge/filechooser-tty-report"
+        grep -F 'managed chooser tty-probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"
+        grep -F 'path=/home/app/filechooser-resize raw=1 restored=1 resized=1 interrupted=0' apps-vm-terminal-report
+        grep -F 'path=/home/app/filechooser-interrupt raw=1 restored=1 resized=0 interrupted=1' apps-vm-terminal-report
+        no_log_result="$HOME/.sandboxes/clash-verge/.local/state/managed-app-filechooser/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        mkdir -p "$(dirname "$no_log_result")"
+        : >"$no_log_result"
+        chmod 600 "$no_log_result"
+        no_log_token="$(${pkgs.python3}/bin/python3 -c 'import base64,json; print(base64.urlsafe_b64encode(json.dumps({"mode":"open","multiple":False,"path":"/home/app/yazi-keys","result":"/home/app/.local/state/managed-app-filechooser/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},separators=(",", ":")).encode()).decode().rstrip("="))')"
+        log_bytes_before="$(stat -c '%s' "$HOME/.local/state/managed-apps/clash-verge/app.log")"
+        ${directChooserTerminal}/bin/apps-vm-chooser-terminal \
+          ${fileChooserNoLogProbe}/bin/clash-verge-file-chooser \
+          "--managed-filechooser-request=$no_log_token"
+        test "$(<"$no_log_result")" = /home/app/yazi-keys/z-keyboard-target.txt
+        test "$(stat -c '%s' "$HOME/.local/state/managed-apps/clash-verge/app.log")" = "$log_bytes_before"
+        grep -F 'path=/home/app/yazi-keys raw=1 restored=1 resized=0 interrupted=0' apps-vm-terminal-report
         chmod 700 "$XDG_RUNTIME_DIR/doc/unselected"
         ${portalApp}/bin/clash-verge portal-localhost
         ${portalApp}/bin/clash-verge portal-directory
@@ -1095,6 +1180,7 @@ pkgs.testers.nixosTest {
       portalApp
       portalSettingsProbe
       fileChooserProbe
+      fileChooserNoLogProbe
       fileChooserDispatcher
       fileChooserCapabilityDispatcher
       directChooserTerminal

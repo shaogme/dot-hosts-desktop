@@ -6,12 +6,13 @@ use crate::{
 use app_plan::{Nullable, PhasePlan};
 use app_sandbox::{
     BubblewrapArgs, BubblewrapBuilder, BubblewrapRequest, BusProxy, ImportedDescriptor,
-    InstanceDescriptors, ProxySettings,
+    InstanceDescriptors, ProxySettings, SessionMode,
 };
 use rustix::{
     fd::{AsRawFd, BorrowedFd},
     fs::{open, Mode, OFlags, RawDir},
     io::{dup, fcntl_setfd, Errno, FdFlags},
+    process::{ioctl_tiocsctty, setsid},
 };
 use std::{
     ffi::OsString,
@@ -128,11 +129,19 @@ impl Bubblewrap {
         request: BubblewrapRequest,
         logger: Option<Arc<LogWriter>>,
     ) -> Result<BubblewrapChild> {
+        let mut command = Command::new(&paths.bubblewrap);
+        command.env_clear().current_dir("/");
+        let terminal = TerminalRelay::prepare(&mut command, logger.clone())?;
+        let session_mode = if terminal.is_some() {
+            SessionMode::InteractiveTerminal
+        } else {
+            SessionMode::Isolated
+        };
         let BubblewrapArgs {
             arguments,
             passed_descriptors,
             data_descriptors,
-        } = BubblewrapBuilder::build(request)?;
+        } = BubblewrapBuilder::build(request, session_mode)?;
         let descriptors = passed_descriptors
             .iter()
             .map(AsRawFd::as_raw_fd)
@@ -143,16 +152,11 @@ impl Bubblewrap {
             )
             .collect::<Vec<_>>();
         let inherited_descriptors = open_descriptors()?;
-        let mut command = Command::new(&paths.bubblewrap);
-        command.args(arguments).env_clear().current_dir("/");
-        let terminal = logger
-            .as_ref()
-            .map(|writer| TerminalRelay::prepare(&mut command, Arc::clone(writer)))
-            .transpose()?
-            .flatten();
+        command.args(arguments);
         if logger.is_some() && terminal.is_none() {
             command.stdout(Stdio::piped()).stderr(Stdio::piped());
         }
+        let interactive_terminal = session_mode == SessionMode::InteractiveTerminal;
         // Mark inherited descriptors close-on-exec, then preserve only bubblewrap's explicit inputs.
         unsafe {
             command.pre_exec(move || {
@@ -168,6 +172,10 @@ impl Bubblewrap {
                 for descriptor in &descriptors {
                     fcntl_setfd(BorrowedFd::borrow_raw(*descriptor), FdFlags::empty())
                         .map_err(Error::from)?;
+                }
+                if interactive_terminal {
+                    setsid().map_err(Error::from)?;
+                    ioctl_tiocsctty(BorrowedFd::borrow_raw(0)).map_err(Error::from)?;
                 }
                 Ok(())
             });

@@ -7,5 +7,5 @@ pub use proxy::{BusProxy, ProxyError};
 pub use types::{
     BubblewrapArgs, BubblewrapRequest, DataDescriptor, GraphicsSysfsMounts, ImportedDescriptor,
     InstanceDescriptors, MountOperation, OpenMountSource, ProxySettings, RuntimeMountSet,
-    SandboxInvocation, SandboxLimits,
+    SandboxInvocation, SandboxLimits, SessionMode,
 };
