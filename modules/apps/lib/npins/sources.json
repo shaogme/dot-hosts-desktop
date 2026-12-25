@@ -9,9 +9,9 @@
       },
       "branch": "main",
       "submodules": false,
-      "revision": "55b7a7f0b63fba77f56d05387c1c7bb427f9a4c2",
-      "url": "https://github.com/shaogme/xdg-dbus-proxy/archive/55b7a7f0b63fba77f56d05387c1c7bb427f9a4c2.tar.gz",
-      "hash": "sha256-wDzu8Dr4Tg2c+n0IYhzxtpKhDfXzlrUKZflghhU2O4U="
+      "revision": "4ec53505bd08c3a44cd20a06bec097ef72fed292",
+      "url": "https://github.com/shaogme/xdg-dbus-proxy/archive/4ec53505bd08c3a44cd20a06bec097ef72fed292.tar.gz",
+      "hash": "sha256-Iza6y7UfKN8Y6UHqJonc3wYWOfhzUum/IUl9/9X4zM0="
     }
   },
   "version": 8
