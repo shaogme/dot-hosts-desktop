@@ -9,9 +9,9 @@
       },
       "branch": "master",
       "submodules": false,
-      "revision": "61811966f23788444354669db4eaaa843e5a45fb",
-      "url": "https://github.com/oxalica/rust-overlay/archive/61811966f23788444354669db4eaaa843e5a45fb.tar.gz",
-      "hash": "sha256-7OztTGEjvu6ZBxzPvShvTuGO+hN85R8HHRMrDNWEkFQ="
+      "revision": "cd348bd66904e06aa4b086710f02488146d47b65",
+      "url": "https://github.com/oxalica/rust-overlay/archive/cd348bd66904e06aa4b086710f02488146d47b65.tar.gz",
+      "hash": "sha256-zR9G53h4TAvsmN52sMBS+rL/vtlmomckxqg9Fj0D1aY="
     }
   },
   "version": 8
