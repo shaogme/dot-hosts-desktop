@@ -14,25 +14,26 @@ let
   chooserBackend =
     if cfg.backend == null then null
     else cfg.backends.${cfg.backend} or (throw "desktop.fileChooser.backend '${cfg.backend}' is not registered");
-  registryFile = pkgs.writeText "managed-filechooser-registry.json" (builtins.toJSON cfg.managedEntries);
   dispatcher =
     if chooserBackend == null then null
     else
       let
         portalChooser = chooserBackend.portalChooser or null;
-        script = pkgs.writeText "managed-filechooser-dispatch.py" (
-          replaceStrings
-            [ "@REGISTRY@" "@FALLBACK@" "@CAPABILITIES@" ]
-            [
-              (builtins.toJSON (toString registryFile))
-              (if portalChooser == null then "None" else builtins.toJSON (builtins.head portalChooser))
-              (builtins.toJSON (builtins.toJSON (chooserBackend.capabilities or { })))
-            ]
-            (builtins.readFile ./dispatcher.py)
-        );
+        configFile = pkgs.writeText "managed-filechooser-config.json" (builtins.toJSON {
+          version = 1;
+          registry = cfg.managedEntries;
+          fallbackCommand = portalChooser;
+          capabilities = {
+            multiple = chooserBackend.capabilities.multiple;
+            directory = chooserBackend.capabilities.directory;
+            save = chooserBackend.capabilities.save;
+            initialDirectory = chooserBackend.capabilities.initialDirectory;
+          };
+        });
+        rustRuntime = import ../apps/lib/rust-runtime.nix { inherit pkgs; };
       in
       pkgs.writeShellScriptBin "managed-filechooser" ''
-        exec ${pkgs.python3}/bin/python3 ${script} "$@"
+        exec ${rustRuntime}/bin/managed-filechooser-dispatcher --config ${configFile} -- "$@"
       '';
 in
 {

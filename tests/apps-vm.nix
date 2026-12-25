@@ -235,8 +235,21 @@ let
         output.write(open("/proc/self/mountinfo", "rb").read())
     if initial_path == "/home/app/filechooser-cancel":
         raise SystemExit(1)
+    if initial_path == "/home/app/filechooser-replace":
+        os.unlink(result_file)
+        os.symlink(os.path.join(os.environ["HOME"], "portal-source"), result_file)
+        raise SystemExit(0)
+    if initial_path == "/home/app/filechooser-oversize":
+        with open(result_file, "wb") as output:
+            output.write(b"x" * 1048577)
+        raise SystemExit(0)
+    if initial_path == "/home/app/filechooser-unsafe-result-mode":
+        os.chmod(result_file, 0o644)
+        raise SystemExit(0)
     if initial_path == "/home/app/filechooser-outside":
         selected = ["/tmp/chooser-outside"]
+    elif initial_path == "/home/app/filechooser-symlink":
+        selected = [os.path.join(os.environ["HOME"], "portal-symlink")]
     elif mode == "save" and initial_path == "/grants/input":
         selected = ["/grants/input"]
     elif mode == "open" and multiple:
@@ -373,6 +386,9 @@ let
   directChooserTerminal = pkgs.writeShellScriptBin "apps-vm-chooser-terminal" ''
     exec "$@"
   '';
+  fallbackChooser = pkgs.writeShellScriptBin "filechooser-fallback-probe" ''
+    printf '%s\n' "$@" > "$FILECHOOSER_FALLBACK_LOG"
+  '';
   fileChooserDispatcher =
     (import (pkgs.path + "/nixos/lib/eval-config.nix") {
       inherit pkgs;
@@ -384,6 +400,7 @@ let
             backends.probe = {
               command = [ "${pkgs.hello}/bin/hello" ];
               executableName = "probe-chooser";
+              portalChooser = [ "${fallbackChooser}/bin/filechooser-fallback-probe" "--configured-option" "option-value" ];
               capabilities = {
                 multiple = true;
                 directory = true;
@@ -404,6 +421,28 @@ let
                   kind = "file";
                 }
               ];
+            };
+          };
+        }
+      ];
+    }).config.desktop.fileChooser.portalWrapper;
+  fileChooserCapabilityDispatcher =
+    (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+      inherit pkgs;
+      modules = [
+        ../modules/fileChooser
+        {
+          desktop.fileChooser = {
+            backend = "probe";
+            backends.probe = {
+              command = [ "${pkgs.hello}/bin/hello" ];
+              executableName = "probe-chooser";
+              capabilities = {
+                multiple = false;
+                directory = false;
+                save = false;
+                initialDirectory = false;
+              };
             };
           };
         }
@@ -626,10 +665,37 @@ let
         grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
         mkdir -p "$HOME/.sandboxes/clash-verge"
         echo 'private app file' >"$HOME/.sandboxes/clash-verge/portal-source"
+        ln -s portal-source "$HOME/.sandboxes/clash-verge/portal-symlink"
         echo 'chooser grant file' >"$HOME/Chooser input.txt"
         mkdir "$HOME/.sandboxes/clash-verge/portal-directory"
         ${portalSettingsProbe}/bin/clash-verge portal-settings
         test -e portal.log.ready || { cat portal-mock.log; exit 1; }
+        fallback_log="$XDG_RUNTIME_DIR/filechooser-fallback.log"
+        FILECHOOSER_FALLBACK_LOG="$fallback_log" env -u TERMCMD \
+          ${fileChooserDispatcher}/bin/managed-filechooser \
+          1 0 0 /home/app /tmp/unused-output 0 ordinary-probe
+        printf '%s\n' \
+          '--configured-option' \
+          'option-value' \
+          '1' '0' '0' '/home/app' '/tmp/unused-output' '0' 'ordinary-probe' \
+          >"$XDG_RUNTIME_DIR/filechooser-fallback-expected"
+        diff -u "$XDG_RUNTIME_DIR/filechooser-fallback-expected" "$fallback_log"
+        if ${fileChooserDispatcher}/bin/managed-filechooser \
+          2 0 0 /home/app /tmp/unused-output 0 ordinary-probe; then
+          exit 1
+        fi
+        if ${fileChooserDispatcher}/bin/managed-filechooser \
+          1 1 0 /home/app /tmp/unused-output 0 ordinary-probe; then
+          exit 1
+        fi
+        if ${fileChooserCapabilityDispatcher}/bin/managed-filechooser \
+          1 0 0 /home/app /tmp/unused-output 0 ordinary-probe; then
+          exit 1
+        fi
+        if ${fileChooserDispatcher}/bin/managed-filechooser \
+          0 0 0 /home/app /tmp/unused-output 0 managed-app-filechooser-unregistered; then
+          exit 1
+        fi
         ${vTray}/bin/v2rayn bus-activation-denied
         ${portalApp}/bin/clash-verge portal-help >portal-help.log
         grep -Fx 'Usage: xdg-open [--local-handler PATH] URI|FILE [URI|FILE ...]' portal-help.log
@@ -682,6 +748,10 @@ let
         grep -Fx 'SaveFile save status=0 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
         grep -Fx 'OpenFile outside status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
         grep -Fx 'SaveFile readonly-save status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile symlink status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile replace-result status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile oversize-result status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
+        grep -Fx 'OpenFile unsafe-result-mode status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
         grep -Fx 'OpenFile cancel status=1 app=managed-app-filechooser-clash-verge-app' portal.log.filechooser
         chmod 700 "$XDG_RUNTIME_DIR/doc/unselected"
         ${portalApp}/bin/clash-verge portal-localhost
@@ -1026,6 +1096,7 @@ pkgs.testers.nixosTest {
       portalSettingsProbe
       fileChooserProbe
       fileChooserDispatcher
+      fileChooserCapabilityDispatcher
       directChooserTerminal
       file
       disk

@@ -156,6 +156,10 @@ async def main():
                 initial_path = {
                     "outside": "/home/app/filechooser-outside",
                     "readonly-save": "/grants/input",
+                    "symlink": "/home/app/filechooser-symlink",
+                    "replace-result": "/home/app/filechooser-replace",
+                    "oversize-result": "/home/app/filechooser-oversize",
+                    "unsafe-result-mode": "/home/app/filechooser-unsafe-result-mode",
                     "cancel": "/home/app/filechooser-cancel",
                 }.get(title, "/home/app")
                 command = [dispatcher, *flags, initial_path, str(output_path), "0", app_id]

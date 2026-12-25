@@ -1,0 +1,15 @@
+[package]
+name = "managed-filechooser"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "managed-filechooser-dispatcher"
+path = "src/main.rs"
+
+[dependencies]
+base64.workspace = true
+rustix = { workspace = true, features = ["fs", "process", "rand"] }
+serde.workspace = true
+serde_json.workspace = true
+shlex.workspace = true

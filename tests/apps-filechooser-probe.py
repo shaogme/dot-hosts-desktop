@@ -94,6 +94,10 @@ async def main():
         for member, title, options in [
             ("OpenFile", "outside", {}),
             ("SaveFile", "readonly-save", {}),
+            ("OpenFile", "symlink", {}),
+            ("OpenFile", "replace-result", {}),
+            ("OpenFile", "oversize-result", {}),
+            ("OpenFile", "unsafe-result-mode", {}),
             ("OpenFile", "cancel", {}),
         ]:
             status, results = await request(member, title, options)
