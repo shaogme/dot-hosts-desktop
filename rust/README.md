@@ -77,7 +77,7 @@ app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --chooser CHOOSER 
 
 Portal FileChooser 使用单独的宿主 dispatcher。Portal 后端传入调用者身份、打开/保存/目录/多选参数和结果文件；dispatcher 只从 Nix 生成的托管入口注册表选择入口内 launcher。该 launcher 以独立 Bubblewrap 计划复用入口授权与 HOME，dispatcher 会拒绝越界路径、符号链接路径、只读 grant 上的保存请求以及不符合选择数量的结果。`--app-import` 和 `--app-export` 继续使用上面的宿主 transfer chooser，不调用 Portal FileChooser launcher。此桥接不改变 app-plan schema。
 
-dispatcher 的 CLI 固定为 `managed-filechooser-dispatcher --config CONFIG.json -- PORTAL-ARG-1 ... PORTAL-ARG-7`。Nix 生成的 JSON 配置使用版本 `1`，serde 结构拒绝未知字段；`portalChooser` 完整 argv 作为非托管应用 fallback。`TERMCMD` 以 shell words 拆分后通过 `Command` 启动，不经过 shell。状态目录逐段使用 no-follow directory FD 打开；请求结果文件限制为 1 MiB，验证创建时的 device/inode、owner、link count 和权限。返回路径通过目录 FD 相对打开，拒绝符号链接并检查文件类型与 SaveFile 写权限。
+dispatcher 的 CLI 为 `managed-filechooser-dispatcher --config CONFIG.json -- PORTAL-ARG-1 ... PORTAL-ARG-7 [TERMCMD-ARG ...]`。前七项是 portal 请求字段；termfilechooser 追加的 `TERMCMD` 命令词不会参与请求解析，非托管 fallback 仍收到原始参数。Nix 生成的 JSON 配置使用版本 `1`，serde 结构拒绝未知字段；`portalChooser` 完整 argv 作为非托管应用 fallback。`TERMCMD` 以 shell words 拆分后通过 `Command` 启动，不经过 shell。状态目录逐段使用 no-follow directory FD 打开；请求结果文件限制为 1 MiB，验证创建时的 device/inode、owner、link count 和权限。返回路径通过目录 FD 相对打开，拒绝符号链接并检查文件类型与 SaveFile 写权限。
 
 ### `app-instance-runner`
 

@@ -1,16 +1,20 @@
 use crate::types::{Capabilities, PortalArguments};
 use std::io::{Error, ErrorKind, Result};
 
+const PORTAL_ARGUMENT_COUNT: usize = 7;
+
 pub(super) struct PortalArgumentParser;
 
 impl PortalArgumentParser {
     pub(super) fn parse(values: &[String]) -> Result<PortalArguments> {
-        if values.len() != 7 {
+        if values.len() < PORTAL_ARGUMENT_COUNT {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
-                "expected exactly seven portal arguments",
+                "expected seven portal arguments",
             ));
         }
+        // termfilechooser appends expanded TERMCMD words after the portal fields.
+        let values = &values[..PORTAL_ARGUMENT_COUNT];
         let multiple = Self::parse_flag(&values[0], "multiple")?;
         let directory = Self::parse_flag(&values[1], "directory")?;
         let save = Self::parse_flag(&values[2], "save")?;
@@ -131,6 +135,22 @@ mod tests {
         let mut invalid = values();
         invalid[2] = "yes".to_owned();
         assert!(PortalArgumentParser::parse(&invalid).is_err());
+    }
+
+    #[test]
+    fn ignores_terminal_command_words_after_portal_arguments() {
+        let mut arguments = values();
+        arguments.extend([
+            "/nix/store/rio/bin/rio".to_owned(),
+            "--app-id=termfilechooser".to_owned(),
+            "--title-placeholder=termfilechooser".to_owned(),
+            "-e".to_owned(),
+        ]);
+
+        let request = PortalArgumentParser::parse(&arguments)
+            .expect("trailing terminal command words must not change portal fields");
+        assert_eq!(request.app_id, "demo");
+        assert_eq!(request.initial_path, "/home/app");
     }
 
     #[test]
