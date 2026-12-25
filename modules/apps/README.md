@@ -65,6 +65,8 @@
 | `tun` | `device` | 挂载 `/dev/net/tun`。 |
 | `gamepad` | `joystick` | 仅挂载配置并校验过的单个游戏手柄。 |
 
+**路由与文件选择器的组合限制：** `route = "bypass"` 通过 `sg proxy-bypass` 改变进程的 GID；宿主的 XDG Document Portal 是未启用 `allow_other` 的 FUSE 文件系统，要求调用者的 UID/GID 与挂载者一致。两者不能同时使用，策略编译器会拒绝该组合。基础配置在 v2rayN 和 Clash Verge 启用 bypass 时不默认开启 FileChooser；关闭入口的 bypass 后，原有 FileChooser 默认值自动恢复。Portal Settings、托盘、宿主 URI 打开、显式 grant 以及 `--app-import` 不受此限制。不要通过开放 FUSE 的 `allow_other` 或取消代理路由来绕过此限制。
+
 应用专属的 D-Bus 规则在对应的 `policy.nix` 文件中声明为 `entries.<entry>.bus`，包括 `talk`、`own`、`calls`、`broadcasts`、`callbacks`、`unicast_signals` 和精确的 `start_services` 名单。公共策略编译器合并这些规则与由通用权限（例如 Portal、FileChooser、托盘）生成的规则。服务激活名单只允许启动列出的 well-known name，本身不会开放普通方法调用；入口设置不能覆盖应用策略里的这组规则。
 
 ### 各应用入口的默认策略

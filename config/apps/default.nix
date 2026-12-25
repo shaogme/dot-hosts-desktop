@@ -83,14 +83,14 @@ let
     || lib.any (alias: config.desktop.apps.${alias}.enable or false) aliases;
 
   appEntryDefaults = enabled: appEntries: {
-    entries.app = (lib.optionalAttrs enabled appEntries) // {
+    entries.app = {
       xdgOpen = lib.mkIf enabled (lib.mkDefault "host");
       fileChooser = lib.mkIf enabled (lib.mkDefault "desktop");
       portal = lib.mkIf enabled (lib.mkDefault "desktop");
       fileManager = fileManagerDefault enabled;
       graphics = graphics enabled;
       fonts = systemFonts enabled;
-    };
+    } // lib.optionalAttrs enabled appEntries;
   };
 
   defaultApp =
@@ -98,6 +98,17 @@ let
     (appEntryDefaults enabled appEntries)
     // {
       enable = lib.mkDefault true;
+    };
+
+  proxyApp = name:
+    defaultApp config.desktop.apps.${name}.enable {
+      tray = lib.mkDefault "status-notifier";
+      route = lib.mkIf config.services.socks-tun.enable (lib.mkDefault "bypass");
+      # The document portal's FUSE mount checks the real, effective and saved GID.
+      # sg changes those credentials for the entire application, not just its sockets.
+      fileChooser = lib.mkDefault (
+        if config.desktop.apps.${name}.entries.app.route == "bypass" then null else "desktop"
+      );
     };
 
   notificationImeApp =
@@ -144,15 +155,8 @@ in
   );
 
   desktop.apps = {
-    clash-verge = defaultApp config.desktop.apps.clash-verge.enable {
-      tray = lib.mkDefault "status-notifier";
-      route = lib.mkIf config.services.socks-tun.enable (lib.mkDefault "bypass");
-    };
-
-    v2rayn = defaultApp config.desktop.apps.v2rayn.enable {
-      tray = lib.mkDefault "status-notifier";
-      route = lib.mkIf config.services.socks-tun.enable (lib.mkDefault "bypass");
-    };
+    clash-verge = proxyApp "clash-verge";
+    v2rayn = proxyApp "v2rayn";
 
     firefox-developer-edition = notificationWaylandImeApp (appEnabled "firefox-developer-edition" [
       "firefox-devedition"

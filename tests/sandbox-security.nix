@@ -301,6 +301,52 @@ let
     desktop.apps.wine.enable = true;
     desktop.apps.onlyoffice.enable = true;
   };
+  proxyIds = [ "v2rayn" "clash-verge" ];
+  bypassData = evaluateWithDataDefaults {
+    services.socks-tun.enable = true;
+  };
+  bypassDisabledData = evaluateWithDataDefaults {
+    services.socks-tun.enable = true;
+    desktop.apps = lib.genAttrs proxyIds (_: {
+      entries.app.route = lib.mkForce null;
+    });
+  };
+  conflictingProxyChooserRejected = id:
+    let
+      data = evaluateWithDataDefaults {
+        services.socks-tun.enable = true;
+        desktop.apps.${id}.entries.app.fileChooser = "desktop";
+      };
+    in
+    !(builtins.tryEval (builtins.deepSeq data.desktop.apps.${id}.package.passthru.plans true)).success;
+  proxyChooserEnabled = data: id:
+    let
+      package = data.desktop.apps.${id}.package;
+      run = package.passthru.plans.app.run;
+    in
+    run.bypassGid == null
+    && (run.permissions.fileChooser or null) == "desktop"
+    && (run.environment.GTK_USE_PORTAL or null) == "1"
+    && lib.any (mount: mount.kind == "document-portal") run.mounts
+    && package.passthru.fileChooserPlans ? app;
+  proxyBypassWithoutChooser = id:
+    let
+      package = bypassData.desktop.apps.${id}.package;
+      run = package.passthru.plans.app.run;
+    in
+    run.bypassGid == bypassData.users.groups.proxy-bypass.gid
+    && run.permissions.route == "bypass"
+    && run.permissions.network == "host"
+    && run.permissions.portal == "desktop"
+    && run.permissions.tray == "status-notifier"
+    && run.permissions.xdgOpen == "host"
+    && builtins.elem "import" run.transfers
+    && !(run.permissions ? fileChooser)
+    && !(run.environment ? GTK_USE_PORTAL)
+    && !(lib.any (mount: mount.kind == "document-portal") run.mounts)
+    && !(lib.any (rule: rule.interface == "org.freedesktop.portal.FileChooser") run.busProxy.policy.calls)
+    && !(package.passthru.fileChooserPlans ? app)
+    && !(bypassData.desktop.fileChooser.managedEntries ? "managed-app-filechooser-${id}-app");
   disabledFileManagerData = evaluateWithDataDefaults {
     desktop.apps.firefox.enable = true;
     desktop.apps.firefox.entries.app.fileManager = lib.mkForce null;
@@ -448,6 +494,10 @@ assert lib.all (appName: !(lib.hasInfix appName managedSource)) [ "firefox" "cha
 assert builtins.length (builtins.attrNames plans) == 16;
 assert builtins.deepSeq plans (lib.all lib.id (lib.mapAttrsToList inspect plans));
 assert proxy "v2rayn" && proxy "clash-verge";
+assert lib.all proxyBypassWithoutChooser proxyIds;
+assert lib.all conflictingProxyChooserRejected proxyIds;
+assert lib.all (proxyChooserEnabled configuredData) proxyIds;
+assert lib.all (proxyChooserEnabled bypassDisabledData) proxyIds;
 assert plans.steam.steam-run.run.domain != plans.steam.app.run.domain;
 assert plans.steam.steam-run.run.permissions == { };
 assert !(steamRunOnly.desktop.apps.steam.package.plans ? app);

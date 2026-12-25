@@ -333,6 +333,9 @@ let
         assert
           !(permissions ? route)
           || (permissions.network or null == "host" && (settings.bypassGid or null) != null);
+        assert
+          !(permissions ? route && permissions ? fileChooser)
+          || throw "${id}.${key}: route=bypass is incompatible with fileChooser=desktop (document portal FUSE requires the original GID)";
         assert disjoint paths;
         assert disjoint targets;
         {

@@ -489,6 +489,10 @@ let
       ))
       && (run.permissions.route or null) == (if socksTunEnabled then "bypass" else null)
       && run.bypassGid == (if socksTunEnabled then proxyBypassGid else null)
+      && (!socksTunEnabled || (
+        !fileChooserEnabled
+        && !(lib.any (mount: mount.kind == "document-portal") run.mounts)
+      ))
   ) [ "v2rayn" "clash-verge" ];
 
   # 安全转义
