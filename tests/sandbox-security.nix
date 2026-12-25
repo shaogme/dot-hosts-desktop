@@ -328,7 +328,7 @@ let
     && (run.permissions.fileChooser or null) == "desktop"
     && (run.environment.GTK_USE_PORTAL or null) == "1"
     && lib.any (mount: mount.kind == "document-portal") run.mounts
-    && package.passthru.fileChooserPlans ? app;
+    && lib.any (mount: mount.target == "/run/yazi") run.mounts;
   proxyBypassWithoutChooser = id:
     let
       package = bypassData.desktop.apps.${id}.package;
@@ -345,7 +345,7 @@ let
     && !(run.environment ? GTK_USE_PORTAL)
     && !(lib.any (mount: mount.kind == "document-portal") run.mounts)
     && !(lib.any (rule: rule.interface == "org.freedesktop.portal.FileChooser") run.busProxy.policy.calls)
-    && !(package.passthru.fileChooserPlans ? app)
+    && !(lib.any (mount: mount.target == "/run/app-filechooser") run.mounts)
     && !(bypassData.desktop.fileChooser.managedEntries ? "managed-app-filechooser-${id}-app");
   disabledFileManagerData = evaluateWithDataDefaults {
     desktop.apps.firefox.enable = true;
@@ -363,15 +363,18 @@ let
     let
       data = evaluateWithDataDefaults {
         desktop.apps.firefox.enable = true;
+        desktop.apps.firefox.entries.app.fileManager = lib.mkForce null;
         desktop.fileChooser.backend = lib.mkForce "missing-backend";
       };
     in
-    !(builtins.tryEval (builtins.deepSeq data.desktop.apps.firefox.package.passthru.fileChooserPlans true)).success;
+    !(builtins.tryEval (
+      builtins.deepSeq (
+        map (mount: mount.target) data.desktop.apps.firefox.package.passthru.plans.app.run.mounts
+      ) true
+    )).success;
   configuredFirefoxPlan = configuredData.desktop.apps.firefox.package.passthru.plans.app.run;
   configuredFirefoxFileManagerPlan =
     configuredData.desktop.apps.firefox.package.passthru.fileManagerPlans.app.run;
-  configuredFirefoxFileChooserPlan =
-    configuredData.desktop.apps.firefox.package.passthru.fileChooserPlans.app.run;
   configuredFirefoxDefaultOpenData =
     (lib.findFirst (mount: mount.target == "/run/app-defaults") { } configuredFirefoxPlan.mounts).source;
   configuredFirefoxDeveloperPlan =
@@ -389,16 +392,14 @@ let
   configuredChatGPTShell = configuredData.desktop.apps.chatgpt.package.passthru.plans.shell.run;
   configuredChatGPTFileManagerPlans =
     configuredData.desktop.apps.chatgpt.package.passthru.fileManagerPlans;
-  configuredChatGPTFileChooserPlans =
-    configuredData.desktop.apps.chatgpt.package.passthru.fileChooserPlans;
   configuredChatGPTShellFileManagerPlan = configuredChatGPTFileManagerPlans.shell.run;
   configuredFirefoxYaziConfig =
-    (lib.findFirst (mount: mount.target == "/run/yazi") { } configuredFirefoxFileManagerPlan.mounts)
+    (lib.findFirst (mount: mount.target == "/run/yazi") { } configuredFirefoxPlan.mounts)
     .source;
   configuredChatGPTShellYaziConfig =
     (lib.findFirst (
       mount: mount.target == "/run/yazi"
-    ) { } configuredChatGPTShellFileManagerPlan.mounts).source;
+    ) { } configuredChatGPTShell.mounts).source;
   disabledFileManagerPackage = disabledFileManagerData.desktop.apps.firefox.package;
   customNoMetadataPlan =
     (evaluateWithDataDefaults {
@@ -612,26 +613,21 @@ assert configuredData.desktop.appPolicy.active.steam."steam-run".permissions.fil
 assert configuredData.desktop.appPolicy.active.chatgpt.shell.permissions.fileChooser == "desktop";
 assert configuredData.desktop.fileChooser.backend == "yazi";
 assert configuredData.desktop.fileChooser.portalWrapper != null;
-assert configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app".launcher
-  == "${configuredData.desktop.apps.firefox.package.passthru.fileChooserLaunchers.app}/bin/firefox-file-chooser";
-assert configuredFirefoxFileChooserPlan.command == [ "/run/app-bin/managed-filechooser" ];
-assert configuredFirefoxFileChooserPlan.repeatOpen.strategy == "independent";
-assert configuredFirefoxFileChooserPlan.instance == null;
+assert configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app".appId
+  == "firefox";
+assert configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app".entry
+  == "app";
+assert !(configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app" ? launcher);
 assert lib.any (
-  mount: mount.kind == "executable" && mount.target == "/run/app-bin/managed-filechooser"
-) configuredFirefoxFileChooserPlan.mounts;
-assert lib.any (
-  mount: mount.kind == "link" && mount.target == "/run/filechooser-config/yazi"
-) configuredFirefoxFileChooserPlan.mounts;
-assert lib.any (
-  mount: mount.kind == "link" && mount.target == "/run/filechooser-tools"
-) configuredFirefoxFileChooserPlan.mounts;
+  mount: mount.kind == "executable" && mount.target == "/run/app-bin/yazi"
+) configuredFirefoxPlan.mounts;
+assert lib.any (mount: mount.kind == "link" && mount.target == "/run/yazi") configuredFirefoxPlan.mounts;
+assert !(lib.any (mount: lib.hasPrefix "/run/filechooser-" mount.target) configuredFirefoxPlan.mounts);
 assert lib.all (
-  entry: entry.run.repeatOpen.strategy == "independent" && entry.run.instance == null
-) (builtins.attrValues configuredChatGPTFileChooserPlans);
+  entry: lib.any (mount: mount.target == "/run/app-bin/yazi") entry.run.mounts
+) (builtins.attrValues configuredData.desktop.apps.chatgpt.package.passthru.plans);
 assert unknownFileManagerRejected;
 assert unknownFileChooserRejected;
-assert builtins.hasAttr "app" disabledFileManagerPackage.passthru.fileChooserPlans;
 assert !(configuredFirefoxPlan ? fileManager);
 assert !(configuredFirefoxPlan.permissions ? fileManager);
 assert configuredFirefoxFileManagerPlan.command == [ "/run/app-bin/yazi" ];
@@ -724,9 +720,13 @@ assert
   == configuredData.desktop.apps.chatgpt.package.passthru.plans.shell.bootstrap.roots;
 assert disabledFileManagerPackage.passthru.fileManagerPlans == { };
 assert
-  !(lib.any (
+  lib.any (
     mount: mount.target == "/run/app-bin/yazi"
-  ) disabledFileManagerPackage.passthru.plans.app.run.mounts);
+  ) disabledFileManagerPackage.passthru.plans.app.run.mounts;
+assert
+  lib.any (
+    mount: mount.target == "/run/yazi"
+  ) disabledFileManagerPackage.passthru.plans.app.run.mounts;
 assert builtins.hasAttr "/data/downloads/firefox" configuredData.desktop.storage.paths;
 assert
   (lib.findFirst (

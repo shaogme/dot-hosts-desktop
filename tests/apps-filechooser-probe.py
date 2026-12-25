@@ -1,5 +1,8 @@
 import asyncio
+import os
+import re
 from pathlib import Path
+import sys
 from urllib.parse import unquote, urlparse
 
 from dbus_next import Message, MessageType, Variant
@@ -7,6 +10,14 @@ from dbus_next.aio import MessageBus
 
 
 async def main():
+    session_id = os.environ.get("MANAGED_APP_SESSION_ID", "")
+    if not re.fullmatch(r"[0-9a-f]{32}", session_id):
+        raise RuntimeError("active FileChooser session is missing from the application environment")
+    namespace_report = " ".join(
+        f"{name}={os.readlink(f'/proc/self/ns/{name}')}"
+        for name in ("user", "mnt", "pid", "ipc", "uts", "net")
+    )
+    Path.home().joinpath("filechooser-app-namespaces").write_text(namespace_report + "\n", encoding="utf-8")
     bus = await MessageBus().connect()
     try:
         version = await bus.call(
@@ -62,6 +73,26 @@ async def main():
             if close_reply.message_type != MessageType.METHOD_RETURN:
                 raise RuntimeError("Request.Close failed")
             return result
+
+        probe = sys.argv[1] if len(sys.argv) > 1 else "full"
+        if probe == "no-log":
+            status, results = await request("OpenFile", "keys", {})
+            if status != 0 or len(results["uris"].value) != 1:
+                raise RuntimeError("no-log chooser request failed")
+            return
+        if probe in {"latency-under-cap", "latency-at-cap"}:
+            status, results = await request("OpenFile", probe, {})
+            if status != 0 or len(results["uris"].value) != 1:
+                raise RuntimeError(f"{probe} chooser request failed")
+            return
+        if probe == "concurrent":
+            results = await asyncio.gather(
+                request("OpenFile", "concurrent-one", {}),
+                request("OpenFile", "concurrent-two", {}),
+            )
+            if any(status != 0 or len(result["uris"].value) != 1 for status, result in results):
+                raise RuntimeError("concurrent chooser requests failed")
+            return
 
         status, results = await request("OpenFile", "single", {})
         if status != 0 or len(results["uris"].value) != 1:

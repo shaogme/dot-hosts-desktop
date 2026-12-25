@@ -1,4 +1,5 @@
 mod bubblewrap;
+mod file_chooser;
 
 use crate::{
     bootstrap::BootstrapStore,
@@ -18,6 +19,7 @@ use app_plan::{
 use app_safe_fs::{FsRoot, GrantResolver, ResolvedGrantSet};
 use app_sandbox::{BubblewrapRequest, BusProxy};
 use app_transfer::PreparedImport;
+use file_chooser::ActiveChooserSession;
 use rustix::{
     fs::{flock, fstat, FlockOperation, Mode},
     io::dup,
@@ -58,6 +60,7 @@ pub(super) struct RunContext<'a> {
     pub(super) prepared: PreparedArguments,
     pub(super) manager: Option<&'a InstanceManager>,
     pub(super) proxy: Option<&'a BusProxy>,
+    file_chooser: Option<&'a ActiveChooserSession>,
     pub(super) grants: ResolvedGrantSet,
 }
 
@@ -327,9 +330,25 @@ impl Launcher {
                     "offline private Store bootstrap failed",
                 ));
             }
+            active_rule = ActiveRule::new("fileChooser");
+            let chooser_session = if Self::file_chooser_enabled(run) {
+                Some(
+                    ActiveChooserSession::create(&account.runtime_directory, account.user_id)
+                        .map_err(|error| Self::failure(run, &active_rule.label(), error))?,
+                )
+            } else {
+                None
+            };
             active_rule = ActiveRule::new("busProxy");
-            let proxy = bubblewrap::Bubblewrap::start_proxy(&parsed.paths, &account, run)
-                .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
+            let proxy = bubblewrap::Bubblewrap::start_proxy(
+                &parsed.paths,
+                &account,
+                run,
+                chooser_session
+                    .as_ref()
+                    .map(ActiveChooserSession::session_id),
+            )
+            .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
             active_rule = ActiveRule::new("run");
             let request = bubblewrap::Bubblewrap::run_request(RunContext {
                 phase: run,
@@ -338,6 +357,7 @@ impl Launcher {
                 prepared,
                 manager: manager.as_deref(),
                 proxy: proxy.as_ref(),
+                file_chooser: chooser_session.as_ref(),
                 grants,
             })
             .map_err(|error| Self::failure(run, &active_rule.label(), error))?;
@@ -430,6 +450,14 @@ impl Launcher {
                 .repeat_open
                 .as_ref()
                 .is_some_and(|policy| policy.strategy == RepeatOpenStrategy::ActivateWindow)
+    }
+
+    fn file_chooser_enabled(phase: &PhasePlan) -> bool {
+        phase
+            .permissions
+            .as_ref()
+            .and_then(|permissions| permissions.get("fileChooser"))
+            .is_some_and(|value| value == "desktop")
     }
 
     fn validate_runtime_directory(
@@ -620,6 +648,7 @@ impl Launcher {
             proxy_socket: None,
             imports: Vec::new(),
             instance: None,
+            file_chooser: None,
             grants: ResolvedGrantSet::default(),
         };
         let mut spawned = bubblewrap::Bubblewrap::spawn_bubblewrap(paths, request, logger)?;

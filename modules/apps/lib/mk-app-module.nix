@@ -147,8 +147,7 @@ in
         desktop.fileChooser.managedEntries =
           let
             active = config.desktop.appPolicy.active.${name} or { };
-            plans = resolved.fileChooserPlans or { };
-            launchers = resolved.fileChooserLaunchers or { };
+            plans = resolved.passthru.plans or resolved.plans or { };
             entries = filterAttrs (
               entry: entryPolicy:
               builtins.hasAttr entry plans
@@ -158,7 +157,8 @@ in
           mapAttrs' (
             entry: policy:
             nameValuePair "managed-app-filechooser-${name}-${entry}" {
-              launcher = "${launchers.${entry}}/bin/${policy.launcherName}-file-chooser";
+              appId = name;
+              inherit entry;
               inherit (plans.${entry}.run) domain;
               home = plans.${entry}.run.environment.HOME;
               grants = mapAttrsToList (

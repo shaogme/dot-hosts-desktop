@@ -5,11 +5,14 @@ use crate::{
     types::{ChooserRequest, DispatcherConfig, ManagedEntry, PortalArguments},
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use rustix::process::getuid;
 use serde_json::to_vec;
 use shlex::split;
 use std::{
     env,
+    fs::symlink_metadata,
     io::{Error, ErrorKind, Result},
+    os::unix::fs::{FileTypeExt, MetadataExt},
     os::unix::process::CommandExt,
     process::Command,
 };
@@ -45,16 +48,28 @@ impl Dispatcher {
         request: PortalArguments,
         portal_values: &[String],
     ) -> Result<()> {
-        let Some(entry) = config.registry.get(&request.app_id) else {
-            if request.app_id.starts_with("managed-app-filechooser-") {
-                return Err(Error::new(
-                    ErrorKind::PermissionDenied,
-                    "managed caller is not registered",
-                ));
-            }
+        if !request.app_id.starts_with("managed-app-filechooser-") {
             return Self::run_fallback(&config, portal_values);
-        };
-        Self::run_managed(&config, entry, &request)
+        }
+        let (registered_id, _) = request.app_id.rsplit_once('-').ok_or_else(|| {
+            Error::new(
+                ErrorKind::PermissionDenied,
+                "managed caller has no active session",
+            )
+        })?;
+        let entry = config.registry.get(registered_id).ok_or_else(|| {
+            Error::new(
+                ErrorKind::PermissionDenied,
+                "managed caller is not registered",
+            )
+        })?;
+        let session_id = Self::session_id(&request.app_id).ok_or_else(|| {
+            Error::new(
+                ErrorKind::PermissionDenied,
+                "managed caller has no active session",
+            )
+        })?;
+        Self::run_managed(&config, entry, session_id, &request)
     }
 
     fn run_fallback(config: &DispatcherConfig, portal_values: &[String]) -> Result<()> {
@@ -73,8 +88,10 @@ impl Dispatcher {
     fn run_managed(
         config: &DispatcherConfig,
         entry: &ManagedEntry,
+        session_id: &str,
         request: &PortalArguments,
     ) -> Result<()> {
+        Self::validate_endpoint(session_id)?;
         let terminal = Self::terminal_command()?;
         let host_home = env::var("HOME").map_err(|_| {
             Error::new(ErrorKind::InvalidInput, "host HOME is missing or not UTF-8")
@@ -96,7 +113,11 @@ impl Dispatcher {
             "open"
         };
         let token = Self::request_token(ChooserRequest {
-            mode,
+            app_id: entry.app_id.clone(),
+            entry: entry.entry.clone(),
+            session_id: session_id.to_owned(),
+            request_id: result_file.id().to_owned(),
+            mode: mode.to_owned(),
             multiple: request.multiple,
             path: initial_path,
             result: format!(
@@ -108,7 +129,8 @@ impl Dispatcher {
         let mut command = Command::new(&terminal[0]);
         command.args(&terminal[1..]);
         command
-            .arg(&entry.launcher)
+            .arg(&config.client_command[0])
+            .args(&config.client_command[1..])
             .arg(format!("--managed-filechooser-request={token}"));
         let status = command.status()?;
         if !status.success() {
@@ -162,6 +184,41 @@ impl Dispatcher {
         Ok(URL_SAFE_NO_PAD.encode(json))
     }
 
+    fn session_id(app_id: &str) -> Option<&str> {
+        let (registered, session_id) = app_id.rsplit_once('-')?;
+        if !registered.starts_with("managed-app-filechooser-")
+            || session_id.len() != 32
+            || !session_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return None;
+        }
+        Some(session_id)
+    }
+
+    fn endpoint_path(session_id: &str) -> String {
+        format!(
+            "/run/user/{}/managed-app-filechooser/{session_id}/endpoint.sock",
+            getuid().as_raw()
+        )
+    }
+
+    fn validate_endpoint(session_id: &str) -> Result<()> {
+        let endpoint = Self::endpoint_path(session_id);
+        let metadata = symlink_metadata(&endpoint)?;
+        if !metadata.file_type().is_socket()
+            || metadata.uid() != getuid().as_raw()
+            || metadata.mode() & 0o777 != 0o600
+        {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "active FileChooser endpoint has unsafe metadata",
+            ));
+        }
+        Ok(())
+    }
+
     fn contextual_error(error: Error, debug: bool) -> Error {
         if debug {
             Error::new(error.kind(), format!("request dispatch failed: {error}"))
@@ -181,7 +238,11 @@ mod tests {
     #[test]
     fn request_token_is_unpadded_url_safe_json_with_adapter_fields() {
         let token = Dispatcher::request_token(ChooserRequest {
-            mode: "open",
+            app_id: "demo".to_owned(),
+            entry: "app".to_owned(),
+            session_id: "0123456789abcdef0123456789abcdef".to_owned(),
+            request_id: "fedcba9876543210fedcba9876543210".to_owned(),
+            mode: "open".to_owned(),
             multiple: true,
             path: "/home/app".to_owned(),
             result:
@@ -195,11 +256,35 @@ mod tests {
             .expect("request token should be base64url");
         let request: Value = from_slice(&json).expect("request token should contain JSON");
         assert_eq!(request["mode"], "open");
+        assert_eq!(request["appId"], "demo");
+        assert_eq!(request["entry"], "app");
+        assert_eq!(request["sessionId"], "0123456789abcdef0123456789abcdef");
+        assert_eq!(request["requestId"], "fedcba9876543210fedcba9876543210");
         assert_eq!(request["multiple"], true);
         assert_eq!(request["path"], "/home/app");
         assert_eq!(
             request["result"],
             "/home/app/.local/state/managed-app-filechooser/0123456789abcdef0123456789abcdef"
+        );
+    }
+
+    #[test]
+    fn extracts_only_a_well_formed_active_session_suffix() {
+        assert_eq!(
+            Dispatcher::session_id(
+                "managed-app-filechooser-firefox-app-0123456789abcdef0123456789abcdef"
+            ),
+            Some("0123456789abcdef0123456789abcdef")
+        );
+        assert_eq!(
+            Dispatcher::session_id("managed-app-filechooser-firefox-app"),
+            None
+        );
+        assert_eq!(
+            Dispatcher::session_id(
+                "managed-app-filechooser-firefox-app-0123456789ABCDEF0123456789ABCDEF"
+            ),
+            None
         );
     }
 }

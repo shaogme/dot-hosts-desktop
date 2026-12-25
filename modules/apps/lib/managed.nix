@@ -37,6 +37,7 @@ let
   '';
   fileManagerFor =
     entry: policy:
+    includeDefaultOpen:
     if policy.fileManager == null then
       null
     else
@@ -54,7 +55,7 @@ let
         executableName =
           backend.executableName
             or (throw "${id}.${entry}: backend '${backendId}' has no executable name");
-        defaultOpen = backend.defaultOpen or null;
+        defaultOpen = if includeDefaultOpen then backend.defaultOpen or null else null;
         defaultOpenExecutableName = if defaultOpen == null then null else "${executableName}-default-open";
         backendEnvironment = lib.concatStringsSep "\n" (
           lib.mapAttrsToList (
@@ -146,7 +147,7 @@ let
           )
           ++ (backend.rootPaths or [ ]);
       };
-  fileManagerRuntimes = lib.mapAttrs (entry: policy: fileManagerFor entry policy) policies;
+  fileManagerRuntimes = lib.mapAttrs (entry: policy: fileManagerFor entry policy true) policies;
   fileChooserFor =
     entry: policy:
     if (policy.permissions.fileChooser or null) != "desktop" then
@@ -160,34 +161,21 @@ let
           else
             (settings.fileChooserBackends or { }).${backendId}
               or (throw "${id}.${entry}: FileChooser backend '${backendId}' is not registered");
-        command = backend.command or (throw "${id}.${entry}: FileChooser backend '${backendId}' has no command argv");
-        executableName = backend.executableName or (throw "${id}.${entry}: FileChooser backend '${backendId}' has no executable name");
-        configFor = backend.configFor or null;
-        configDirectory = if configFor == null then null else configFor false;
-        configTarget = backend.configTarget or null;
-        runtimePackages = backend.runtimePackages or [ ];
-        tools =
-          if runtimePackages == [ ] then null
-          else pkgs.buildEnv {
-            name = "${id}-${entry}-${backendId}-file-chooser-tools";
-            paths = runtimePackages;
-            pathsToLink = [ "/bin" ];
-          };
       in
-      assert command != [ ];
-      assert lib.hasPrefix "/nix/store/" (builtins.head command);
-      assert configDirectory == null || configTarget != null;
+      assert builtins.hasAttr backendId (settings.fileChooserBackends or { });
       {
-        inherit command executableName configDirectory configTarget runtimePackages tools;
-        environment = backend.environment or { };
         capabilities = backend.capabilities or { };
-        rootPaths = [ (builtins.head command) ]
-          ++ lib.optional (configDirectory != null) configDirectory
-          ++ lib.optional (tools != null) tools
-          ++ runtimePackages
-          ++ (backend.rootPaths or [ ]);
       };
   fileChooserRuntimes = lib.mapAttrs (entry: policy: fileChooserFor entry policy) policies;
+  entryFileManagerRuntimes = lib.mapAttrs (
+    entry: policy:
+    if fileManagerRuntimes.${entry} != null then
+      fileManagerRuntimes.${entry}
+    else if fileChooserRuntimes.${entry} != null then
+      fileManagerFor entry (policy // { fileManager = settings.fileChooserBackend or null; }) false
+    else
+      null
+  ) policies;
   globalGrants = lib.concatMap (
     appId:
     let
@@ -326,7 +314,7 @@ let
     entry: policy:
     let
       candidateArgv = command entry;
-      fileManager = fileManagerRuntimes.${entry};
+      fileManager = entryFileManagerRuntimes.${entry};
       fileChooser = fileChooserRuntimes.${entry};
       rootPaths = [
         (builtins.head candidateArgv)
@@ -336,8 +324,8 @@ let
       ++ lib.optional (
         policy.repeatOpen.strategy == "reuse-sandbox"
       ) "${rustRuntime}/bin/app-instance-runner"
-      ++ (if fileManager == null then [ ] else fileManager.rootPaths)
-      ++ (if fileChooser == null then [ ] else fileChooser.rootPaths);
+      ++ lib.optional (fileChooser != null) "${rustRuntime}/bin/app-instance-runner"
+      ++ (if fileManager == null then [ ] else fileManager.rootPaths);
     in
     map storeRootPath rootPaths;
   domainBootstrapRoots =
@@ -426,8 +414,7 @@ let
       p = permissions;
       repeatOpen = policy.repeatOpen;
       reuseSandbox = repeatOpen.strategy == "reuse-sandbox";
-      fileManager = fileManagerRuntimes.${entry};
-      fileChooserBackendRuntime = fileChooserRuntimes.${entry};
+      fileManager = entryFileManagerRuntimes.${entry};
       sandboxIdentity = policy.sandboxIdentity;
       fileManagerEnabled = fileManager != null;
       display = p.display or null;
@@ -736,12 +723,12 @@ let
         ]
         ++ lib.optional xdgOpen xdgOpenExecutable
         ++ lib.optional reuseSandbox rustRuntime
+        ++ lib.optional fileChooser rustRuntime
         ++ lib.optional inputMethodEnabled inputMethodMachineId
         ++ lib.optional (gtkInputMethodCache != null) gtkInputMethodCache
         ++ builtins.attrValues drivers
         ++ bootstrapRoots
         ++ (if fileManagerEnabled then fileManager.rootPaths else [ ])
-        ++ (if fileChooserBackendRuntime == null then [ ] else fileChooserBackendRuntime.rootPaths)
         ++ [ (builtins.head argv) ]
         ++ lib.optional (desktopArgv != null) (builtins.head desktopArgv);
       };
@@ -1020,39 +1007,6 @@ let
     }
     // lib.optionalAttrs policies.${entry}.sandboxIdentity.privateStore { inherit (plans.${entry}) bootstrap; }
   ) (lib.filterAttrs (_: fileManager: fileManager != null) fileManagerRuntimes);
-  fileChooserPlans = lib.mapAttrs (
-    entry: backend:
-    let
-      basePlan = plans.${entry};
-      run = basePlan.run;
-      configMount = lib.optional (backend.configDirectory != null) (
-        record "fileChooser" "link" (toString backend.configDirectory) backend.configTarget "ro" "入口专属文件选择器配置"
-      );
-      toolsMount = lib.optional (backend.tools != null) (
-        record "fileChooser" "link" "${backend.tools}/bin" "/run/filechooser-tools" "ro" "入口文件选择器运行工具"
-      );
-      launcherMount = record "fileChooser" "executable" (builtins.head backend.command)
-        "/run/app-bin/${backend.executableName}" "ro" "入口专属文件选择器";
-      chooserPath = "/run/app-bin/${backend.executableName}";
-      environment = run.environment // backend.environment // {
-        PATH = "/run/app-bin:"
-          + lib.optionalString (backend.tools != null) "/run/filechooser-tools:"
-          + (run.environment.PATH or "/usr/bin:/usr/sbin");
-      };
-    in
-    {
-      run = run // {
-        repeatOpen = {
-          strategy = "independent";
-        };
-        instance = null;
-        command = [ chooserPath ];
-        inherit environment;
-        mounts = run.mounts ++ [ launcherMount ] ++ configMount ++ toolsMount;
-      };
-    }
-    // lib.optionalAttrs policies.${entry}.sandboxIdentity.privateStore { inherit (basePlan) bootstrap; }
-  ) (lib.filterAttrs (_: backend: backend != null) fileChooserRuntimes);
   wrapper =
     name: plan:
     let
@@ -1085,10 +1039,6 @@ let
         entry: plan:
         wrapper "${policies.${entry}.launcherName}-file-manager" plan
       ) fileManagerPlans
-      ++ lib.mapAttrsToList (
-        entry: plan:
-        wrapper "${policies.${entry}.launcherName}-file-chooser" plan
-      ) fileChooserPlans
       ++ [ keyFiles ]
       ++ map (
         name:
@@ -1118,9 +1068,6 @@ let
         };
       in
       wrapper "${id}-gui" (plans.app // { run = desktopRun; });
-  fileChooserLaunchers = lib.mapAttrs (
-    entry: plan: wrapper "${policies.${entry}.launcherName}-file-chooser" plan
-  ) fileChooserPlans;
   keyFiles = pkgs.runCommand "${id}-managed-app-keys" { } ''
     mkdir -p "$out/share/managed-apps/${id}"
     ${lib.concatStringsSep "\n" (
@@ -1137,8 +1084,6 @@ in
   inherit
     plans
     fileManagerPlans
-    fileChooserPlans
-    fileChooserLaunchers
     launcher
     desktopLauncher
     ;

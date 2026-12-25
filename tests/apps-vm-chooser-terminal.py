@@ -43,6 +43,7 @@ def run_latency_probe(master, slave, child, path, original):
         raise SystemExit("latency probe did not become ready")
 
     latencies = []
+    screen = bytearray()
     for sequence in range(100):
         sent = time.monotonic_ns()
         payload = f"{sequence} {sent}\n".encode()
@@ -54,6 +55,18 @@ def run_latency_probe(master, slave, child, path, original):
                 time.sleep(0.001)
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
+            try:
+                chunk = os.read(master, 65536)
+                if chunk:
+                    screen.extend(chunk)
+                    if len(screen) > 262144:
+                        del screen[:-131072]
+            except BlockingIOError:
+                pass
+            except OSError as error:
+                if error.errno != 5:
+                    raise
+
             try:
                 lines = open(record_path, encoding="utf-8").read().splitlines()
             except FileNotFoundError:
@@ -77,7 +90,6 @@ def run_latency_probe(master, slave, child, path, original):
     except BlockingIOError:
         raise SystemExit("latency probe input queue remained full")
 
-    screen = bytearray()
     process_status = None
     deadline = time.monotonic() + 15
     while process_status is None:
@@ -126,6 +138,11 @@ def main():
     command = sys.argv[1:]
     if not command:
         raise SystemExit(2)
+    terminal_child = os.path.basename(command[0])
+    if terminal_child != "managed-filechooser-client":
+        raise SystemExit(f"terminal child must be managed-filechooser-client, got {terminal_child}")
+    with open(os.path.join(os.environ.get("HOME", "/tmp"), "apps-vm-terminal-report"), "a", encoding="utf-8") as report:
+        report.write(f"terminal-child={terminal_child}\n")
     path = request_path(command)
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))

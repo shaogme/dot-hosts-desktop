@@ -17,78 +17,6 @@ let
   finalPackage = configBuilder.finalPackage;
   allEtcFiles = configBuilder.etcFiles;
   allHmConfigFiles = configBuilder.hmConfigFiles;
-  fileChooserConfig = import ./config.nix {
-    inherit pkgs lib;
-    cfg = config.desktop.fileManager.yazi;
-    portalOpen = false;
-    terminalKeybinds = false;
-    chooserMode = true;
-  };
-  fileChooserEntryPkg = pkgs.writeShellScriptBin "managed-filechooser" ''
-    [ "$#" = 1 ] || exit 2
-    case "$1" in --managed-filechooser-request=*) ;; *) exit 2 ;; esac
-    exec ${pkgs.python3}/bin/python3 - "''${1#*=}" <<'PY'
-    import base64
-    import json
-    import os
-    import re
-    import subprocess
-    import sys
-
-    token = sys.argv[1]
-    token += "=" * ((4 - len(token) % 4) % 4)
-    request = json.loads(base64.urlsafe_b64decode(token).decode("utf-8"))
-    tty_descriptor = os.open("/dev/tty", os.O_RDONLY | os.O_CLOEXEC)
-    os.dup2(tty_descriptor, 0)
-    if tty_descriptor > 2:
-        os.close(tty_descriptor)
-    mode = request.get("mode")
-    multiple = request.get("multiple")
-    initial_path = request.get("path")
-    result_file = request.get("result")
-    if mode not in ("open", "directory", "save") or not isinstance(multiple, bool):
-        raise SystemExit(2)
-    if (mode == "directory" or mode == "save") and multiple:
-        raise SystemExit(2)
-    expected_prefix = os.path.join(os.environ["HOME"], ".local/state/managed-app-filechooser/")
-    if not isinstance(result_file, str) or not result_file.startswith(expected_prefix):
-        raise SystemExit(2)
-    if re.fullmatch(r"[a-f0-9]{32}", os.path.basename(result_file)) is None:
-        raise SystemExit(2)
-    if not isinstance(initial_path, str) or not initial_path.startswith("/"):
-        initial_path = os.environ["HOME"]
-    if mode == "save" and not os.path.lexists(initial_path):
-        descriptor = os.open(
-            initial_path,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o600,
-        )
-        os.close(descriptor)
-    if mode == "directory":
-        cwd_file = result_file + ".cwd"
-        command = [
-            "${finalPackage}/bin/yazi",
-            f"--chooser-file={result_file}",
-            f"--cwd-file={cwd_file}",
-            initial_path,
-        ]
-    else:
-        cwd_file = None
-        command = ["${finalPackage}/bin/yazi", f"--chooser-file={result_file}", initial_path]
-    status = subprocess.run(command, check=False).returncode
-    if cwd_file is not None:
-        if status == 0 and not os.path.getsize(result_file) and os.path.getsize(cwd_file):
-            with open(cwd_file, "rb") as source, open(result_file, "wb") as destination:
-                destination.write(source.read())
-        try:
-            os.unlink(cwd_file)
-        except FileNotFoundError:
-            pass
-    if status != 0 or not os.path.getsize(result_file):
-        raise SystemExit(status or 1)
-    PY
-  '';
-
   chooserRunner = ''
     run_yazi_chooser() {
       terminal_command="$1"
@@ -521,12 +449,6 @@ in
   config = mkMerge [
     {
       desktop.fileChooser.backends.yazi = mkIf cfg.enable {
-        command = [ "${fileChooserEntryPkg}/bin/managed-filechooser" ];
-        executableName = "managed-filechooser";
-        runtimePackages = cfg.extraPackages ++ cfg.sandbox.extraPackages;
-        configFor = _: fileChooserConfig.configDirectory;
-        configTarget = "/run/filechooser-config/yazi";
-        environment.XDG_CONFIG_HOME = "/run/filechooser-config";
         hostChooser = hostChooserPkg;
         portalChooser = [ "${yaziWrapperPkg}/bin/yazi-wrapper.sh" ];
         capabilities = {
@@ -535,7 +457,6 @@ in
           save = true;
           initialDirectory = true;
         };
-        rootPaths = [ finalPackage fileChooserEntryPkg ];
       };
       desktop.fileManager.backends.yazi = {
         command = [ "${finalPackage}/bin/yazi" ];

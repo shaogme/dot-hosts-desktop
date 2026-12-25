@@ -20,9 +20,10 @@ let
       let
         portalChooser = chooserBackend.portalChooser or null;
         configFile = pkgs.writeText "managed-filechooser-config.json" (builtins.toJSON {
-          version = 1;
+          version = 2;
           registry = cfg.managedEntries;
           fallbackCommand = portalChooser;
+          clientCommand = [ "${rustRuntime}/bin/managed-filechooser-client" ];
           capabilities = {
             multiple = chooserBackend.capabilities.multiple;
             directory = chooserBackend.capabilities.directory;
@@ -47,19 +48,6 @@ in
     backends = mkOption {
       type = types.attrsOf (types.submodule {
         options = {
-          command = mkOption {
-            type = types.addCheck (types.listOf types.str) (argv: argv != [ ] && hasPrefix "/nix/store/" (head argv));
-            description = "Store-backed command started inside each entry sandbox.";
-          };
-          executableName = mkOption {
-            type = types.addCheck types.str (value: builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]*" value != null);
-            description = "Command name exposed inside the entry sandbox.";
-          };
-          runtimePackages = mkOption { type = types.listOf types.package; default = [ ]; };
-          configFor = mkOption { type = types.nullOr (types.functionTo (types.nullOr types.package)); default = null; };
-          configTarget = mkOption { type = types.nullOr (types.addCheck types.str absoluteTarget); default = null; };
-          environment = mkOption { type = types.attrsOf types.str; default = { }; };
-          rootPaths = mkOption { type = types.listOf types.package; default = [ ]; };
           hostChooser = mkOption { type = types.nullOr types.package; default = null; };
           portalChooser = mkOption {
             type = types.nullOr (types.addCheck (types.listOf types.str) (argv: argv != [ ] && hasPrefix "/nix/store/" (head argv)));
@@ -101,10 +89,6 @@ in
     {
       assertion = cfg.backend == null || builtins.hasAttr cfg.backend cfg.backends;
       message = "desktop.fileChooser.backend must reference a registered backend";
-    }
-    {
-      assertion = cfg.backend == null || cfg.backends.${cfg.backend}.configTarget == null || cfg.backends.${cfg.backend}.configFor != null;
-      message = "desktop.fileChooser backend configTarget requires configFor";
     }
   ];
 }

@@ -8,7 +8,7 @@ diff --git a/src/xdp-app-info-host.c b/src/xdp-app-info-host.c
 +#include <string.h>
 +
  #if HAVE_LIBSYSTEMD
-@@ -162,4 +164,50 @@
+@@ -162,4 +164,62 @@
  #endif /* HAVE_LIBSYSTEMD */
 -
 +
@@ -21,6 +21,7 @@ diff --git a/src/xdp-app-info-host.c b/src/xdp-app-info-host.c
 +  g_autofree char *contents = NULL;
 +  g_autofree char *managed_id = NULL;
 +  g_autofree char *managed_entry = NULL;
++  g_autofree char *managed_session = NULL;
 +  gsize length = 0;
 +  gsize offset = 0;
 +
@@ -40,6 +41,8 @@ diff --git a/src/xdp-app-info-host.c b/src/xdp-app-info-host.c
 +        managed_id = g_strndup (value + strlen ("MANAGED_APP_ID="), item_length - strlen ("MANAGED_APP_ID="));
 +      else if (g_str_has_prefix (value, "MANAGED_APP_ENTRY="))
 +        managed_entry = g_strndup (value + strlen ("MANAGED_APP_ENTRY="), item_length - strlen ("MANAGED_APP_ENTRY="));
++      else if (g_str_has_prefix (value, "MANAGED_APP_SESSION_ID="))
++        managed_session = g_strndup (value + strlen ("MANAGED_APP_SESSION_ID="), item_length - strlen ("MANAGED_APP_SESSION_ID="));
 +      offset += item_length + 1;
 +    }
 +
@@ -53,14 +56,23 @@ diff --git a/src/xdp-app-info-host.c b/src/xdp-app-info-host.c
 +    if (!g_ascii_isalnum (*value) && *value != '.' && *value != '_' && *value != '-')
 +      return FALSE;
 +
-+  *app_id_out = g_strdup_printf ("managed-app-filechooser-%s-%s", managed_id, managed_entry);
++  gboolean valid_session = managed_session && strlen (managed_session) == 32;
++  if (valid_session)
++    for (const char *value = managed_session; *value; value++)
++      if (!g_ascii_isdigit (*value) && (*value < 'a' || *value > 'f'))
++        valid_session = FALSE;
++
++  if (valid_session)
++    *app_id_out = g_strdup_printf ("managed-app-filechooser-%s-%s-%s", managed_id, managed_entry, managed_session);
++  else
++    *app_id_out = g_strdup_printf ("managed-app-filechooser-%s-%s", managed_id, managed_entry);
 +  return TRUE;
 +}
 +#endif
 +
  static gboolean
  get_app_from_pid (pid_t      pid,
-@@ -173,6 +221,9 @@
+@@ -173,6 +233,9 @@
    g_autoptr(GDesktopAppInfo) desktop_app_info = NULL;
    int res;
 -

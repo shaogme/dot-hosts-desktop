@@ -51,6 +51,12 @@ pub struct InstanceDescriptors {
 }
 
 #[derive(Debug)]
+pub struct FileChooserDescriptors {
+    pub directory: OwnedFd,
+    pub session_id: String,
+}
+
+#[derive(Debug)]
 pub struct BubblewrapRequest {
     pub phase: PhasePlan,
     pub command: Vec<OsString>,
@@ -63,6 +69,7 @@ pub struct BubblewrapRequest {
     pub proxy_socket: Option<String>,
     pub imports: Vec<ImportedDescriptor>,
     pub instance: Option<InstanceDescriptors>,
+    pub file_chooser: Option<FileChooserDescriptors>,
     pub grants: ResolvedGrantSet,
 }
 
@@ -79,6 +86,7 @@ pub struct ProxySettings {
     pub bus_proxy: BusProxyPlan,
     pub managed_app_id: String,
     pub managed_app_entry: String,
+    pub managed_app_session_id: Option<String>,
     pub timeout_millis: u64,
 }
 

@@ -639,7 +639,8 @@ mod tests {
 
     fn entry() -> ManagedEntry {
         ManagedEntry {
-            launcher: "/nix/store/demo/bin/launcher".to_owned(),
+            app_id: "demo".to_owned(),
+            entry: "app".to_owned(),
             domain: "demo".to_owned(),
             home: "/home/app".to_owned(),
             grants: vec![Grant {

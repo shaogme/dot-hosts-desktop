@@ -14,7 +14,9 @@ pub(super) struct Grant {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct ManagedEntry {
-    pub(super) launcher: String,
+    #[serde(rename = "appId")]
+    pub(super) app_id: String,
+    pub(super) entry: String,
     pub(super) domain: String,
     pub(super) home: String,
     pub(super) grants: Vec<Grant>,
@@ -35,6 +37,8 @@ pub(super) struct DispatcherConfig {
     pub(super) version: u32,
     pub(super) registry: BTreeMap<String, ManagedEntry>,
     pub(super) fallback_command: Option<Vec<String>>,
+    #[serde(rename = "clientCommand")]
+    pub(super) client_command: Vec<String>,
     pub(super) capabilities: Capabilities,
 }
 
@@ -73,9 +77,14 @@ pub(super) struct PortalArguments {
 
 pub(super) type RequestPath = String;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct ChooserRequest {
-    pub(super) mode: &'static str,
+    pub(super) app_id: String,
+    pub(super) entry: String,
+    pub(super) session_id: String,
+    pub(super) request_id: String,
+    pub(super) mode: String,
     pub(super) multiple: bool,
     pub(super) path: String,
     pub(super) result: RequestPath,

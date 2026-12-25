@@ -1,14 +1,21 @@
-use crate::{RunnerArguments, RunnerTiming};
+use crate::{file_chooser::FileChooserRunner, RunnerArguments, RunnerTiming};
 use app_instance_protocol::{
     types::{Acknowledgement, BridgeMessage},
-    BridgeFrameReader, FrameCodec, InstanceTransport, LocalSocket, ProtocolError, TransportError,
+    BridgeFrameReader, FileChooserTransport, FrameCodec, InstanceTransport, LocalListener,
+    LocalSocket, ProtocolError, TransportError,
 };
-use rustix::process::setsid;
+use app_safe_fs::FsRoot;
+use rustix::process::{getuid, setsid};
 use std::{
+    env,
     io::Error,
     os::unix::process::CommandExt,
     process::{Child, Command, ExitStatus, Stdio},
-    thread::sleep,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    thread::{self, sleep, JoinHandle},
     time::{Duration, Instant},
 };
 use thiserror::Error;
@@ -38,13 +45,24 @@ impl Runner {
         if arguments.command.is_empty() || arguments.command[0].as_os_str().is_empty() {
             return Err(RunnerError::EmptyCommand);
         }
-        let mut bridge = LocalSocket::connect(&arguments.bridge_socket_path)
+        let mut bridge = arguments
+            .bridge_socket_path
+            .as_deref()
+            .map(LocalSocket::connect)
+            .transpose()
             .map_err(|error| RunnerError::Socket(error.to_string()))?;
-        info!(message = "instance bridge connected");
-        LocalSocket::set_read_timeout(&bridge, timing.request_poll_interval)
-            .map_err(|error| RunnerError::Socket(error.to_string()))?;
-        LocalSocket::set_write_timeout(&bridge, Duration::from_secs(100))
-            .map_err(|error| RunnerError::Socket(error.to_string()))?;
+        if let Some(bridge) = bridge.as_ref() {
+            info!(message = "instance bridge connected");
+            LocalSocket::set_read_timeout(bridge, timing.request_poll_interval)
+                .map_err(|error| RunnerError::Socket(error.to_string()))?;
+            LocalSocket::set_write_timeout(bridge, Duration::from_secs(100))
+                .map_err(|error| RunnerError::Socket(error.to_string()))?;
+        }
+        let chooser_listener = Self::chooser_listener(&arguments)?;
+        let chooser_session_id = arguments.chooser_session_id.clone();
+        let chooser_roots = arguments.chooser_roots.clone();
+        let active_choosers = Arc::new(AtomicUsize::new(0));
+        let mut chooser_workers: Vec<JoinHandle<()>> = Vec::new();
         let mut application = Self::spawn_primary(&arguments)?;
         info!(
             process_id = application.id(),
@@ -54,24 +72,14 @@ impl Runner {
         let mut application_status = None;
         let ready_at = Instant::now() + timing.startup_grace_period;
         let mut frame_reader = BridgeFrameReader::default();
-        let mut bridge_open = true;
+        let mut bridge_open = bridge.is_some();
         loop {
             if application_status.is_none() {
                 application_status = application.try_wait().map_err(Self::process_error)?;
             }
             Self::reap_forwarded(&mut forwarded)?;
-            if forwarded.is_empty() {
-                if let Some(status) = application_status {
-                    info!(
-                        process_id = application.id(),
-                        exit_code = status.code(),
-                        message = "primary application exited"
-                    );
-                    return Ok(status);
-                }
-            }
             if bridge_open && (application_status.is_some() || Instant::now() >= ready_at) {
-                match frame_reader.try_receive(&mut bridge) {
+                match frame_reader.try_receive(bridge.as_mut().expect("open bridge")) {
                     Ok(Some(message)) => {
                         let response = Self::spawn_forwarded(message, &mut forwarded);
                         let acknowledgement = if response.is_ok() {
@@ -84,7 +92,10 @@ impl Runner {
                             warn!(message = "forwarded request rejected");
                             Acknowledgement::Rejected
                         };
-                        let _ = InstanceTransport::send_acknowledgement(&bridge, acknowledgement);
+                        let _ = InstanceTransport::send_acknowledgement(
+                            bridge.as_ref().expect("open bridge"),
+                            acknowledgement,
+                        );
                     }
                     Ok(None) => {}
                     Err(TransportError::Protocol(
@@ -93,7 +104,7 @@ impl Runner {
                     | Err(TransportError::Closed) => {
                         warn!(message = "instance bridge closed");
                         let _ = InstanceTransport::send_acknowledgement(
-                            &bridge,
+                            bridge.as_ref().expect("open bridge"),
                             Acknowledgement::Rejected,
                         );
                         bridge_open = false;
@@ -101,7 +112,7 @@ impl Runner {
                     Err(TransportError::Protocol(_)) => {
                         warn!(message = "instance request protocol rejected");
                         let _ = InstanceTransport::send_acknowledgement(
-                            &bridge,
+                            bridge.as_ref().expect("open bridge"),
                             Acknowledgement::Rejected,
                         );
                     }
@@ -110,15 +121,89 @@ impl Runner {
                     | Err(TransportError::UnsupportedAncillaryMessage) => {
                         warn!(message = "instance bridge transport failed");
                         let _ = InstanceTransport::send_acknowledgement(
-                            &bridge,
+                            bridge.as_ref().expect("open bridge"),
                             Acknowledgement::Rejected,
                         );
                         bridge_open = false;
                     }
                 }
             }
+            if application_status.is_none() {
+                if let Some(listener) = &chooser_listener {
+                    if let Some(connection) = listener
+                        .accept()
+                        .map_err(|error| RunnerError::Socket(error.to_string()))?
+                    {
+                        if active_choosers.load(Ordering::Acquire) >= 16 {
+                            let _ = FileChooserTransport::send_terminal(&connection, None);
+                        } else {
+                            active_choosers.fetch_add(1, Ordering::AcqRel);
+                            let active = Arc::clone(&active_choosers);
+                            let session_id = chooser_session_id
+                                .clone()
+                                .expect("listener requires a chooser session");
+                            let roots = chooser_roots.clone();
+                            chooser_workers.push(thread::spawn(move || {
+                                if let Err(error) =
+                                    FileChooserRunner::serve(connection, &session_id, &roots)
+                                {
+                                    warn!(
+                                        error = %error,
+                                        message = "active FileChooser request failed"
+                                    );
+                                }
+                                active.fetch_sub(1, Ordering::AcqRel);
+                            }));
+                        }
+                    }
+                }
+            }
+            chooser_workers.retain(|worker| !worker.is_finished());
+            if let Some(status) = application_status
+                .filter(|_| forwarded.is_empty() && active_choosers.load(Ordering::Acquire) == 0)
+            {
+                info!(
+                    process_id = application.id(),
+                    exit_code = status.code(),
+                    message = "primary application exited"
+                );
+                for worker in chooser_workers {
+                    let _ = worker.join();
+                }
+                return Ok(status);
+            }
             sleep(timing.child_wait_interval);
         }
+    }
+
+    fn chooser_listener(arguments: &RunnerArguments) -> Result<Option<LocalListener>, RunnerError> {
+        let Some(socket_path) = &arguments.chooser_socket_path else {
+            return Ok(None);
+        };
+        let session_id = arguments
+            .chooser_session_id
+            .as_ref()
+            .ok_or_else(|| RunnerError::Socket("FileChooser session ID is missing".to_owned()))?;
+        let active_session = env::var("MANAGED_APP_SESSION_ID")
+            .map_err(|_| RunnerError::Socket("active FileChooser session is missing".to_owned()))?;
+        if session_id != &active_session || arguments.chooser_roots.is_empty() {
+            return Err(RunnerError::Socket(
+                "FileChooser session does not match the sandbox environment".to_owned(),
+            ));
+        }
+        let (directory_path, name) = socket_path
+            .rsplit_once('/')
+            .ok_or_else(|| RunnerError::Socket("invalid FileChooser endpoint path".to_owned()))?;
+        let directory = FsRoot::open_absolute(directory_path, Some(getuid().as_raw()))
+            .map_err(|error| RunnerError::Socket(error.to_string()))?;
+        let listener = LocalListener::bind_at(
+            directory.descriptor(),
+            directory_path,
+            name,
+            getuid().as_raw(),
+        )
+        .map_err(|error| RunnerError::Socket(error.to_string()))?;
+        Ok(Some(listener))
     }
 
     fn spawn_primary(arguments: &RunnerArguments) -> Result<Child, RunnerError> {
@@ -273,7 +358,10 @@ mod tests {
         });
         let status = Runner::serve(
             RunnerArguments {
-                bridge_socket_path: socket_path,
+                bridge_socket_path: Some(socket_path),
+                chooser_session_id: None,
+                chooser_socket_path: None,
+                chooser_roots: Vec::new(),
                 command: vec!["sh".into(), "-c".into()],
                 initial_arguments: vec!["sleep 0.1; exit 7".into()],
             },
@@ -308,7 +396,10 @@ mod tests {
         });
         let status: ExitStatus = Runner::serve(
             RunnerArguments {
-                bridge_socket_path: socket_path,
+                bridge_socket_path: Some(socket_path),
+                chooser_session_id: None,
+                chooser_socket_path: None,
+                chooser_roots: Vec::new(),
                 command: vec!["sh".into(), "-c".into()],
                 initial_arguments: vec!["exit 9".into()],
             },

@@ -6,8 +6,10 @@ edition.workspace = true
 [dependencies]
 app-instance-protocol.workspace = true
 app-logging.workspace = true
+app-safe-fs.workspace = true
 
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["event", "fs", "net", "process", "pty", "termios"] }
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

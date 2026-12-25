@@ -1,3 +1,4 @@
+mod file_chooser;
 mod serve;
 
 pub use serve::{Runner, RunnerError};
@@ -10,7 +11,10 @@ use std::{
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunnerArguments {
-    pub bridge_socket_path: String,
+    pub bridge_socket_path: Option<String>,
+    pub chooser_session_id: Option<String>,
+    pub chooser_socket_path: Option<String>,
+    pub chooser_roots: Vec<String>,
     pub command: Vec<OsString>,
     pub initial_arguments: Vec<OsString>,
 }

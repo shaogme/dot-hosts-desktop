@@ -1,6 +1,7 @@
 import asyncio
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -148,6 +149,11 @@ async def main():
                 app_id = "managed-app-filechooser-" + caller_variables.get("MANAGED_APP_ID", "")
                 app_entry = caller_variables.get("MANAGED_APP_ENTRY", "")
                 app_id += "-" + app_entry
+                session_id = caller_variables.get("MANAGED_APP_SESSION_ID", "")
+                with open(log_path + ".filechooser", "a", encoding="utf-8") as log:
+                    log.write(f"CALLER pid={caller_pid} session_present={bool(session_id)}\n")
+                if re.fullmatch(r"[0-9a-f]{32}", session_id):
+                    app_id += "-" + session_id
                 output_path = Path(runtime) / f"filechooser-output-{current_request}"
                 descriptor = os.open(output_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 os.close(descriptor)
@@ -166,6 +172,8 @@ async def main():
                     "keys": "/home/app/yazi-keys",
                     "mouse": "/home/app/yazi-mouse",
                     "yazi-cancel": "/home/app/yazi-cancel",
+                    "latency-under-cap": "/home/app/filechooser-latency-under-cap",
+                    "latency-at-cap": "/home/app/filechooser-latency-at-cap",
                 }.get(title, "/home/app")
                 command = [dispatcher, *flags, initial_path, str(output_path), "0", app_id]
                 result = subprocess.run(command, env=environment, check=False)

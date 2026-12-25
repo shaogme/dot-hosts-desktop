@@ -116,7 +116,7 @@
 
 图形 `app` 入口默认还选择独立的 `fileChooser = "desktop"` 能力。它允许精确 Portal 对象上的 `Properties.Get`（供客户端读取 FileChooser 版本；代理无法按请求参数限制属性名）、FileChooser `OpenFile` / `SaveFile`、Request `Close` 和发往当前应用的单播 Request `Response`，并把当前用户的 `${XDG_RUNTIME_DIR}/doc` 以读写方式挂入沙箱；实际文件访问仍由 Document Portal 按文档授权。Settings Portal 与 FileChooser 的 D-Bus 方法仍各自受自己的能力控制。GTK/GIO 会收到 `GTK_USE_PORTAL=1` 和 `GIO_USE_PORTALS=1`；这不会强制 Qt、Electron 或应用自带对话框改用 Portal。关闭某个入口的 `fileManager` 不会改变 `fileChooser`。
 
-托管 FileChooser 使用 `desktop.fileChooser.backend` 选中的通用后端。每个开启 FileChooser 权限的入口都有独立 Bubblewrap chooser 计划，沿用该入口的私有 HOME、授权、状态域和显示权限。宿主 Rust dispatcher 从 Nix 生成的版本化 JSON 注册表中按 Portal 应用与入口身份启动对应计划，并只接受入口 HOME 或显式 grants 内符合读写模式的结果；未知托管身份、越界路径、符号链接路径、替换过的结果文件及不支持的结果数量会被拒绝。交互终端总是通过专用 PTY 启动入口 chooser launcher；关闭文件日志不会关闭 PTY，也不会改变 chooser 权限或结果校验。`initialDirectory` capability 关闭时，chooser 起始路径回退到入口 HOME；非托管桌面应用使用 backend 的完整 `portalChooser` argv 作为系统 Portal fallback。`--app-import` 和 `--app-export` 则继续通过后端声明的宿主 chooser 运行，不进入入口 chooser 计划。
+托管 FileChooser 使用 `desktop.fileChooser.backend` 选中的能力策略和该入口的 Yazi 文件管理器运行时。FileChooser 开启时，即使入口将 `fileManager` 设为 `null`，主应用计划也会挂载 `/run/app-bin/yazi`、`/run/yazi` 和 Yazi 工具；普通目录打开和 chooser 使用相同的 Yazi 包与配置。app-launcher 为每个活动沙箱创建随机 session ID 和私有 IPC 目录，Portal dispatcher 从调用方进程环境取得 session ID，并将请求转给该活动沙箱中的 runner。宿主终端 child 只运行 `managed-filechooser-client`，Yazi 在原 namespace 中通过 PTY 与它通信；chooser 请求不会另建 Bubblewrap。dispatcher 仍只接受入口 HOME 或显式 grants 内符合读写模式的结果，未知或过期 session、越界路径、符号链接路径、替换过的结果文件及不支持的结果数量会被拒绝。`initialDirectory` capability 关闭时，chooser 起始路径回退到入口 HOME；非托管桌面应用使用 backend 的完整 `portalChooser` argv 作为系统 Portal fallback。`--app-import` 和 `--app-export` 继续通过后端声明的宿主 chooser 运行，不进入活动应用沙箱。
 
 ### 托管应用输出日志
 
@@ -287,7 +287,7 @@ desktop.apps.firefox.entries.app.fileManager = lib.mkForce null;
 
 启动器的 `app-host-chooser` 是后端声明的宿主命令。`--app-import` 固定为单文件模式；`--app-export` 使用文件选择、目录选择和终端确认。宿主传输 chooser 不依赖入口内的文件管理器命令，也不跟随入口的 `fileManager` 设置。
 
-文件管理器后端自己的配置选项、配置内容和运行依赖由对应的 `modules/fileManager` 模块说明。设为 `null` 的入口不会生成文件管理器包装器、专用启动计划、默认 MIME 关联、闭包根、PATH 项或挂载。
+文件管理器后端自己的配置选项、配置内容和运行依赖由对应的 `modules/fileManager` 模块说明。设为 `null` 的入口不会生成普通文件管理器包装器或默认 MIME 关联；若该入口启用了 FileChooser，Yazi 运行时仍会并入主应用计划供 Portal 请求使用。
 
 ## 应用打包结构
 

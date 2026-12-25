@@ -248,7 +248,7 @@ let
         ;
       fhsBase = effectiveFhsBase;
       qtMajor = _expectedQtMajor;
-      inherit (managed) plans fileManagerPlans fileChooserPlans fileChooserLaunchers desktopLauncher;
+      inherit (managed) plans fileManagerPlans desktopLauncher;
       windowRules = lib.unique windowRules;
     };
 

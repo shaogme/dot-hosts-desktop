@@ -2,10 +2,24 @@ use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 pub const MAX_FRAME_SIZE: usize = 1024 * 1024;
 pub const MAX_IMPORT_DESCRIPTORS: usize = 32;
 pub const OUTPUT_DESCRIPTORS: usize = 2;
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileChooserInvocation {
+    pub version: u16,
+    pub app_id: String,
+    pub entry: String,
+    pub session_id: String,
+    pub request_id: String,
+    pub mode: String,
+    pub multiple: bool,
+    pub path: String,
+    pub result: String,
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

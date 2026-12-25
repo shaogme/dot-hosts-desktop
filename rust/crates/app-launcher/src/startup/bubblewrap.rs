@@ -3,10 +3,10 @@ use crate::{
     logging::{LogWriter, OutputRelay, TerminalRelay},
     types::{AccountContext, WrapperPaths},
 };
-use app_plan::{Nullable, PhasePlan};
+use app_plan::{MountKind, Nullable, PhasePlan};
 use app_sandbox::{
-    BubblewrapArgs, BubblewrapBuilder, BubblewrapRequest, BusProxy, ImportedDescriptor,
-    InstanceDescriptors, ProxySettings, SessionMode,
+    BubblewrapArgs, BubblewrapBuilder, BubblewrapRequest, BusProxy, FileChooserDescriptors,
+    ImportedDescriptor, InstanceDescriptors, ProxySettings, SessionMode,
 };
 use rustix::{
     fd::{AsRawFd, BorrowedFd},
@@ -15,10 +15,12 @@ use rustix::{
     process::{ioctl_tiocsctty, setsid},
 };
 use std::{
+    env::current_exe,
     ffi::OsString,
     io::{Error, ErrorKind, Result},
     mem::MaybeUninit,
     os::unix::process::CommandExt,
+    path::Path,
     process::{Command, Stdio},
     str::from_utf8,
     sync::Arc,
@@ -29,6 +31,7 @@ struct InvocationParts {
     arguments: Vec<OsString>,
     imports: Vec<ImportedDescriptor>,
     instance: Option<InstanceDescriptors>,
+    file_chooser: Option<FileChooserDescriptors>,
 }
 
 pub(super) struct Bubblewrap;
@@ -38,6 +41,7 @@ impl Bubblewrap {
         paths: &WrapperPaths,
         account: &AccountContext,
         phase: &PhasePlan,
+        managed_app_session_id: Option<&str>,
     ) -> Result<Option<BusProxy>> {
         let Nullable::Value(bus_proxy) = &phase.bus_proxy else {
             return Ok(None);
@@ -48,6 +52,7 @@ impl Bubblewrap {
                 bus_proxy: bus_proxy.clone(),
                 managed_app_id: phase.id.clone(),
                 managed_app_entry: phase.entry.clone(),
+                managed_app_session_id: managed_app_session_id.map(str::to_owned),
                 timeout_millis: 10_000,
             },
             &account.runtime_directory,
@@ -63,32 +68,76 @@ impl Bubblewrap {
             prepared,
             manager,
             proxy,
+            file_chooser,
             grants,
         } = context;
-        let invocation = if let Some(manager) = manager {
-            let instance = match &phase.instance {
-                Nullable::Value(instance) => instance,
-                Nullable::Null(()) => {
-                    return Err(Error::new(
-                        ErrorKind::InvalidData,
-                        "instance runner is missing",
-                    ))
-                }
+        let invocation = if manager.is_some() || file_chooser.is_some() {
+            let runner = match &phase.instance {
+                Nullable::Value(instance) => instance.runner.clone(),
+                Nullable::Null(()) => Self::sibling_runner_path()?,
             };
-            let bridge_path = format!("{}/app-control.sock", account.runtime_directory);
-            let mut arguments = vec![OsString::from(&bridge_path), OsString::from("--")];
+            let mut arguments = Vec::new();
+            let instance_descriptors = if let Some(manager) = manager {
+                let bridge_path = format!("{}/app-control.sock", account.runtime_directory);
+                arguments.extend([OsString::from("--bridge"), OsString::from(bridge_path)]);
+                Some(InstanceDescriptors {
+                    bridge: dup(manager.bridge_descriptor())?,
+                    inbox: manager.inbox_descriptor().map(dup).transpose()?,
+                    runtime_directory: account.runtime_directory.clone(),
+                })
+            } else {
+                None
+            };
+            let chooser_descriptors = file_chooser
+                .map(|session| {
+                    arguments.extend([
+                        OsString::from("--chooser-session"),
+                        OsString::from(session.session_id()),
+                        OsString::from("--chooser-socket"),
+                        OsString::from("/run/app-filechooser/endpoint.sock"),
+                    ]);
+                    let mut roots = vec![phase.environment["HOME"].clone()];
+                    roots.extend(
+                        phase
+                            .mounts
+                            .iter()
+                            .filter(|mount| mount.kind == MountKind::Grant)
+                            .map(|mount| mount.target.clone()),
+                    );
+                    roots.sort();
+                    roots.dedup();
+                    for root in roots {
+                        arguments.extend([OsString::from("--chooser-root"), OsString::from(root)]);
+                    }
+                    Ok::<FileChooserDescriptors, Error>(FileChooserDescriptors {
+                        directory: dup(session.directory())?,
+                        session_id: session.session_id().to_owned(),
+                    })
+                })
+                .transpose()?;
+            arguments.push(OsString::from("--"));
             arguments.extend(phase.command.iter().map(OsString::from));
             arguments.extend(prepared.arguments);
-            let descriptors = InstanceDescriptors {
-                bridge: dup(manager.bridge_descriptor())?,
-                inbox: manager.inbox_descriptor().map(dup).transpose()?,
-                runtime_directory: account.runtime_directory.clone(),
+            let imports = if manager.is_some() {
+                Vec::new()
+            } else {
+                prepared
+                    .imports
+                    .into_iter()
+                    .map(|import| {
+                        Ok(ImportedDescriptor {
+                            descriptor: dup(import.descriptor())?,
+                            target_path: import.file().target_path.clone(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?
             };
             InvocationParts {
-                command: vec![OsString::from(&instance.runner)],
+                command: vec![OsString::from(runner)],
                 arguments,
-                imports: Vec::new(),
-                instance: Some(descriptors),
+                imports,
+                instance: instance_descriptors,
+                file_chooser: chooser_descriptors,
             }
         } else {
             let imports = prepared
@@ -106,6 +155,7 @@ impl Bubblewrap {
                 arguments: prepared.arguments,
                 imports,
                 instance: None,
+                file_chooser: None,
             }
         };
         Ok(BubblewrapRequest {
@@ -120,8 +170,27 @@ impl Bubblewrap {
             proxy_socket: proxy.map(|running| running.socket_path().to_owned()),
             imports: invocation.imports,
             instance: invocation.instance,
+            file_chooser: invocation.file_chooser,
             grants,
         })
+    }
+
+    fn sibling_runner_path() -> Result<String> {
+        let executable = current_exe()?;
+        let parent = executable.parent().ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidData,
+                "app-launcher has no runtime directory",
+            )
+        })?;
+        let runner = parent.join("app-instance-runner");
+        if !Path::new(&runner).is_absolute() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "app-instance-runner path is not absolute",
+            ));
+        }
+        Ok(runner.to_string_lossy().into_owned())
     }
 
     pub(super) fn spawn_bubblewrap(
@@ -255,7 +324,7 @@ mod tests {
             runtime_directory: "/missing/runtime".to_owned(),
         };
 
-        assert!(Bubblewrap::start_proxy(&paths, &account, &phase)
+        assert!(Bubblewrap::start_proxy(&paths, &account, &phase, None)
             .expect("proxy absence is allowed")
             .is_none());
     }

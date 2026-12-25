@@ -21,8 +21,10 @@ flowchart TD
     H --> P
     R[app-instance-runner] --> IP
     X[xdg-open-portal] -. 桌面 OpenURI / OpenFile .-> D[Desktop Portal]
-    C[managed-filechooser] -. FileChooser .-> D
-    C --> M[managed entry launcher]
+    C[managed-filechooser dispatcher] -. FileChooser .-> D
+    C --> Q[managed-filechooser-client]
+    Q --> R[app-instance-runner in active sandbox]
+    R --> Y[Yazi PTY]
     S --> B[bubblewrap]
 ```
 
@@ -39,11 +41,11 @@ flowchart TD
 | [`qq-clipboard-bridge`](crates/qq-clipboard-bridge) | `cdylib` + 库 | 通过 Xlib selection hooks 和 Wayland data-control 在 QQ 的 XWayland clipboard 调用与 Wayland 剪贴板之间传递受限大小的数据。 |
 | [`app-instance-protocol`](crates/app-instance-protocol) | 库 | 定义单实例请求与 runner bridge 协议、长度前缀帧、Unix socket 和文件描述符传递。 |
 | [`app-instance-host`](crates/app-instance-host) | 库 | 管理每用户实例目录、锁、请求/bridge socket、请求校验、导入 inbox 和运行期间的 Nix GC roots；将获准的请求转发给 runner。 |
-| [`app-instance-runner`](crates/app-instance-runner) | 库 + 二进制 | 在沙箱内启动主应用，接收并启动转发命令，回收子进程，并在主应用和转发进程结束后返回主应用状态。 |
+| [`app-instance-runner`](crates/app-instance-runner) | 库 + 二进制 | 在沙箱内启动主应用，接收并启动转发命令，以及在 FileChooser 请求时于活动 namespace 中启动 Yazi PTY；回收子进程，并在应用及请求结束后返回主应用状态。 |
 | [`app-sandbox`](crates/app-sandbox) | 库 | 将阶段计划和已打开的描述符转换成 bubblewrap 参数；准备隔离命名空间、环境、挂载、设备、生成文件及可选 seccomp filter。 |
 | [`app-launcher`](crates/app-launcher) | 库 + 二进制 | 宿主侧总入口：协调计划、用户目录、路由组、transfer、重复打开策略、bootstrap、D-Bus proxy 和 bubblewrap 生命周期。 |
 | [`xdg-open-portal`](crates/xdg-open-portal) | 库 + 二进制 | 将非文件 URI 交给桌面 `OpenURI` Portal；可将本地常规文件或目录交给入口内的默认处理器，未配置处理器时再使用 `OpenFile` Portal。 |
-| [`managed-filechooser`](crates/managed-filechooser) | 二进制 | 校验 Portal FileChooser 参数和版本化配置，按托管应用身份启动入口内 chooser，验证结果文件与授权路径，并把非托管桌面应用转交给配置的 fallback argv。 |
+| [`managed-filechooser`](crates/managed-filechooser) | 二进制 | dispatcher 校验 Portal 参数和版本化注册表，按 app/entry/session 路由活动沙箱并验证授权结果；client 连接 runner、转发 PTY 输入/输出、尺寸和终止信号。非托管桌面应用仍转交给 fallback argv。 |
 
 主要依赖方向如下：`app-launcher` 组合多个库并以既有安全日志 writer 提供事件 sink；各库只通过 tracing 产生事件，不初始化 subscriber。`app-sandbox`、`app-instance-host` 和 `app-transfer` 复用 `app-safe-fs` / `app-plan`；runner 依赖协议库和共享日志 crate。`xdg-open-portal` 使用共享日志 crate、serde 与 zbus。托管 D-Bus 代理由 `modules/apps/lib/xdg-dbus-proxy.nix` 从共享 npins 固定的 shaogme 源码构建。
 
@@ -75,9 +77,9 @@ app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --chooser CHOOSER 
 
 `app-host-chooser --mode file|directory --initial-path ABSOLUTE-PATH --result-file ABSOLUTE-PATH` 是启动器使用的宿主接口。正常结果必须是一条绝对 UTF-8 路径；取消写入空结果，多条结果和格式错误会被拒绝。Yazi 结果通过私有临时文件返回，不经过 stdout。确认接口为 `app-host-chooser --confirm-export --source ABSOLUTE-PATH --destination ABSOLUTE-PATH`。
 
-Portal FileChooser 使用单独的宿主 dispatcher。Portal 后端传入调用者身份、打开/保存/目录/多选参数和结果文件；dispatcher 只从 Nix 生成的托管入口注册表选择入口内 launcher。该 launcher 以独立 Bubblewrap 计划复用入口授权与 HOME，dispatcher 会拒绝越界路径、符号链接路径、只读 grant 上的保存请求以及不符合选择数量的结果。`--app-import` 和 `--app-export` 继续使用上面的宿主 transfer chooser，不调用 Portal FileChooser launcher。此桥接不改变 app-plan schema。
+Portal FileChooser 使用宿主 dispatcher 和一条活动沙箱 IPC 通道。app-launcher 为每个包含 FileChooser 的运行实例创建 0700 会话目录和随机 128 位 session ID，将目录以可写 FD bind 到 `/run/app-filechooser`，并在应用环境设置 `MANAGED_APP_SESSION_ID`。termfilechooser 的 identity patch 从调用方 PID environ 读取该 ID；dispatcher 只从 Nix 注册表中的 app/entry 和该 session ID 推导 endpoint，缺少 session 或 endpoint 时 fail closed。终端 child 是 `managed-filechooser-client`，它把 PTY descriptor 通过 Unix socket SCM_RIGHTS 交给宿主并转发终端 I/O；`app-instance-runner` 在已存在的 Bubblewrap namespace 中启动 `/run/app-bin/yazi`。Yazi 使用主应用计划中的 `/run/yazi` 配置和原 HOME/grants。dispatcher 会拒绝越界路径、符号链接、只读 grant 上的保存、替换过的结果文件及不符合选择数量的结果。`--app-import` 和 `--app-export` 继续使用宿主 transfer chooser，不调用 Portal FileChooser IPC。
 
-dispatcher 的 CLI 为 `managed-filechooser-dispatcher --config CONFIG.json -- PORTAL-ARG-1 ... PORTAL-ARG-7 [TERMCMD-ARG ...]`。前七项是 portal 请求字段；termfilechooser 追加的 `TERMCMD` 命令词不会参与请求解析，非托管 fallback 仍收到原始参数。Nix 生成的 JSON 配置使用版本 `1`，serde 结构拒绝未知字段；`portalChooser` 完整 argv 作为非托管应用 fallback。`TERMCMD` 以 shell words 拆分后通过 `Command` 启动，不经过 shell。状态目录逐段使用 no-follow directory FD 打开；请求结果文件限制为 1 MiB，验证创建时的 device/inode、owner、link count 和权限。返回路径通过目录 FD 相对打开，拒绝符号链接并检查文件类型与 SaveFile 写权限。
+dispatcher 的 CLI 为 `managed-filechooser-dispatcher --config CONFIG.json -- PORTAL-ARG-1 ... PORTAL-ARG-7 [TERMCMD-ARG ...]`。前七项是 portal 请求字段；termfilechooser 追加的 `TERMCMD` 命令词不会参与请求解析，非托管 fallback 仍收到原始参数。Nix 生成的 JSON 配置使用版本 `2`，serde 结构拒绝未知字段；配置包括 client argv 和非托管 fallback。`TERMCMD` 以 shell words 拆分后通过 `Command` 启动，不经过 shell。状态目录逐段使用 no-follow directory FD 打开；请求结果文件限制为 1 MiB，验证创建时的 device/inode、owner、link count 和权限。返回路径通过目录 FD 相对打开，拒绝符号链接并检查文件类型与 SaveFile 写权限。instance protocol 当前为版本 `3`，旧版本明确拒绝。
 
 ### `app-instance-runner`
 

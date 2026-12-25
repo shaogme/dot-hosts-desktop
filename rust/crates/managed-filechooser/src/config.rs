@@ -29,7 +29,7 @@ impl ConfigLoader {
     }
 
     fn validate(config: &DispatcherConfig) -> Result<()> {
-        if config.version != 1 {
+        if config.version != 2 {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "unsupported configuration version",
@@ -38,11 +38,18 @@ impl ConfigLoader {
         if let Some(command) = &config.fallback_command {
             Self::validate_command(command, "fallback command")?;
         }
+        Self::validate_command(&config.client_command, "client command")?;
         for (app_id, entry) in &config.registry {
             if !app_id.starts_with("managed-app-filechooser-") || app_id.contains('\0') {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
                     "registry contains an invalid managed app id",
+                ));
+            }
+            if app_id != &format!("managed-app-filechooser-{}-{}", entry.app_id, entry.entry) {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "registry app identity does not match its entry",
                 ));
             }
             Self::validate_entry(entry)?;
@@ -51,7 +58,8 @@ impl ConfigLoader {
     }
 
     fn validate_entry(entry: &ManagedEntry) -> Result<()> {
-        Self::validate_absolute(&entry.launcher, "launcher", false)?;
+        Self::validate_component(&entry.app_id, "application ID")?;
+        Self::validate_component(&entry.entry, "entry")?;
         Self::validate_absolute(&entry.home, "entry HOME", true)?;
         Self::validate_component(&entry.domain, "domain")?;
         let mut mappings = BTreeMap::new();
@@ -169,10 +177,11 @@ mod tests {
 
     fn config_json() -> Value {
         json!({
-            "version": 1,
+            "version": 2,
             "registry": {
                 "managed-app-filechooser-demo-app": {
-                    "launcher": "/nix/store/demo/bin/launcher",
+                    "appId": "demo",
+                    "entry": "app",
                     "domain": "demo",
                     "home": "/home/app",
                     "grants": [{
@@ -185,6 +194,7 @@ mod tests {
                 }
             },
             "fallbackCommand": ["/nix/store/demo/bin/fallback", "--fixed"],
+            "clientCommand": ["/nix/store/demo/bin/managed-filechooser-client"],
             "capabilities": {
                 "multiple": true,
                 "directory": true,
@@ -195,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_version_one_and_complete_commands() {
+    fn accepts_version_two_and_complete_commands() {
         let contents = to_vec(&config_json()).expect("valid test JSON");
         assert!(ConfigLoader::parse(&contents).is_ok());
     }
@@ -213,7 +223,7 @@ mod tests {
         );
 
         let mut value = config_json();
-        value["version"] = json!(2);
+        value["version"] = json!(1);
         let contents = to_vec(&value).expect("valid test JSON");
         assert_eq!(
             ConfigLoader::parse(&contents)

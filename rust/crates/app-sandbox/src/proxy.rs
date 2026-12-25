@@ -56,6 +56,9 @@ impl BusProxy {
             .env("MANAGED_APP_ID", &settings.managed_app_id)
             .env("MANAGED_APP_ENTRY", &settings.managed_app_entry)
             .stdin(Stdio::null());
+        if let Some(session_id) = &settings.managed_app_session_id {
+            command.env("MANAGED_APP_SESSION_ID", session_id);
+        }
         let raw_write_descriptor = write_descriptor.as_raw_fd();
         // The proxy readiness protocol needs the write end to survive exec; all other descriptors stay close-on-exec.
         unsafe {
@@ -293,6 +296,7 @@ mod tests {
             bus_proxy,
             managed_app_id: "fixture".to_owned(),
             managed_app_entry: "app".to_owned(),
+            managed_app_session_id: None,
             timeout_millis: 10_000,
         };
         let config = BusProxy::configuration(
@@ -365,6 +369,7 @@ mod tests {
             bus_proxy,
             managed_app_id: "fixture".to_owned(),
             managed_app_entry: "app".to_owned(),
+            managed_app_session_id: None,
             timeout_millis: 10_000,
         };
         let config = BusProxy::configuration(

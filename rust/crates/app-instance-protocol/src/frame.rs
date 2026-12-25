@@ -38,6 +38,10 @@ pub enum ProtocolError {
     TooManyDescriptors,
     #[error("invalid instance acknowledgement byte")]
     InvalidAcknowledgement,
+    #[error("invalid FileChooser session request")]
+    InvalidFileChooserRequest,
+    #[error("invalid FileChooser terminal descriptor")]
+    InvalidFileChooserTerminal,
 }
 
 pub struct FrameCodec;
@@ -303,7 +307,7 @@ mod tests {
 
     fn invocation() -> Invocation {
         Invocation {
-            version: 2,
+            version: 3,
             command: vec!["L3Vzci9iaW4vcHJvYmU=".to_owned()],
             arguments: vec!["LS1vcHRpb24=".to_owned()],
             imports: Vec::new(),
@@ -368,10 +372,10 @@ mod tests {
     #[test]
     fn checks_protocol_version_import_names_and_descriptor_counts() {
         let mut request = invocation();
-        request.version = 3;
+        request.version = 2;
         assert_eq!(
             FrameCodec::encode(&request),
-            Err(ProtocolError::UnsupportedVersion(3))
+            Err(ProtocolError::UnsupportedVersion(2))
         );
 
         let mut request = invocation();
@@ -411,7 +415,7 @@ mod tests {
         assert_eq!(
             FrameCodec::decode_bridge(&bridge_frame),
             Ok(BridgeInvocation {
-                version: 2,
+                version: 3,
                 command: request.command.clone(),
                 arguments: request.arguments.clone(),
                 capture_output: false,
