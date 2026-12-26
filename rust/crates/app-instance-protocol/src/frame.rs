@@ -40,8 +40,6 @@ pub enum ProtocolError {
     InvalidAcknowledgement,
     #[error("invalid FileChooser session request")]
     InvalidFileChooserRequest,
-    #[error("invalid FileChooser terminal descriptor")]
-    InvalidFileChooserTerminal,
 }
 
 pub struct FrameCodec;
@@ -298,7 +296,9 @@ impl FrameCodec {
 #[cfg(test)]
 mod tests {
     use super::{FrameCodec, ProtocolError};
-    use crate::types::{Acknowledgement, BridgeInvocation, Invocation, MAX_FRAME_SIZE};
+    use crate::types::{
+        Acknowledgement, BridgeInvocation, Invocation, MAX_FRAME_SIZE, PROTOCOL_VERSION,
+    };
     use std::{
         ffi::OsString,
         os::unix::ffi::{OsStrExt, OsStringExt},
@@ -307,7 +307,7 @@ mod tests {
 
     fn invocation() -> Invocation {
         Invocation {
-            version: 3,
+            version: PROTOCOL_VERSION,
             command: vec!["L3Vzci9iaW4vcHJvYmU=".to_owned()],
             arguments: vec!["LS1vcHRpb24=".to_owned()],
             imports: Vec::new(),
@@ -372,10 +372,10 @@ mod tests {
     #[test]
     fn checks_protocol_version_import_names_and_descriptor_counts() {
         let mut request = invocation();
-        request.version = 2;
+        request.version = PROTOCOL_VERSION - 1;
         assert_eq!(
             FrameCodec::encode(&request),
-            Err(ProtocolError::UnsupportedVersion(2))
+            Err(ProtocolError::UnsupportedVersion(3))
         );
 
         let mut request = invocation();
@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(
             FrameCodec::decode_bridge(&bridge_frame),
             Ok(BridgeInvocation {
-                version: 3,
+                version: PROTOCOL_VERSION,
                 command: request.command.clone(),
                 arguments: request.arguments.clone(),
                 capture_output: false,

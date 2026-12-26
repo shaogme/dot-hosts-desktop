@@ -10,6 +10,19 @@ let
     && lib.all (part: part != "" && part != "." && part != "..") (
       lib.splitString "/" (lib.removePrefix "/" value)
     );
+  configMount = types.submodule {
+    options = {
+      source = mkOption {
+        type = types.package;
+        description = "Store-backed configuration directory mounted read-only in the app sandbox.";
+      };
+
+      target = mkOption {
+        type = types.addCheck types.str absoluteTarget;
+        description = "Absolute configuration mount target inside the app sandbox.";
+      };
+    };
+  };
 in
 {
   options.desktop.fileManager.backends = mkOption {
@@ -34,16 +47,10 @@ in
             description = "Additional packages exposed through the sandbox tools path.";
           };
 
-          configFor = mkOption {
-            type = types.nullOr (types.functionTo (types.nullOr types.package));
+          configMountsFor = mkOption {
+            type = types.nullOr (types.functionTo (types.listOf configMount));
             default = null;
-            description = "Build an entry-specific configuration directory from its host xdg-open permission.";
-          };
-
-          configTarget = mkOption {
-            type = types.nullOr (types.addCheck types.str absoluteTarget);
-            default = null;
-            description = "Read-only configuration mount target inside the app sandbox.";
+            description = "Build read-only configuration mounts for an entry, using its host xdg-open permission.";
           };
 
           environment = mkOption {

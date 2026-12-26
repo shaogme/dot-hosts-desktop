@@ -453,6 +453,21 @@ let
       source = makeThemeFile name themeAttrs;
     }
   ) allThemes;
+  themeDirectory = pkgs.linkFarm "rio-themes" (mapAttrsToList (name: themeAttrs: {
+    name = "${name}.toml";
+    path = makeThemeFile name themeAttrs;
+  }) allThemes);
+  configDirectory = pkgs.linkFarm "rio-config" [
+    {
+      name = "config.toml";
+      path = configFile;
+    }
+    {
+      name = "themes";
+      path = themeDirectory;
+    }
+  ];
+  fontResourceRoots = map builtins.toPath (filter (path: hasPrefix "/nix/store/" path) cfg.fonts.additionalDirs);
 in
 {
   options.desktop.terminal.rio = {
@@ -463,6 +478,22 @@ in
     };
 
     package = mkPackageOption pkgs "rio" { };
+
+    configDirectory = mkOption {
+      type = types.package;
+      readOnly = true;
+      default = configDirectory;
+      description = "Store-backed Rio configuration and theme directory for application sandbox mounts.";
+    };
+
+    rootPaths = mkOption {
+      type = types.listOf types.package;
+      readOnly = true;
+      default = [ configDirectory ]
+        ++ fontResourceRoots
+        ++ optional (cfg.window.backgroundImage.path != null) cfg.window.backgroundImage.path;
+      description = "Store roots referenced by the generated Rio configuration.";
+    };
 
     theme = mkOption {
       type = types.nullOr types.str;
@@ -1127,6 +1158,10 @@ in
         {
           assertion = cfg.editor.program != "";
           message = "desktop.terminal.rio: 启用了 Rio 终端模拟器时，必须显式配置文本编辑器 (desktop.terminal.rio.editor.program)，禁止提供默认 fallback。";
+        }
+        {
+          assertion = all (path: hasPrefix "/nix/store/" path || hasPrefix "/usr/" path) cfg.fonts.additionalDirs;
+          message = "desktop.terminal.rio.fonts.additionalDirs: 应用沙箱内只支持 /nix/store 或 /usr 下的字体目录。";
         }
       ];
 

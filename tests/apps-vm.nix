@@ -283,6 +283,7 @@ let
 
         record_path = os.path.join(os.environ["HOME"], "filechooser-latency-record")
         stop = threading.Event()
+        original_terminal = termios.tcgetattr(0)
         tty.setraw(0)
         with open(record_path, "w", encoding="utf-8", buffering=1) as output:
             output.write("ready\n")
@@ -306,28 +307,41 @@ let
                         stop.set()
                         with open(result_file, "w", encoding="utf-8") as result:
                             result.write(os.path.join(os.environ["HOME"], "portal-source") + "\n")
+                        termios.tcsetattr(0, termios.TCSANOW, original_terminal)
                         raise SystemExit(0)
                     sequence, _sent = line.split(b" ", 1)
                     output.write(f"{sequence.decode()} {time.monotonic_ns()}\n")
     if initial_path == "/home/app/filechooser-resize":
+        import tty
+        original_terminal = termios.tcgetattr(0)
+        tty.setraw(0)
         resized = [False]
 
         def receive_resize(_number, _frame):
             resized[0] = True
 
         signal.signal(signal.SIGWINCH, receive_resize)
-        deadline = time.monotonic() + 4
-        while not resized[0] and time.monotonic() < deadline:
-            time.sleep(0.02)
-        if not resized[0]:
-            raise SystemExit("chooser did not receive terminal resize")
-        selected = [os.path.join(os.environ["HOME"], "portal-source")]
-        with open(result_file, "w", encoding="utf-8") as output:
-            output.write("".join(path + "\n" for path in selected))
+        try:
+            deadline = time.monotonic() + 4
+            while not resized[0] and time.monotonic() < deadline:
+                time.sleep(0.02)
+            if not resized[0]:
+                raise SystemExit("chooser did not receive terminal resize")
+            selected = [os.path.join(os.environ["HOME"], "portal-source")]
+            with open(result_file, "w", encoding="utf-8") as output:
+                output.write("".join(path + "\n" for path in selected))
+        finally:
+            termios.tcsetattr(0, termios.TCSANOW, original_terminal)
         raise SystemExit(0)
     if initial_path == "/home/app/filechooser-interrupt":
-        while True:
-            time.sleep(30)
+        import tty
+        original_terminal = termios.tcgetattr(0)
+        tty.setraw(0)
+        try:
+            while True:
+                time.sleep(30)
+        finally:
+            termios.tcsetattr(0, termios.TCSANOW, original_terminal)
     if initial_path == "/home/app/filechooser-cancel":
         raise SystemExit(1)
     if initial_path == "/home/app/filechooser-replace":
@@ -385,8 +399,12 @@ let
           command = [ "${backendProbe}/bin/fm-probe" ];
           executableName = "managed-fm";
           runtimePackages = [ pkgs.coreutils ];
-          configFor = portalOpen: backendProbeConfig portalOpen;
-          configTarget = "/run/probe-config";
+          configMountsFor = portalOpen: [
+            {
+              source = backendProbeConfig portalOpen;
+              target = "/run/probe-config";
+            }
+          ];
           environment.FM_PROBE_CONFIG = "/run/probe-config/probe.toml";
         };
       };
@@ -407,8 +425,12 @@ let
           command = [ "${backendProbe}/bin/fm-probe" ];
           executableName = "managed-fm";
           runtimePackages = [ pkgs.coreutils ];
-          configFor = portalOpen: backendProbeConfig portalOpen;
-          configTarget = "/run/probe-config";
+          configMountsFor = portalOpen: [
+            {
+              source = backendProbeConfig portalOpen;
+              target = "/run/probe-config";
+            }
+          ];
           environment.FM_PROBE_CONFIG = "/run/probe-config/probe.toml";
         };
       };
@@ -429,8 +451,12 @@ let
           command = [ "${backendProbe}/bin/fm-probe" ];
           executableName = "managed-fm";
           runtimePackages = [ pkgs.coreutils ];
-          configFor = portalOpen: backendProbeConfig portalOpen;
-          configTarget = "/run/probe-config";
+          configMountsFor = portalOpen: [
+            {
+              source = backendProbeConfig portalOpen;
+              target = "/run/probe-config";
+            }
+          ];
           environment = {
             FM_PROBE_CONFIG = "/run/probe-config/probe.toml";
             FM_DEFAULT_OPEN_LOG = "/home/app/default-open.log";
@@ -465,6 +491,7 @@ let
   portalApp = probe "clash-verge" { app.xdgOpen = "host"; } { };
   portalSettingsProbe = probe "clash-verge" { app.portal = "desktop"; } { };
   fileChooserProbeSettings = {
+    app.fileManager = null;
     app.fileChooser = "desktop";
     app.grants.input = {
       purpose = "import";
@@ -473,6 +500,18 @@ let
       reason = "FileChooser VM test";
     };
   };
+  rioProbeConfig = pkgs.runCommand "rio-vm-config" { } ''
+    mkdir -p "$out/themes"
+    printf '%s\n' 'theme = "apps-vm-probe"' > "$out/config.toml"
+    printf '%s\n' '[colors]' 'background = "#123456"' > "$out/themes/apps-vm-probe.toml"
+  '';
+  chooserTerminalProbe = pkgs.writeShellScriptBin "terminal" ''
+    exec ${pkgs.python3}/bin/python3 ${./apps-vm-chooser-terminal.py} "$@"
+  '';
+  fileChooserLauncher = pkgs.writeShellScript "apps-vm-filechooser-launcher" ''
+    export XDG_CONFIG_HOME=/run
+    exec /run/app-bin/terminal --app-id=termfilechooser --title-placeholder=termfilechooser -e /run/app-bin/yazi "$@"
+  '';
   fileChooserProbeBackend = {
     fileChooserBackend = "probe";
     fileChooserBackends.probe = {
@@ -482,13 +521,26 @@ let
         save = true;
         initialDirectory = true;
       };
+      launcher = fileChooserLauncher;
+      terminalExecutable = "${chooserTerminalProbe}/bin/terminal";
+      rootPaths = [ chooserTerminalProbe rioProbeConfig ];
+      configMounts = [
+        {
+          source = rioProbeConfig;
+          target = "/run/rio";
+        }
+      ];
     };
     fileManagers.probe = {
       command = [ "${chooserYaziProbe}/bin/yazi" ];
       executableName = "yazi";
       runtimePackages = [ pkgs.coreutils pkgs.yazi ];
-      configFor = _: yaziProbeConfig;
-      configTarget = "/run/yazi";
+      configMountsFor = _: [
+        {
+          source = yaziProbeConfig;
+          target = "/run/yazi";
+        }
+      ];
       environment = {
         TERM = "xterm-256color";
         XDG_CONFIG_HOME = "/run";
@@ -785,7 +837,8 @@ let
         printf '%s\n' 'first navigation item' >"$HOME/.sandboxes/clash-verge/yazi-keys/a-navigation.txt"
         printf '%s\n' 'keyboard-target' >"$HOME/.sandboxes/clash-verge/yazi-keys/z-keyboard-target.txt"
         printf '%s\n' 'mouse-target' >"$HOME/.sandboxes/clash-verge/yazi-mouse/mouse-target.txt"
-        : >apps-vm-terminal-report
+        terminal_report="$HOME/.sandboxes/clash-verge/apps-vm-terminal-report"
+        rm -f "$terminal_report"
         ${portalSettingsProbe}/bin/clash-verge portal-settings
         test -e portal.log.ready || { cat portal-mock.log; exit 1; }
         fallback_log="$XDG_RUNTIME_DIR/filechooser-fallback.log"
@@ -860,24 +913,33 @@ let
           cat filechooser.log
           cat portal.log.filechooser || true
           cat "$HOME/.local/state/managed-apps/clash-verge/app.log" || true
-          cat apps-vm-terminal-report || true
+          cat "$terminal_report" || true
           exit 1
         fi
         grep -Fx 'Selected portal document: private app file' filechooser.log
         grep -F ' /run/app-bin/yazi ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
         grep -Fx 'tools=1 config=1' "$HOME/.sandboxes/clash-verge/filechooser-runtime-report"
+        grep -F ' /run/app-bin/managed-filechooser-launcher ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
+        grep -F ' /run/app-bin/terminal ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
+        grep -F 'terminal app-id=termfilechooser title=termfilechooser config=1' "$terminal_report"
         grep -F ' /run/app-filechooser ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
         ${pkgs.python3}/bin/python3 - "$HOME/.sandboxes/clash-verge/filechooser-app-namespaces" \
+          "$HOME/.sandboxes/clash-verge/filechooser-rio-namespaces" \
           "$HOME/.sandboxes/clash-verge/filechooser-yazi-namespaces" portal.log.filechooser <<'PY'
 import re
 import sys
 from pathlib import Path
 
 app_namespaces = Path(sys.argv[1]).read_text(encoding="utf-8").strip()
-yazi_namespaces = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
+yazi_namespaces = Path(sys.argv[3]).read_text(encoding="utf-8").splitlines()
+rio_namespaces = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
 assert yazi_namespaces and all(line == app_namespaces for line in yazi_namespaces), (
     "Yazi and the requesting app used different namespaces"
 )
+assert rio_namespaces and all(line == app_namespaces for line in rio_namespaces), (
+    "Rio and the requesting app used different namespaces"
+)
+assert len(rio_namespaces) == len(yazi_namespaces), "each Rio chooser must launch one Yazi process"
 expected = {
     "OpenFile single": 0,
     "OpenFile multiple": 0,
@@ -897,7 +959,7 @@ expected = {
     "OpenFile yazi-cancel": 1,
 }
 sessions = set()
-lines = Path(sys.argv[3]).read_text(encoding="utf-8").splitlines()
+lines = Path(sys.argv[4]).read_text(encoding="utf-8").splitlines()
 for prefix, status in expected.items():
     pattern = re.compile(
         rf"^{re.escape(prefix)} status={status} "
@@ -913,11 +975,16 @@ Path(sys.argv[1]).parent.joinpath("filechooser-primary-session").write_text(
 )
 PY
         grep -F 'ctty=ok session=' "$HOME/.sandboxes/clash-verge/filechooser-tty-report"
-        grep -F 'terminal-child=managed-filechooser-client' apps-vm-terminal-report
         if grep -aF 'managed chooser tty-probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
         grep -aF '"component":"launcher"' "$HOME/.local/state/managed-apps/clash-verge/app.log"
-        grep -F 'path=/home/app/filechooser-resize raw=1 restored=1 resized=1 interrupted=0' apps-vm-terminal-report
-        grep -F 'path=/home/app/filechooser-interrupt raw=1 restored=1 resized=0 interrupted=1' apps-vm-terminal-report
+        grep -F 'path=/home/app/filechooser-resize raw=1 restored=1 resized=1 interrupted=0' "$terminal_report" || {
+          cat "$terminal_report"
+          exit 1
+        }
+        grep -F 'path=/home/app/filechooser-interrupt raw=1 restored=1 resized=0 interrupted=1' "$terminal_report" || {
+          cat "$terminal_report"
+          exit 1
+        }
         ${fileChooserProbe}/bin/clash-verge filechooser-concurrent
         ${pkgs.python3}/bin/python3 - "$HOME/.sandboxes/clash-verge/filechooser-primary-session" portal.log.filechooser <<'PY'
 import re
@@ -937,9 +1004,12 @@ PY
         log_bytes_before="$(stat -c '%s' "$HOME/.local/state/managed-apps/clash-verge/app.log")"
         ${fileChooserNoLogProbe}/bin/clash-verge filechooser-no-log
         test "$(stat -c '%s' "$HOME/.local/state/managed-apps/clash-verge/app.log")" = "$log_bytes_before"
-        grep -F 'path=/home/app/yazi-keys raw=1 restored=1 resized=0 interrupted=0' apps-vm-terminal-report
-        ${fileChooserProbe}/bin/clash-verge filechooser-latency-under-cap
-        grep -F 'latency=under-cap' apps-vm-terminal-report
+        grep -F 'path=/home/app/yazi-keys raw=1 restored=1 resized=0 interrupted=0' "$terminal_report"
+        if ! ${fileChooserProbe}/bin/clash-verge filechooser-latency-under-cap; then
+          cat "$terminal_report"
+          exit 1
+        fi
+        grep -F 'latency=under-cap' "$terminal_report"
         if grep -aF 'PTY_LATENCY_FLOOD' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
         chmod 700 "$XDG_RUNTIME_DIR/doc/unselected"
         ${portalApp}/bin/clash-verge portal-localhost

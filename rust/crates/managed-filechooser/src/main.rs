@@ -2,7 +2,7 @@ mod config;
 mod dispatcher;
 mod filesystem;
 mod request;
-pub mod types;
+mod types;
 
 use dispatcher::Dispatcher;
 use std::process::ExitCode;

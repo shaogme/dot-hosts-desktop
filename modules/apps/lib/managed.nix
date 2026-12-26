@@ -47,9 +47,8 @@ let
           (settings.fileManagers or { }).${backendId}
             or (throw "${id}.${entry}: fileManager backend '${backendId}' is not registered");
         xdgOpen = (policy.permissions.xdgOpen or null) == "host";
-        configFor = backend.configFor or null;
-        configDirectory = if configFor == null then null else configFor xdgOpen;
-        configTarget = backend.configTarget or null;
+        configMountsFor = backend.configMountsFor or null;
+        configMounts = if configMountsFor == null then [ ] else configMountsFor xdgOpen;
         runtimePackages = backend.runtimePackages or [ ];
         command = backend.command or (throw "${id}.${entry}: backend '${backendId}' has no command argv");
         executableName =
@@ -122,11 +121,10 @@ let
       in
       assert command != [ ];
       assert lib.hasPrefix "/nix/store/" (builtins.head command);
-      assert configDirectory == null || configTarget != null;
+      assert builtins.length (lib.unique (map (mount: mount.target) configMounts)) == builtins.length configMounts;
       {
         inherit
-          configDirectory
-          configTarget
+          configMounts
           executableName
           launcher
           defaultOpen
@@ -137,7 +135,7 @@ let
           tools
           ;
         rootPaths = [ (builtins.head command) launcher ]
-          ++ lib.optional (configDirectory != null) configDirectory
+          ++ map (mount: mount.source) configMounts
           ++ lib.optional (tools != null) tools
           ++ runtimePackages
           ++ lib.optional (defaultOpenData != null) defaultOpenData
@@ -161,10 +159,26 @@ let
           else
             (settings.fileChooserBackends or { }).${backendId}
               or (throw "${id}.${entry}: FileChooser backend '${backendId}' is not registered");
+        launcher =
+          if (backend.launcher or null) == null then
+            throw "${id}.${entry}: FileChooser backend '${backendId}' has no sandbox launcher"
+          else
+            backend.launcher;
+        terminalExecutable =
+          if (backend.terminalExecutable or null) == null then
+            throw "${id}.${entry}: FileChooser backend '${backendId}' has no terminal executable"
+          else
+            backend.terminalExecutable;
+        configMounts = backend.configMounts or [ ];
       in
       assert builtins.hasAttr backendId (settings.fileChooserBackends or { });
+      assert builtins.length (lib.unique (map (mount: mount.target) configMounts)) == builtins.length configMounts;
       {
         capabilities = backend.capabilities or { };
+        inherit launcher terminalExecutable configMounts;
+        rootPaths = [ launcher terminalExecutable ]
+          ++ (backend.rootPaths or [ ])
+          ++ map (mount: mount.source) configMounts;
       };
   fileChooserRuntimes = lib.mapAttrs (entry: policy: fileChooserFor entry policy) policies;
   entryFileManagerRuntimes = lib.mapAttrs (
@@ -325,6 +339,7 @@ let
         policy.repeatOpen.strategy == "reuse-sandbox"
       ) "${rustRuntime}/bin/app-instance-runner"
       ++ lib.optional (fileChooser != null) "${rustRuntime}/bin/app-instance-runner"
+      ++ lib.optionals (fileChooser != null) fileChooser.rootPaths
       ++ (if fileManager == null then [ ] else fileManager.rootPaths);
     in
     map storeRootPath rootPaths;
@@ -419,7 +434,8 @@ let
       fileManagerEnabled = fileManager != null;
       display = p.display or null;
       xdgOpen = (p.xdgOpen or null) == "host";
-      fileChooser = (p.fileChooser or null) == "desktop";
+      fileChooser = fileChooserRuntimes.${entry};
+      fileChooserEnabled = fileChooser != null;
       localDefaultOpenEnabled = fileManagerEnabled && fileManager.defaultOpen != null;
       xdgOpenExecutable =
         if !xdgOpen then
@@ -498,22 +514,22 @@ let
           call portalName "org.freedesktop.portal.OpenURI" "OpenFile" (
             exactPath "/org/freedesktop/portal/desktop"
           ))
-        ++ lib.optional fileChooser (
+        ++ lib.optional fileChooserEnabled (
           call portalName "org.freedesktop.portal.FileChooser" "OpenFile" (
             exactPath "/org/freedesktop/portal/desktop"
           )
         )
-        ++ lib.optional fileChooser (
+        ++ lib.optional fileChooserEnabled (
           call portalName "org.freedesktop.portal.FileChooser" "SaveFile" (
             exactPath "/org/freedesktop/portal/desktop"
           )
         )
-        ++ lib.optional ((p ? portal) || fileChooser) (
+        ++ lib.optional ((p ? portal) || fileChooserEnabled) (
           call portalName "org.freedesktop.DBus.Properties" "Get" (
             exactPath "/org/freedesktop/portal/desktop"
           )
         )
-        ++ lib.optional fileChooser (
+        ++ lib.optional fileChooserEnabled (
           call portalName "org.freedesktop.portal.Request" "Close" (
             namespacePath "/org/freedesktop/portal/desktop/request"
           )
@@ -537,7 +553,7 @@ let
       busCallbacks = policy.bus.callbacks or [ ];
       busUnicastSignals =
         (policy.bus.unicast_signals or [ ])
-        ++ lib.optional fileChooser {
+        ++ lib.optional fileChooserEnabled {
           sender = portalName;
           destination = {
             kind = "unique";
@@ -561,7 +577,7 @@ let
       busStartServices =
         lib.unique (
           (policy.bus.start_services or [ ])
-          ++ lib.optional ((p ? portal) || fileChooser || xdgOpen) "org.freedesktop.portal.Desktop"
+          ++ lib.optional ((p ? portal) || fileChooserEnabled || xdgOpen) "org.freedesktop.portal.Desktop"
         );
       busProxy =
         if
@@ -601,7 +617,7 @@ let
         HOME = home;
         USER = sandboxIdentity.name;
         PATH =
-          (if xdgOpen || fileManagerEnabled then "/run/app-bin:" else "")
+          (if xdgOpen || fileManagerEnabled || fileChooserEnabled then "/run/app-bin:" else "")
           + (if fileManagerEnabled then "/run/app-tools:" else "")
           + "/usr/bin:/usr/sbin";
         LANG = "C.UTF-8";
@@ -621,10 +637,10 @@ let
         MANAGED_APP_LOG_LEVEL = policy.logging.level;
         MANAGED_APP_LOG_FORMAT = policy.logging.format;
       }
-      // lib.optionalAttrs ((xdgOpen && !localDefaultOpenEnabled) || fileChooser) {
+      // lib.optionalAttrs ((xdgOpen && !localDefaultOpenEnabled) || fileChooserEnabled) {
         GIO_USE_PORTALS = "1";
       }
-      // lib.optionalAttrs fileChooser {
+      // lib.optionalAttrs fileChooserEnabled {
         GTK_USE_PORTAL = "1";
       }
       // lib.optionalAttrs (downloadGrant != null) {
@@ -723,7 +739,8 @@ let
         ]
         ++ lib.optional xdgOpen xdgOpenExecutable
         ++ lib.optional reuseSandbox rustRuntime
-        ++ lib.optional fileChooser rustRuntime
+        ++ lib.optional fileChooserEnabled rustRuntime
+        ++ lib.optionals (fileChooser != null) fileChooser.rootPaths
         ++ lib.optional inputMethodEnabled inputMethodMachineId
         ++ lib.optional (gtkInputMethodCache != null) gtkInputMethodCache
         ++ builtins.attrValues drivers
@@ -810,7 +827,7 @@ let
         ++ lib.optional (busProxy != null) (
           record "busProxy" "socket" "proxy" "${runtime}/bus" "ro" "按方法过滤的会话代理"
         )
-        ++ lib.optional fileChooser (
+        ++ lib.optional fileChooserEnabled (
           record "fileChooser" "document-portal" "doc" "${runtime}/doc" "rw" "逐项授权的桌面文档视图"
         )
         ++ lib.optional xdgOpen (
@@ -828,9 +845,18 @@ let
         ++ lib.optional (fileManagerEnabled && fileManager.tools != null) (
           record "baseline" "link" "${fileManager.tools}/bin" "/run/app-tools" "ro" "文件管理器运行工具"
         )
-        ++ lib.optional (fileManagerEnabled && fileManager.configDirectory != null) (
-          record "baseline" "link" (toString fileManager.configDirectory) fileManager.configTarget "ro" "入口专属文件管理器配置"
+        ++ lib.optionals fileManagerEnabled (map (mount:
+          record "baseline" "link" (toString mount.source) mount.target "ro" "入口专属文件管理器配置"
+        ) fileManager.configMounts)
+        ++ lib.optional (fileChooser != null) (
+          record "fileChooser" "executable" (toString fileChooser.launcher) "/run/app-bin/managed-filechooser-launcher" "ro" "沙箱内 FileChooser launcher"
         )
+        ++ lib.optional (fileChooser != null) (
+          record "fileChooser" "executable" fileChooser.terminalExecutable "/run/app-bin/terminal" "ro" "沙箱内 FileChooser 终端"
+        )
+        ++ lib.optionals (fileChooser != null) (map (mount:
+          record "fileChooser" "link" (toString mount.source) mount.target "ro" "沙箱内终端与 chooser 配置"
+        ) fileChooser.configMounts)
         ++ lib.optional (p ? graphics) (device "graphics" "/dev/dri/renderD128")
         ++ lib.mapAttrsToList (
           target: src:
@@ -958,6 +984,8 @@ let
             null;
       };
     in
+    assert !fileChooserEnabled || builtins.elem display [ "wayland" "wayland-x11" "x11" ]
+      || throw "${id}.${entry}: managed FileChooser requires display permission for its terminal";
     {
       inherit run;
     }

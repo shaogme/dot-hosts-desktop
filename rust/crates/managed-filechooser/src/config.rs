@@ -29,7 +29,7 @@ impl ConfigLoader {
     }
 
     fn validate(config: &DispatcherConfig) -> Result<()> {
-        if config.version != 2 {
+        if config.version != 3 {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "unsupported configuration version",
@@ -38,7 +38,6 @@ impl ConfigLoader {
         if let Some(command) = &config.fallback_command {
             Self::validate_command(command, "fallback command")?;
         }
-        Self::validate_command(&config.client_command, "client command")?;
         for (app_id, entry) in &config.registry {
             if !app_id.starts_with("managed-app-filechooser-") || app_id.contains('\0') {
                 return Err(Error::new(
@@ -177,7 +176,7 @@ mod tests {
 
     fn config_json() -> Value {
         json!({
-            "version": 2,
+            "version": 3,
             "registry": {
                 "managed-app-filechooser-demo-app": {
                     "appId": "demo",
@@ -194,7 +193,6 @@ mod tests {
                 }
             },
             "fallbackCommand": ["/nix/store/demo/bin/fallback", "--fixed"],
-            "clientCommand": ["/nix/store/demo/bin/managed-filechooser-client"],
             "capabilities": {
                 "multiple": true,
                 "directory": true,
@@ -205,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_version_two_and_complete_commands() {
+    fn accepts_version_three_and_fallback_command() {
         let contents = to_vec(&config_json()).expect("valid test JSON");
         assert!(ConfigLoader::parse(&contents).is_ok());
     }
@@ -223,11 +221,21 @@ mod tests {
         );
 
         let mut value = config_json();
-        value["version"] = json!(1);
+        value["version"] = json!(2);
         let contents = to_vec(&value).expect("valid test JSON");
         assert_eq!(
             ConfigLoader::parse(&contents)
                 .expect_err("unknown versions must be rejected")
+                .kind(),
+            ErrorKind::InvalidData
+        );
+
+        let mut value = config_json();
+        value["clientCommand"] = json!(["/nix/store/demo/bin/managed-filechooser-client"]);
+        let contents = to_vec(&value).expect("valid test JSON");
+        assert_eq!(
+            ConfigLoader::parse(&contents)
+                .expect_err("old client command field must be rejected")
                 .kind(),
             ErrorKind::InvalidData
         );

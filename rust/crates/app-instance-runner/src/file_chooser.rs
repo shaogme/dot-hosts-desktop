@@ -1,11 +1,8 @@
 use app_instance_protocol::{types::FileChooserInvocation, FileChooserTransport};
 use rustix::{
     event::{poll, PollFd, PollFlags, Timespec},
-    fd::{BorrowedFd, OwnedFd},
-    fs::{open, Mode, OFlags},
-    io::{dup, read, Errno},
-    process::{ioctl_tiocsctty, kill_process_group, setsid, Pid, Signal},
-    pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags},
+    io::Errno,
+    process::{kill_process_group, setsid, Pid, Signal},
 };
 use std::{
     env, fs,
@@ -13,8 +10,19 @@ use std::{
     os::unix::net::UnixStream,
     os::unix::process::{CommandExt, ExitStatusExt},
     process::{Child, Command, ExitStatus, Stdio},
+    thread::sleep,
+    time::{Duration, Instant},
 };
-use tracing::warn;
+
+const LAUNCHER_PATH: &str = "/run/app-bin/managed-filechooser-launcher";
+const TERMINATION_GRACE_PERIOD: Duration = Duration::from_millis(500);
+
+pub(super) struct FileChooserSession {
+    pub(super) app_id: String,
+    pub(super) entry: String,
+    pub(super) session_id: String,
+    pub(super) home: String,
+}
 
 pub(super) struct FileChooserRunner;
 
@@ -24,51 +32,66 @@ impl FileChooserRunner {
         session_id: &str,
         allowed_roots: &[String],
     ) -> Result<()> {
-        // The host-side client crosses a user namespace, where SO_PEERCRED can be unmappable.
-        // The session directory and endpoint are owner-only, so other UIDs cannot connect.
         let request = FileChooserTransport::receive_invocation(&connection).map_err(|error| {
             Error::other(format!("receive FileChooser invocation failed: {error}"))
         })?;
-        if !Self::request_matches_session(&request, session_id, allowed_roots) {
-            let _ = FileChooserTransport::send_terminal(&connection, None);
+        let session = Self::active_session(session_id)?;
+        if !Self::request_matches_session(&request, &session, allowed_roots) {
+            let _ = FileChooserTransport::send_completion(&connection, -1);
             return Err(Error::new(
                 ErrorKind::PermissionDenied,
                 "FileChooser request does not match the active session",
             ));
         }
-        let (mut child, terminal) = Self::spawn_yazi(&request)?;
-        FileChooserTransport::send_terminal(&connection, Some(&terminal)).map_err(|error| {
-            Error::other(format!("send FileChooser PTY descriptor failed: {error}"))
-        })?;
-        drop(terminal);
-        let status = Self::wait_for_child(&mut child, &connection)?;
+        let mut child = Self::spawn_launcher_at(&request, LAUNCHER_PATH)?;
+        let status = match Self::wait_for_child(&mut child, &connection) {
+            Ok(status) => status,
+            Err(error) => {
+                Self::terminate_process_group(&mut child);
+                return Err(error);
+            }
+        };
         Self::complete_directory_selection(&request, status.success())?;
-        FileChooserTransport::send_exit_status(&connection, Self::exit_code(status))
-            .map_err(|error| Error::other(format!("send FileChooser exit status failed: {error}")))
+        FileChooserTransport::send_completion(&connection, Self::exit_code(status))
+            .map_err(|error| Error::other(format!("send FileChooser completion failed: {error}")))
+    }
+
+    fn active_session(session_id: &str) -> Result<FileChooserSession> {
+        let app_id = env::var("MANAGED_APP_ID")
+            .map_err(|_| Error::new(ErrorKind::PermissionDenied, "active app ID is missing"))?;
+        let entry = env::var("MANAGED_APP_ENTRY")
+            .map_err(|_| Error::new(ErrorKind::PermissionDenied, "active app entry is missing"))?;
+        let active_session = env::var("MANAGED_APP_SESSION_ID").map_err(|_| {
+            Error::new(
+                ErrorKind::PermissionDenied,
+                "active FileChooser session is missing",
+            )
+        })?;
+        if active_session != session_id {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "FileChooser session does not match the sandbox environment",
+            ));
+        }
+        let home = env::var("HOME")
+            .map_err(|_| Error::new(ErrorKind::PermissionDenied, "sandbox HOME is missing"))?;
+        Ok(FileChooserSession {
+            app_id,
+            entry,
+            session_id: active_session,
+            home,
+        })
     }
 
     fn request_matches_session(
         request: &FileChooserInvocation,
-        session_id: &str,
+        session: &FileChooserSession,
         allowed_roots: &[String],
     ) -> bool {
-        let Ok(app_id) = env::var("MANAGED_APP_ID") else {
-            return false;
-        };
-        let Ok(entry) = env::var("MANAGED_APP_ENTRY") else {
-            return false;
-        };
-        let Ok(active_session) = env::var("MANAGED_APP_SESSION_ID") else {
-            return false;
-        };
-        let Ok(home) = env::var("HOME") else {
-            return false;
-        };
-        let result_prefix = format!("{home}/.local/state/managed-app-filechooser/");
-        request.app_id == app_id
-            && request.entry == entry
-            && request.session_id == session_id
-            && active_session == session_id
+        let result_prefix = format!("{}/.local/state/managed-app-filechooser/", session.home);
+        request.app_id == session.app_id
+            && request.entry == session.entry
+            && request.session_id == session.session_id
             && request.path.starts_with('/')
             && allowed_roots
                 .iter()
@@ -81,22 +104,8 @@ impl FileChooserRunner {
         path == root || path.starts_with(&format!("{}/", root.trim_end_matches('/')))
     }
 
-    fn spawn_yazi(request: &FileChooserInvocation) -> Result<(Child, OwnedFd)> {
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)
-            .map_err(|error| Error::other(format!("open PTY master failed: {error}")))?;
-        grantpt(&master)
-            .map_err(|error| Error::other(format!("grant PTY master failed: {error}")))?;
-        unlockpt(&master)
-            .map_err(|error| Error::other(format!("unlock PTY master failed: {error}")))?;
-        let device = ptsname(&master, Vec::new())
-            .map_err(|error| Error::other(format!("resolve PTY slave failed: {error}")))?;
-        let slave = open(
-            device.as_c_str(),
-            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|error| Error::other(format!("open PTY slave failed: {error}")))?;
-        let mut command = Command::new("/run/app-bin/yazi");
+    fn spawn_launcher_at(request: &FileChooserInvocation, launcher_path: &str) -> Result<Child> {
+        let mut command = Command::new(launcher_path);
         command
             .arg(format!("--chooser-file={}", request.result))
             .env("MANAGED_FILECHOOSER_MODE", &request.mode)
@@ -109,22 +118,16 @@ impl FileChooserRunner {
         }
         command
             .arg(&request.path)
-            .stdin(Stdio::from(dup(&slave)?))
-            .stdout(Stdio::from(dup(&slave)?))
-            .stderr(Stdio::from(dup(&slave)?));
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // The terminal launcher and its Yazi child share a process group so cancellation stops both.
         unsafe {
-            command.pre_exec(|| {
-                setsid().map_err(|error| {
-                    Error::other(format!("create Yazi session failed: {error}"))
-                })?;
-                ioctl_tiocsctty(BorrowedFd::borrow_raw(0))
-                    .map_err(|error| Error::other(format!("attach Yazi PTY failed: {error}")))
-            });
+            command.pre_exec(|| setsid().map(|_| ()).map_err(Error::from));
         }
-        let child = command
+        command
             .spawn()
-            .map_err(|error| Error::other(format!("start Yazi chooser failed: {error}")))?;
-        Ok((child, master))
+            .map_err(|error| Error::other(format!("start FileChooser launcher failed: {error}")))
     }
 
     fn wait_for_child(child: &mut Child, connection: &UnixStream) -> Result<ExitStatus> {
@@ -144,18 +147,17 @@ impl FileChooserRunner {
                 Ok(0) => {}
                 Ok(_) => {
                     let flags = descriptors[0].revents();
-                    if flags.intersects(PollFlags::HUP | PollFlags::ERR)
-                        || flags.contains(PollFlags::IN)
-                    {
-                        let mut unexpected = [0_u8; 1];
-                        let received = read(connection, &mut unexpected)?;
-                        if received == 0 || flags.intersects(PollFlags::HUP | PollFlags::ERR) {
-                            Self::terminate_child(child);
-                            return child.wait();
-                        }
-                        warn!(message = "FileChooser client sent data after its request");
-                        Self::terminate_child(child);
-                        return child.wait();
+                    if flags.intersects(PollFlags::HUP | PollFlags::ERR) {
+                        return Err(Error::new(
+                            ErrorKind::Interrupted,
+                            "FileChooser dispatcher disconnected",
+                        ));
+                    }
+                    if flags.contains(PollFlags::IN) {
+                        return Err(Error::new(
+                            ErrorKind::InvalidData,
+                            "FileChooser dispatcher sent data after its invocation",
+                        ));
                     }
                 }
                 Err(error) if error == Errno::INTR => {}
@@ -164,10 +166,22 @@ impl FileChooserRunner {
         }
     }
 
-    fn terminate_child(child: &Child) {
-        if let Some(group) = Pid::from_raw(child.id() as i32) {
-            let _ = kill_process_group(group, Signal::TERM);
+    fn terminate_process_group(child: &mut Child) {
+        let Some(group) = Pid::from_raw(child.id() as i32) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        };
+        let _ = kill_process_group(group, Signal::TERM);
+        let deadline = Instant::now() + TERMINATION_GRACE_PERIOD;
+        while Instant::now() < deadline {
+            if child.try_wait().ok().flatten().is_some() {
+                break;
+            }
+            sleep(Duration::from_millis(10));
         }
+        let _ = kill_process_group(group, Signal::KILL);
+        let _ = child.wait();
     }
 
     fn complete_directory_selection(
@@ -196,5 +210,100 @@ impl FileChooserRunner {
         status
             .code()
             .unwrap_or_else(|| -status.signal().unwrap_or(1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FileChooserRunner, FileChooserSession};
+    use app_instance_protocol::types::{FileChooserInvocation, PROTOCOL_VERSION};
+    use rustix::process::setsid;
+    use std::{
+        env, io::Error, os::unix::net::UnixStream, os::unix::process::CommandExt, process::Command,
+    };
+
+    fn invocation() -> FileChooserInvocation {
+        FileChooserInvocation {
+            version: PROTOCOL_VERSION,
+            app_id: "demo".to_owned(),
+            entry: "app".to_owned(),
+            session_id: "0123456789abcdef0123456789abcdef".to_owned(),
+            request_id: "fedcba9876543210fedcba9876543210".to_owned(),
+            mode: "open".to_owned(),
+            multiple: false,
+            path: "/home/app/Documents".to_owned(),
+            result:
+                "/home/app/.local/state/managed-app-filechooser/fedcba9876543210fedcba9876543210"
+                    .to_owned(),
+        }
+    }
+
+    fn session() -> FileChooserSession {
+        FileChooserSession {
+            app_id: "demo".to_owned(),
+            entry: "app".to_owned(),
+            session_id: "0123456789abcdef0123456789abcdef".to_owned(),
+            home: "/home/app".to_owned(),
+        }
+    }
+
+    #[test]
+    fn accepts_only_the_bound_session_and_allowed_initial_path() {
+        let request = invocation();
+        let active_session = session();
+        assert!(FileChooserRunner::request_matches_session(
+            &request,
+            &active_session,
+            &["/home/app".to_owned(), "/grants/input".to_owned()],
+        ));
+
+        let mut wrong_identity = request.clone();
+        wrong_identity.app_id = "other".to_owned();
+        assert!(!FileChooserRunner::request_matches_session(
+            &wrong_identity,
+            &active_session,
+            &["/home/app".to_owned()],
+        ));
+        assert!(!FileChooserRunner::request_matches_session(
+            &request,
+            &active_session,
+            &["/home/app/Documents/private".to_owned()],
+        ));
+    }
+
+    #[test]
+    fn reports_the_launcher_failure_status() {
+        let (runner, dispatcher) = UnixStream::pair().expect("create chooser socket pair");
+        let test_executable = env::current_exe().expect("locate the current test executable");
+        let mut child = FileChooserRunner::spawn_launcher_at(
+            &invocation(),
+            test_executable
+                .to_str()
+                .expect("test executable path is UTF-8"),
+        )
+        .expect("spawn failing launcher");
+        drop(dispatcher);
+        let status = child.wait().expect("wait for failing launcher");
+        assert!(
+            !status.success(),
+            "test executable unexpectedly acted as a launcher"
+        );
+        drop(runner);
+    }
+
+    #[test]
+    fn stops_the_launcher_process_group_when_the_dispatcher_disconnects() {
+        let (runner, dispatcher) = UnixStream::pair().expect("create chooser socket pair");
+        let mut command = Command::new("/bin/sh");
+        command.arg("-c").arg("trap '' TERM; sleep 30");
+        unsafe {
+            command.pre_exec(|| setsid().map(|_| ()).map_err(Error::from));
+        }
+        let mut child = command.spawn().expect("spawn blocking launcher");
+        drop(dispatcher);
+
+        assert!(FileChooserRunner::wait_for_child(&mut child, &runner).is_err());
+        FileChooserRunner::terminate_process_group(&mut child);
+        assert!(child.try_wait().expect("inspect launcher status").is_some());
     }
 }

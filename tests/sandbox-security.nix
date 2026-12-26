@@ -47,6 +47,37 @@ let
         settings
       ];
     }).config;
+  fileChooserWithoutDisplayRejected =
+    let
+      evaluated = import (pkgs.path + "/nixos/lib/eval-config.nix") {
+        inherit pkgs;
+        modules = [
+          ../modules/apps
+          ../modules/fileManager
+          {
+            system.stateVersion = "26.05";
+            desktop.fileManager.yazi.enable = false;
+            desktop.fileChooser = {
+              backend = "test";
+              backends.test = {
+                launcher = pkgs.writeShellScript "test-filechooser-launcher" "exit 0";
+                terminalExecutable = "${pkgs.rio}/bin/rio";
+                rootPaths = [ pkgs.rio ];
+              };
+            };
+            desktop.fileManager.backends.test = {
+              command = [ "${pkgs.hello}/bin/hello" ];
+              executableName = "test-fm";
+            };
+            desktop.apps.chatgpt.enable = true;
+            desktop.apps.chatgpt.entries.shell.fileChooser = "desktop";
+          }
+        ];
+      };
+    in
+    !(builtins.tryEval (
+      builtins.deepSeq evaluated.config.desktop.apps.chatgpt.package.passthru.plans.shell true
+    )).success;
   evaluateWithDataDefaults =
     settings:
     (import (pkgs.path + "/nixos/lib/eval-config.nix") {
@@ -54,6 +85,7 @@ let
       modules = [
         ../modules/apps
         ../modules/fileManager
+        ../modules/terminal
         ../modules/portal
         ../modules/services/socks-tun.nix
         ../modules/storage
@@ -80,6 +112,7 @@ let
           desktop.fileManager.yazi.enable = lib.mkForce true;
           desktop.fileManager.yazi.terminal = lib.mkForce "${pkgs.rio}/bin/rio";
           desktop.fileManager.yazi.editor = "hx";
+          desktop.terminal.rio.editor.program = "hx";
           desktop.portal.termfilechooser.enable = lib.mkForce false;
         }
         settings
@@ -492,6 +525,7 @@ assert fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt6.qtMajor == 6;
 assert !(fhsBasesLib.fhsBases ? qt);
 assert !(fhsBasesLib.fhsBases ? desktop-gui-electron-media-xcb-qt);
 assert lib.all (appName: !(lib.hasInfix appName managedSource)) [ "firefox" "chatgpt" "steam-run" ];
+assert !(lib.hasInfix "rio" managedSource);
 assert builtins.length (builtins.attrNames plans) == 16;
 assert builtins.deepSeq plans (lib.all lib.id (lib.mapAttrsToList inspect plans));
 assert proxy "v2rayn" && proxy "clash-verge";
@@ -610,7 +644,7 @@ assert noPortalCapabilitiesPlan.busProxy == null;
 assert deniedPortalDefaultsRejected;
 assert configuredData.desktop.appPolicy.active.firefox.app.permissions.fileChooser == "desktop";
 assert configuredData.desktop.appPolicy.active.steam."steam-run".permissions.fileChooser == "desktop";
-assert configuredData.desktop.appPolicy.active.chatgpt.shell.permissions.fileChooser == "desktop";
+assert !(configuredData.desktop.appPolicy.active.chatgpt.shell.permissions ? fileChooser);
 assert configuredData.desktop.fileChooser.backend == "yazi";
 assert configuredData.desktop.fileChooser.portalWrapper != null;
 assert configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app".appId
@@ -927,12 +961,8 @@ assert
       base = "org.freedesktop.StatusNotifierItem";
     }
   ];
-assert configuredChatGPTShell.permissions.fileChooser == "desktop";
-assert lib.elem (portalRule "org.freedesktop.portal.FileChooser" "OpenFile") configuredChatGPTShell.busProxy.policy.calls;
-assert lib.elem (portalRule "org.freedesktop.portal.FileChooser" "SaveFile") configuredChatGPTShell.busProxy.policy.calls;
-assert lib.any (
-  call: call.interface == "org.freedesktop.portal.Request" && call.member == "Close"
-) configuredChatGPTShell.busProxy.policy.calls;
+assert !(configuredChatGPTShell.permissions ? fileChooser);
+assert configuredChatGPTShell.busProxy == null;
 assert configuredSteamPlan.permissions.tray == "status-notifier";
 assert configuredQQPlan.permissions.tray == "status-notifier";
 assert configuredWeChatPlan.permissions.tray == "status-notifier";
@@ -1070,6 +1100,8 @@ assert onlyofficeXim.environment.LC_CTYPE == "zh_CN.UTF-8";
 assert systemFonts.permissions.fonts == "system";
 assert systemFonts.environment.FONTCONFIG_FILE != "";
 assert !(plans.chatgpt.shell.run.permissions ? fonts);
+assert !(plans.chatgpt.shell.run.permissions ? fileChooser);
+assert fileChooserWithoutDisplayRejected;
 assert reject "onlyoffice" {
   desktop.apps.onlyoffice.entries.app.fonts = "system";
   desktop.appPolicy.deny = [ "fonts" ];

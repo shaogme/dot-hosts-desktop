@@ -144,8 +144,11 @@ async def main():
             if status != 0 or len(results["uris"].value) != 1:
                 raise RuntimeError(f"{title} interactive chooser selection failed")
             selected = Path(unquote(urlparse(results["uris"].value[0]).path))
-            if selected.read_text(encoding="utf-8").rstrip("\n") != expected_contents:
-                raise RuntimeError(f"{title} selected the wrong file")
+            actual_contents = selected.read_text(encoding="utf-8").rstrip("\n")
+            if actual_contents != expected_contents:
+                raise RuntimeError(
+                    f"{title} selected the wrong file: path={selected} content={actual_contents!r}"
+                )
 
         for title in ["interrupt", "yazi-cancel"]:
             status, results = await request("OpenFile", title, {})

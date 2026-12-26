@@ -1,5 +1,3 @@
-import base64
-import json
 import os
 import pty
 import signal
@@ -11,11 +9,10 @@ import fcntl
 
 
 def request_path(arguments):
-    if len(arguments) < 2 or not arguments[1].startswith("--managed-filechooser-request="):
+    if not any(argument.startswith("--chooser-file=") for argument in arguments):
         return ""
-    token = arguments[1].split("=", 1)[1]
-    token += "=" * ((4 - len(token) % 4) % 4)
-    return json.loads(base64.urlsafe_b64decode(token))["path"]
+    paths = [argument for argument in arguments if not argument.startswith("--")]
+    return paths[0] if len(paths) == 1 else ""
 
 
 def append_report(path, raw_seen, restored, resized, interrupted, status):
@@ -28,7 +25,7 @@ def append_report(path, raw_seen, restored, resized, interrupted, status):
 
 
 def run_latency_probe(master, slave, child, path, original):
-    record_path = os.path.join(os.environ["HOME"], ".sandboxes/clash-verge/filechooser-latency-record")
+    record_path = os.path.join(os.environ["HOME"], "filechooser-latency-record")
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         try:
@@ -122,6 +119,8 @@ def run_latency_probe(master, slave, child, path, original):
     ordered = sorted(latencies)
     p95 = ordered[94] / 1_000_000
     p99 = ordered[98] / 1_000_000
+    with open(os.path.join(os.environ["HOME"], "apps-vm-terminal-report"), "a", encoding="utf-8") as report:
+        report.write(f"latency-probe p95_ms={p95:.3f} p99_ms={p99:.3f} samples={len(latencies)}\n")
     if process_status != 0 or not restored or b"PTY_LATENCY_FLOOD" not in screen:
         raise SystemExit("latency probe failed forwarding, exit, or termios restoration")
     if p95 >= 50 or p99 >= 100:
@@ -136,19 +135,39 @@ def run_latency_probe(master, slave, child, path, original):
 
 def main():
     command = sys.argv[1:]
-    if not command:
-        raise SystemExit(2)
-    terminal_child = os.path.basename(command[0])
-    if terminal_child != "managed-filechooser-client":
-        raise SystemExit(f"terminal child must be managed-filechooser-client, got {terminal_child}")
-    with open(os.path.join(os.environ.get("HOME", "/tmp"), "apps-vm-terminal-report"), "a", encoding="utf-8") as report:
-        report.write(f"terminal-child={terminal_child}\n")
-    path = request_path(command)
+    if len(command) < 5 or command[:3] != [
+        "--app-id=termfilechooser",
+        "--title-placeholder=termfilechooser",
+        "-e",
+    ]:
+        raise SystemExit(f"invalid terminal chooser arguments: {command!r}")
+    yazi_command = command[3:]
+    if yazi_command[0] != "/run/app-bin/yazi":
+        raise SystemExit(f"terminal did not launch the sandbox Yazi entry: {yazi_command[0]}")
+    path = request_path(yazi_command[1:])
+    if not path:
+        raise SystemExit("terminal received invalid Yazi chooser arguments")
+    namespace_report = " ".join(
+        f"{name}={os.readlink(f'/proc/self/ns/{name}')}"
+        for name in ("user", "mnt", "pid", "ipc", "uts", "net")
+    )
+    config_ok = (
+        os.environ.get("XDG_CONFIG_HOME") == "/run"
+        and os.path.isfile("/run/rio/config.toml")
+        and os.path.isfile("/run/rio/themes/apps-vm-probe.toml")
+    )
+    with open(os.path.join(os.environ["HOME"], "apps-vm-terminal-report"), "a", encoding="utf-8") as report:
+        report.write(
+            "terminal app-id=termfilechooser title=termfilechooser "
+            f"config={int(config_ok)} namespace={namespace_report}\n"
+        )
+    with open(os.path.join(os.environ["HOME"], "filechooser-rio-namespaces"), "a", encoding="utf-8") as report:
+        report.write(namespace_report + "\n")
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     original = termios.tcgetattr(slave)
     if path.startswith("/home/app/filechooser-latency-"):
-        record_path = os.path.join(os.environ["HOME"], ".sandboxes/clash-verge/filechooser-latency-record")
+        record_path = os.path.join(os.environ["HOME"], "filechooser-latency-record")
         try:
             os.unlink(record_path)
         except FileNotFoundError:
@@ -163,11 +182,16 @@ def main():
         if slave > 2:
             os.close(slave)
         os.environ["TERM"] = "xterm-256color"
-        os.execv(command[0], command)
+        os.execv(yazi_command[0], yazi_command)
 
     os.set_blocking(master, False)
     if path.startswith("/home/app/filechooser-latency-"):
-        run_latency_probe(master, slave, pid, path, original)
+        try:
+            run_latency_probe(master, slave, pid, path, original)
+        except SystemExit as error:
+            with open(os.path.join(os.environ["HOME"], "apps-vm-terminal-report"), "a", encoding="utf-8") as report:
+                report.write(f"latency-error={error}\n")
+            raise
         os.close(master)
         os.close(slave)
         raise SystemExit(0)
@@ -205,17 +229,17 @@ def main():
             os.kill(pid, signal.SIGINT)
             interrupted = True
         if path == "/home/app/yazi-keys" and input_state == "waiting":
-            if b"\x1b[?1049h" in screen or elapsed > 3:
+            if b"keyboard-target.txt" in screen or elapsed > 5:
                 os.write(master, b"j")
                 input_state = "confirm"
-                time.sleep(0.25)
+                time.sleep(0.5)
                 os.write(master, b"\r")
         if path == "/home/app/yazi-mouse" and input_state == "waiting":
             mouse_enabled = b"\x1b[?1006h" in screen or elapsed > 3
-            if mouse_enabled:
+            if mouse_enabled and (b"mouse-target.txt" in screen or elapsed > 5):
                 os.write(master, b"\x1b[<0;55;4M\x1b[<0;55;4m")
                 input_state = "confirm"
-                time.sleep(0.25)
+                time.sleep(0.5)
                 os.write(master, b"\r")
         if path == "/home/app/yazi-cancel" and input_state == "waiting":
             if b"\x1b[?1049h" in screen or elapsed > 3:

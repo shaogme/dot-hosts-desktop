@@ -1,20 +1,11 @@
 use crate::{
-    types::{FileChooserInvocation, MAX_FRAME_SIZE, PROTOCOL_VERSION},
+    types::{FileChooserCompletion, FileChooserInvocation, MAX_FRAME_SIZE, PROTOCOL_VERSION},
     ProtocolError, TransportError,
 };
-use rustix::{
-    cmsg_space,
-    fd::{AsFd, OwnedFd},
-    io::{IoSlice, IoSliceMut},
-    net::{
-        recvmsg, sendmsg, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags,
-        SendAncillaryBuffer, SendAncillaryMessage, SendFlags,
-    },
-};
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{from_slice, to_vec};
 use std::{
     io::{Read, Write},
-    mem::MaybeUninit,
     os::unix::net::UnixStream,
 };
 
@@ -26,12 +17,46 @@ impl FileChooserTransport {
         invocation: &FileChooserInvocation,
     ) -> Result<(), TransportError> {
         Self::validate_invocation(invocation)?;
-        let payload = to_vec(invocation).map_err(|error| TransportError::Io(error.to_string()))?;
+        Self::send_value(stream, invocation)
+    }
+
+    pub fn receive_invocation(
+        stream: &UnixStream,
+    ) -> Result<FileChooserInvocation, TransportError> {
+        let invocation: FileChooserInvocation = Self::receive_value(stream)?;
+        Self::validate_invocation(&invocation)?;
+        Ok(invocation)
+    }
+
+    pub fn send_completion(stream: &UnixStream, status: i32) -> Result<(), TransportError> {
+        Self::send_value(
+            stream,
+            &FileChooserCompletion {
+                version: PROTOCOL_VERSION,
+                status,
+            },
+        )
+    }
+
+    pub fn receive_completion(stream: &UnixStream) -> Result<i32, TransportError> {
+        let completion: FileChooserCompletion = Self::receive_value(stream)?;
+        if completion.version != PROTOCOL_VERSION {
+            return Err(TransportError::Protocol(ProtocolError::UnsupportedVersion(
+                completion.version,
+            )));
+        }
+        Ok(completion.status)
+    }
+
+    fn send_value<T: Serialize>(stream: &UnixStream, value: &T) -> Result<(), TransportError> {
+        let payload = to_vec(value).map_err(|error| TransportError::Io(error.to_string()))?;
         if payload.is_empty() || payload.len() > MAX_FRAME_SIZE {
             return Err(TransportError::Protocol(ProtocolError::PayloadTooLarge));
         }
+        let payload_length = u32::try_from(payload.len())
+            .map_err(|_| TransportError::Protocol(ProtocolError::PayloadTooLarge))?;
         let mut frame = Vec::with_capacity(payload.len() + 4);
-        frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        frame.extend_from_slice(&payload_length.to_be_bytes());
         frame.extend_from_slice(&payload);
         let mut writer = stream;
         writer
@@ -39,9 +64,7 @@ impl FileChooserTransport {
             .map_err(|error| TransportError::Io(error.to_string()))
     }
 
-    pub fn receive_invocation(
-        stream: &UnixStream,
-    ) -> Result<FileChooserInvocation, TransportError> {
+    fn receive_value<T: DeserializeOwned>(stream: &UnixStream) -> Result<T, TransportError> {
         let mut header = [0_u8; 4];
         let mut reader = stream;
         reader
@@ -55,95 +78,16 @@ impl FileChooserTransport {
         reader
             .read_exact(&mut payload)
             .map_err(|error| TransportError::Io(error.to_string()))?;
-        let invocation: FileChooserInvocation =
-            from_slice(&payload).map_err(|error| TransportError::Io(error.to_string()))?;
-        Self::validate_invocation(&invocation)?;
-        Ok(invocation)
-    }
-
-    pub fn send_terminal(
-        stream: &UnixStream,
-        terminal: Option<&OwnedFd>,
-    ) -> Result<(), TransportError> {
-        let Some(terminal) = terminal else {
-            let mut writer = stream;
-            return writer
-                .write_all(&[0])
-                .map_err(|error| TransportError::Io(error.to_string()));
-        };
-        let mut control_bytes = [MaybeUninit::uninit(); cmsg_space!(ScmRights(1))];
-        let mut control = SendAncillaryBuffer::new(&mut control_bytes);
-        let descriptors = [terminal.as_fd()];
-        if !control.push(SendAncillaryMessage::ScmRights(&descriptors)) {
-            return Err(TransportError::Protocol(
-                ProtocolError::InvalidFileChooserTerminal,
-            ));
-        }
-        let sent = sendmsg(
-            stream,
-            &[IoSlice::new(&[1])],
-            &mut control,
-            SendFlags::empty(),
-        )
-        .map_err(|error| TransportError::Io(error.to_string()))?;
-        if sent != 1 {
-            return Err(TransportError::Closed);
-        }
-        Ok(())
-    }
-
-    pub fn receive_terminal(stream: &UnixStream) -> Result<Option<OwnedFd>, TransportError> {
-        let mut marker = [0_u8; 1];
-        let mut marker_slice = [IoSliceMut::new(&mut marker)];
-        let mut control_bytes = [MaybeUninit::uninit(); cmsg_space!(ScmRights(1))];
-        let mut control = RecvAncillaryBuffer::new(&mut control_bytes);
-        let result = recvmsg(
-            stream,
-            &mut marker_slice,
-            &mut control,
-            RecvFlags::CMSG_CLOEXEC,
-        )
-        .map_err(|error| TransportError::Io(error.to_string()))?;
-        if result.bytes != 1 || result.flags.contains(ReturnFlags::CTRUNC) {
-            return Err(TransportError::Protocol(
-                ProtocolError::InvalidFileChooserTerminal,
-            ));
-        }
-        let mut descriptors = Vec::new();
-        for message in control.drain() {
-            match message {
-                RecvAncillaryMessage::ScmRights(received) => descriptors.extend(received),
-                _ => return Err(TransportError::UnsupportedAncillaryMessage),
-            }
-        }
-        match (marker[0], descriptors.len()) {
-            (0, 0) => Ok(None),
-            (1, 1) => Ok(descriptors.pop()),
-            _ => Err(TransportError::Protocol(
-                ProtocolError::InvalidFileChooserTerminal,
-            )),
-        }
-    }
-
-    pub fn send_exit_status(stream: &UnixStream, status: i32) -> Result<(), TransportError> {
-        let mut writer = stream;
-        writer
-            .write_all(&status.to_be_bytes())
-            .map_err(|error| TransportError::Io(error.to_string()))
-    }
-
-    pub fn receive_exit_status(stream: &UnixStream) -> Result<i32, TransportError> {
-        let mut status = [0_u8; 4];
-        let mut reader = stream;
-        reader
-            .read_exact(&mut status)
-            .map_err(|error| TransportError::Io(error.to_string()))?;
-        Ok(i32::from_be_bytes(status))
+        from_slice(&payload).map_err(|error| TransportError::Io(error.to_string()))
     }
 
     fn validate_invocation(invocation: &FileChooserInvocation) -> Result<(), TransportError> {
-        if invocation.version != PROTOCOL_VERSION
-            || !Self::safe_component(&invocation.app_id)
+        if invocation.version != PROTOCOL_VERSION {
+            return Err(TransportError::Protocol(ProtocolError::UnsupportedVersion(
+                invocation.version,
+            )));
+        }
+        if !Self::safe_component(&invocation.app_id)
             || !Self::safe_component(&invocation.entry)
             || !Self::hex_token(&invocation.session_id)
             || !Self::hex_token(&invocation.request_id)
@@ -191,11 +135,7 @@ mod tests {
         types::{FileChooserInvocation, PROTOCOL_VERSION},
         ProtocolError, TransportError,
     };
-    use rustix::fd::OwnedFd;
-    use std::{
-        fs::File,
-        os::unix::{fs::FileTypeExt, net::UnixStream},
-    };
+    use std::{io::Write, os::unix::net::UnixStream};
 
     fn invocation() -> FileChooserInvocation {
         FileChooserInvocation {
@@ -235,9 +175,9 @@ mod tests {
         unsupported.version = PROTOCOL_VERSION - 1;
         assert!(matches!(
             FileChooserTransport::send_invocation(&sender, &unsupported),
-            Err(TransportError::Protocol(
-                ProtocolError::InvalidFileChooserRequest
-            ))
+            Err(TransportError::Protocol(ProtocolError::UnsupportedVersion(
+                3
+            )))
         ));
 
         let mut traversal = invocation();
@@ -261,37 +201,31 @@ mod tests {
     }
 
     #[test]
-    fn passes_terminal_descriptor_and_exit_status() {
+    fn exchanges_completion_status_after_an_invocation() {
         let (sender, receiver) = UnixStream::pair().expect("create protocol socket pair");
-        let terminal: OwnedFd = File::open("/dev/null").expect("open null device").into();
-
-        FileChooserTransport::send_terminal(&sender, Some(&terminal))
-            .expect("send terminal descriptor");
-        let received = File::from(
-            FileChooserTransport::receive_terminal(&receiver)
-                .expect("receive terminal descriptor")
-                .expect("terminal descriptor should be present"),
-        );
-        assert!(received
-            .metadata()
-            .expect("inspect terminal")
-            .file_type()
-            .is_char_device());
-
-        FileChooserTransport::send_exit_status(&sender, 17).expect("send child status");
+        FileChooserTransport::send_completion(&sender, 17).expect("send child status");
         assert_eq!(
-            FileChooserTransport::receive_exit_status(&receiver).expect("receive child status"),
+            FileChooserTransport::receive_completion(&receiver).expect("receive child status"),
             17
         );
     }
 
     #[test]
-    fn represents_rejected_terminal_without_a_descriptor() {
+    fn rejects_old_completion_versions() {
         let (sender, receiver) = UnixStream::pair().expect("create protocol socket pair");
-        FileChooserTransport::send_terminal(&sender, None).expect("send rejected terminal marker");
-
-        assert!(FileChooserTransport::receive_terminal(&receiver)
-            .expect("receive rejected terminal marker")
-            .is_none());
+        let payload = br#"{"version":3,"status":0}"#;
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        frame.extend_from_slice(payload);
+        let mut writer = &sender;
+        writer
+            .write_all(&frame)
+            .expect("write old completion frame");
+        assert!(matches!(
+            FileChooserTransport::receive_completion(&receiver),
+            Err(TransportError::Protocol(ProtocolError::UnsupportedVersion(
+                3
+            )))
+        ));
     }
 }

@@ -337,12 +337,9 @@ name = "managed-filechooser"
 version = "0.1.0"
 dependencies = [
  "app-instance-protocol",
- "base64",
  "rustix",
  "serde",
  "serde_json",
- "shlex",
- "signal-hook",
 ]
 
 [[package]]
