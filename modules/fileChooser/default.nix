@@ -20,7 +20,8 @@ let
       let
         portalChooser = chooserBackend.portalChooser or null;
         configFile = pkgs.writeText "managed-filechooser-config.json" (builtins.toJSON {
-          version = 3;
+          version = 4;
+          resultPathNamespace = "caller-sandbox";
           registry = cfg.managedEntries;
           fallbackCommand = portalChooser;
           capabilities = {

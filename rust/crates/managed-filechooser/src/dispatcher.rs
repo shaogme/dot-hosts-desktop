@@ -136,9 +136,9 @@ impl Dispatcher {
         }
         let selected = result_file.read_lines()?;
         RequestValidator::validate_result_count(request, selected.len())?;
-        let mut resolved = Vec::with_capacity(selected.len());
+        let mut caller_paths = Vec::with_capacity(selected.len());
         for path in selected {
-            resolved.push(FileSystem::validate_selection(
+            caller_paths.push(FileSystem::validate_selection(
                 entry,
                 &host_home,
                 &path,
@@ -146,7 +146,7 @@ impl Dispatcher {
                 request.save,
             )?);
         }
-        FileSystem::write_output(&request.output_path, &resolved)
+        FileSystem::write_output(&request.output_path, &caller_paths)
     }
 
     fn session_id(app_id: &str) -> Option<&str> {

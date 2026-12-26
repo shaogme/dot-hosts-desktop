@@ -1,4 +1,6 @@
-use crate::types::{Candidate, FileIdentity, Grant, LeafLocation, ManagedEntry, RequestId};
+use crate::types::{
+    CallerPath, Candidate, FileIdentity, Grant, LeafLocation, ManagedEntry, RequestId,
+};
 use rustix::{
     fd::OwnedFd,
     fs::{
@@ -11,7 +13,7 @@ use rustix::{
 use std::{
     fs::File,
     io::{Error, ErrorKind, Read, Result},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 const MAX_RESULT_BYTES: usize = 1_048_576;
@@ -68,7 +70,7 @@ impl FileSystem {
         selected: &str,
         directory: bool,
         save: bool,
-    ) -> Result<String> {
+    ) -> Result<CallerPath> {
         let candidate = Self::map_selection(entry, host_home, selected)?;
         if save {
             if candidate.mode != "rw" {
@@ -103,10 +105,10 @@ impl FileSystem {
                 ));
             }
         }
-        Self::resolved_path(&candidate)
+        Ok(CallerPath(selected.to_owned()))
     }
 
-    pub(super) fn write_output(path: &str, resolved: &[String]) -> Result<()> {
+    pub(super) fn write_output(path: &str, caller_paths: &[CallerPath]) -> Result<()> {
         if !Self::canonical_absolute(path) {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -124,11 +126,12 @@ impl FileSystem {
         }
         ftruncate(&descriptor, 0)?;
         let mut payload = Vec::new();
-        for path in resolved {
+        for caller_path in caller_paths {
+            let path = &caller_path.0;
             if path.contains('\n') || path.contains('\0') {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
-                    "resolved path cannot be represented as one output line",
+                    "caller path cannot be represented as one output line",
                 ));
             }
             payload.extend_from_slice(path.as_bytes());
@@ -146,25 +149,31 @@ impl FileSystem {
         }
         let mut candidates = Vec::new();
         if Self::has_prefix(selected, &entry.home) {
-            candidates.push(Candidate {
-                internal: entry.home.clone(),
-                root: format!(
-                    "{}/.sandboxes/{}",
-                    host_home.trim_end_matches('/'),
-                    entry.domain
-                ),
-                suffix: Self::suffix(selected, &entry.home),
-                mode: "rw".to_owned(),
-            });
+            candidates.push((
+                entry.home.len(),
+                Candidate {
+                    root: format!(
+                        "{}/.sandboxes/{}",
+                        host_home.trim_end_matches('/'),
+                        entry.domain
+                    ),
+                    suffix: Self::suffix(selected, &entry.home),
+                    mode: "rw".to_owned(),
+                },
+            ));
         }
         for grant in &entry.grants {
             if Self::has_prefix(selected, &grant.internal) {
-                candidates.push(Self::grant_candidate(grant, host_home, selected));
+                candidates.push((
+                    grant.internal.len(),
+                    Self::grant_candidate(grant, host_home, selected),
+                ));
             }
         }
         let candidate = candidates
             .into_iter()
-            .max_by_key(|candidate| candidate.internal.len())
+            .max_by_key(|(internal_length, _)| *internal_length)
+            .map(|(_, candidate)| candidate)
             .ok_or_else(|| {
                 Error::new(
                     ErrorKind::PermissionDenied,
@@ -196,7 +205,6 @@ impl FileSystem {
                 .to_owned()
         };
         Candidate {
-            internal: grant.internal.clone(),
             root,
             suffix: Self::suffix(selected, &grant.internal),
             mode: grant.mode.clone(),
@@ -211,18 +219,6 @@ impl FileSystem {
         } else {
             path[prefix.len() + 1..].to_owned()
         }
-    }
-
-    fn resolved_path(candidate: &Candidate) -> Result<String> {
-        let mut path = PathBuf::from(&candidate.root);
-        if !candidate.suffix.is_empty() {
-            for component in candidate.suffix.split('/') {
-                path.push(component);
-            }
-        }
-        path.into_os_string()
-            .into_string()
-            .map_err(|_| Error::new(ErrorKind::InvalidData, "resolved path is not valid UTF-8"))
     }
 
     fn locate_leaf(root: &str, suffix: &str) -> Result<LeafLocation> {
@@ -599,7 +595,7 @@ impl Drop for RequestResultFile {
 #[cfg(test)]
 mod tests {
     use super::{FileSystem, RequestResultFile};
-    use crate::types::{Grant, ManagedEntry};
+    use crate::types::{CallerPath, Grant, ManagedEntry};
     use std::{
         env::temp_dir,
         fs::{
@@ -662,14 +658,17 @@ mod tests {
         symlink("target", sandbox.join("link"))?;
         let mut managed = entry();
         managed.grants.clear();
-        assert!(FileSystem::validate_selection(
-            &managed,
-            home.string(),
-            "/home/app/target",
-            false,
-            false,
-        )
-        .is_ok());
+        assert_eq!(
+            FileSystem::validate_selection(
+                &managed,
+                home.string(),
+                "/home/app/target",
+                false,
+                false,
+            )?
+            .0,
+            "/home/app/target"
+        );
         assert!(FileSystem::validate_selection(
             &managed,
             home.string(),
@@ -705,11 +704,68 @@ mod tests {
                 "/home/app/deep/chosen.txt",
                 false,
                 false,
-            )?,
-            grant_root
-                .join("chosen.txt")
-                .to_str()
-                .expect("UTF-8 test path")
+            )?
+            .0,
+            "/home/app/deep/chosen.txt"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn home_target_grants_validate_host_objects_and_return_caller_paths() -> Result<()> {
+        let home = TemporaryDirectory::new()?;
+        let grant_root = home.0.join("Chooser target");
+        create_dir_all(&grant_root)?;
+        write(grant_root.join("existing.txt"), b"grant")?;
+        let mut managed = entry();
+        managed.grants = vec![Grant {
+            internal: "/home/app/Chooser target".to_owned(),
+            base: "HOME".to_owned(),
+            path: "Chooser target".to_owned(),
+            mode: "rw".to_owned(),
+            kind: "directory".to_owned(),
+        }];
+
+        assert_eq!(
+            FileSystem::validate_selection(
+                &managed,
+                home.string(),
+                "/home/app/Chooser target/existing.txt",
+                false,
+                false,
+            )?
+            .0,
+            "/home/app/Chooser target/existing.txt"
+        );
+        assert_eq!(
+            FileSystem::validate_selection(
+                &managed,
+                home.string(),
+                "/home/app/Chooser target/saved.txt",
+                false,
+                true,
+            )?
+            .0,
+            "/home/app/Chooser target/saved.txt"
+        );
+        assert!(grant_root.join("saved.txt").is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn output_writer_preserves_caller_paths_and_selection_order() -> Result<()> {
+        let directory = TemporaryDirectory::new()?;
+        let output = directory.0.join("output");
+        FileSystem::write_output(
+            output.to_str().expect("UTF-8 output path"),
+            &[
+                CallerPath("/grants/coding/a".to_owned()),
+                CallerPath("/home/app/document.txt".to_owned()),
+            ],
+        )?;
+        assert_eq!(
+            read_to_string(output)?,
+            "/grants/coding/a\n/home/app/document.txt\n"
         );
         Ok(())
     }
@@ -733,7 +789,7 @@ mod tests {
         symlink(&target, &output)?;
         assert!(FileSystem::write_output(
             output.to_str().expect("UTF-8 output path"),
-            &["/selected/file".to_owned()],
+            &[CallerPath("/selected/file".to_owned())],
         )
         .is_err());
         assert_eq!(read_to_string(target)?, "keep");

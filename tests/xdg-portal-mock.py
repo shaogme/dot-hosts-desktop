@@ -2,7 +2,6 @@ import asyncio
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -174,6 +173,11 @@ async def main():
                     "yazi-cancel": "/home/app/yazi-cancel",
                     "latency-under-cap": "/home/app/filechooser-latency-under-cap",
                     "latency-at-cap": "/home/app/filechooser-latency-at-cap",
+                    "coding-grant": "/home/app/filechooser-coding-grant",
+                    "coding-directory": "/home/app/filechooser-coding-directory",
+                    "coding-multiple": "/home/app/filechooser-coding-multiple",
+                    "home-target": "/home/app/filechooser-home-target",
+                    "home-target-save": "/home/app/filechooser-home-target-save",
                 }.get(title, "/home/app")
                 command = [dispatcher, *flags, initial_path, str(output_path), "0", app_id]
                 result = subprocess.run(command, env=environment, check=False)
@@ -181,18 +185,7 @@ async def main():
                 status = 0 if result.returncode == 0 else 1
                 if status == 0:
                     selected_paths = output_path.read_text(encoding="utf-8").splitlines()
-                    for index, selected_path in enumerate(selected_paths):
-                        selected = Path(selected_path)
-                        target_directory = document_path.parent
-                        target_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-                        if directory:
-                            target = target_directory / f"selected-directory-{current_request}-{index}"
-                            shutil.rmtree(target, ignore_errors=True)
-                            shutil.copytree(selected, target)
-                        else:
-                            target = target_directory / f"received-{current_request}-{index}.txt"
-                            shutil.copyfile(selected, target)
-                        uris.append("file://" + quote(str(target), safe="/"))
+                    uris = ["file://" + quote(selected_path, safe="/") for selected_path in selected_paths]
                 output_path.unlink(missing_ok=True)
                 with open(log_path + ".filechooser", "a", encoding="utf-8") as log:
                     log.write(f"{method} {title} status={status} app={app_id}\n")

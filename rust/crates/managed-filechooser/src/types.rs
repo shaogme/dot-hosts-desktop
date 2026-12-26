@@ -35,6 +35,7 @@ pub(super) struct Capabilities {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct DispatcherConfig {
     pub(super) version: u32,
+    pub(super) result_path_namespace: String,
     pub(super) registry: BTreeMap<String, ManagedEntry>,
     pub(super) fallback_command: Option<Vec<String>>,
     pub(super) capabilities: Capabilities,
@@ -42,8 +43,9 @@ pub(super) struct DispatcherConfig {
 
 pub(super) type RequestId = String;
 
+pub(super) struct CallerPath(pub(super) String);
+
 pub(super) struct Candidate {
-    pub(super) internal: String,
     pub(super) root: String,
     pub(super) suffix: String,
     pub(super) mode: String,

@@ -115,6 +115,12 @@ let
             /tmp/import/*|/tmp/app-import-inbox/*) cat "$1" > "$HOME/portal-received"; exit 0 ;;
           esac
         ''}
+        ${lib.optionalString (id == "peazip") ''
+          case "''${1-}" in
+            filechooser) exec ${trayProbePython}/bin/python3 ${./apps-filechooser-probe.py} full ;;
+            filechooser-*) exec ${trayProbePython}/bin/python3 ${./apps-filechooser-probe.py} "''${1#filechooser-}" ;;
+          esac
+        ''}
         ${lib.optionalString (id == "firefox" || id == "firefox-developer-edition") ''
           if [ "''${1-}" = hold ]; then
             touch "$HOME/log-probe-ready"
@@ -359,6 +365,16 @@ let
         selected = ["/tmp/chooser-outside"]
     elif initial_path == "/home/app/filechooser-symlink":
         selected = [os.path.join(os.environ["HOME"], "portal-symlink")]
+    elif initial_path == "/home/app/filechooser-coding-grant":
+        selected = ["/grants/coding/a"]
+    elif initial_path == "/home/app/filechooser-coding-directory":
+        selected = ["/grants/coding"]
+    elif initial_path == "/home/app/filechooser-coding-multiple":
+        selected = ["/grants/coding/a", "/home/app/Chooser target/readme.txt"]
+    elif initial_path == "/home/app/filechooser-home-target":
+        selected = ["/home/app/Chooser target/readme.txt"]
+    elif mode == "save" and initial_path == "/home/app/filechooser-home-target-save":
+        selected = ["/home/app/Chooser target/saved.txt"]
     elif mode == "save" and initial_path == "/grants/input":
         selected = ["/grants/input"]
     elif mode == "open" and multiple:
@@ -551,6 +567,27 @@ let
   fileChooserNoLogProbe = probe "clash-verge"
     (lib.recursiveUpdate fileChooserProbeSettings { app.logging.enable = false; })
     fileChooserProbeBackend;
+  fileChooserNamespaceProbeSettings = {
+    app.fileManager = null;
+    app.fileChooser = "desktop";
+    app.grants.coding = {
+      purpose = "output";
+      mode = "rw";
+      source.root = "coding";
+      source.relative = "coding";
+      reason = "FileChooser caller path VM test";
+    };
+    app.grants."home-target" = {
+      purpose = "output";
+      mode = "rw";
+      source.home = "Chooser target";
+      target.home = "Chooser target";
+      reason = "FileChooser HOME target VM test";
+    };
+  };
+  fileChooserNamespaceProbe = probe "peazip" fileChooserNamespaceProbeSettings (
+    fileChooserProbeBackend // { roots.coding = "/data"; }
+  );
   directChooserTerminal = pkgs.writeShellScriptBin "apps-vm-chooser-terminal" ''
     exec ${pkgs.python3}/bin/python3 ${./apps-vm-chooser-terminal.py} "$@"
   '';
@@ -586,6 +623,28 @@ let
                   path = "Chooser input.txt";
                   mode = "ro";
                   kind = "file";
+                }
+              ];
+            };
+            managedEntries."managed-app-filechooser-peazip-app" = {
+              appId = "peazip";
+              entry = "app";
+              domain = "peazip";
+              home = "/home/app";
+              grants = [
+                {
+                  internal = "/grants/coding";
+                  base = "/data";
+                  path = "coding";
+                  mode = "rw";
+                  kind = "directory";
+                }
+                {
+                  internal = "/home/app/Chooser target";
+                  base = "HOME";
+                  path = "Chooser target";
+                  mode = "rw";
+                  kind = "directory";
                 }
               ];
             };
@@ -917,6 +976,14 @@ let
           exit 1
         fi
         grep -Fx 'Selected portal document: private app file' filechooser.log
+        if ! ${fileChooserNamespaceProbe}/bin/peazip filechooser-namespace-contract >filechooser-namespace.log 2>&1; then
+          cat filechooser-namespace.log
+          cat portal.log.filechooser || true
+          cat "$HOME/.local/state/managed-apps/peazip/app.log" || true
+          exit 1
+        fi
+        grep -Fx 'Managed FileChooser returned usable caller namespace paths' filechooser-namespace.log
+        test "$(cat "$HOME/Chooser target/saved.txt")" = 'saved through HOME target grant'
         grep -F ' /run/app-bin/yazi ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
         grep -Fx 'tools=1 config=1' "$HOME/.sandboxes/clash-verge/filechooser-runtime-report"
         grep -F ' /run/app-bin/managed-filechooser-launcher ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
@@ -973,6 +1040,31 @@ assert len(sessions) == 1, f"one sandbox run used multiple session IDs: {session
 Path(sys.argv[1]).parent.joinpath("filechooser-primary-session").write_text(
     next(iter(sessions)), encoding="utf-8"
 )
+PY
+        ${pkgs.python3}/bin/python3 - portal.log.filechooser <<'PY'
+import re
+import sys
+from pathlib import Path
+
+expected = {
+    "OpenFile coding-grant": 0,
+    "OpenFile coding-directory": 0,
+    "OpenFile home-target": 0,
+    "OpenFile coding-multiple": 0,
+    "SaveFile home-target-save": 0,
+}
+lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+sessions = set()
+for prefix, status in expected.items():
+    pattern = re.compile(
+        rf"^{re.escape(prefix)} status={status} "
+        r"app=managed-app-filechooser-peazip-app-([0-9a-f]{32})$"
+    )
+    matches = [pattern.fullmatch(line) for line in lines]
+    if not any(matches):
+        raise AssertionError(f"missing caller namespace chooser log: {prefix}")
+    sessions.update(match.group(1) for match in matches if match)
+assert len(sessions) == 1, f"one PeaZip sandbox run used multiple session IDs: {sessions}"
 PY
         grep -F 'ctty=ok session=' "$HOME/.sandboxes/clash-verge/filechooser-tty-report"
         if grep -aF 'managed chooser tty-probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
@@ -1354,6 +1446,7 @@ pkgs.testers.nixosTest {
       portalSettingsProbe
       fileChooserProbe
       fileChooserNoLogProbe
+      fileChooserNamespaceProbe
       fileChooserDispatcher
       fileChooserCapabilityDispatcher
       directChooserTerminal
@@ -1389,7 +1482,7 @@ pkgs.testers.nixosTest {
     machine.succeed("nft 'add chain inet socks_tun_bypass verify { type filter hook output priority -149; }'")
     machine.succeed("nft add rule inet socks_tun_bypass verify ip daddr 192.0.2.44 tcp dport 18081 meta mark 0x55 counter")
     machine.succeed("for d in /mnt /media /data /run/media /dev/shm; do mkdir -p $d; touch $d/marker; chmod 666 $d/marker; done")
-    machine.succeed("mkdir -p /data/downloads/telegram-desktop /data/files; echo 'download fixture' >/data/downloads/telegram-desktop/marker; echo 'shared fixture' >/data/files/outgoing; chown -R alice:users /data")
+    machine.succeed("mkdir -p /data/downloads/telegram-desktop /data/files /data/coding '/home/alice/Chooser target'; echo 'download fixture' >/data/downloads/telegram-desktop/marker; echo 'shared fixture' >/data/files/outgoing; echo 'coding fixture' >/data/coding/a; echo 'home target fixture' >'/home/alice/Chooser target/readme.txt'; chown -R alice:users /data '/home/alice/Chooser target'")
     machine.succeed("install -d -o alice -g users /home/alice/.local /home/alice/.local/share /home/alice/.local/share/dbus-1 /home/alice/.local/share/dbus-1/services; cat >/home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service <<'EOF'\n[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} ${downloads}/bin/telegram-desktop /home/alice/portal.log ${fileChooserDispatcher}/bin/managed-filechooser ${directChooserTerminal}/bin/apps-vm-chooser-terminal\nEOF\nchown alice:users /home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service")
     machine.succeed("loginctl enable-linger alice; systemctl start user@1234.service")
     machine.fail("su - bob -c '${v}/bin/v2rayn first'")

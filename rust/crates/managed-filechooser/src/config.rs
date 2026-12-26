@@ -29,10 +29,16 @@ impl ConfigLoader {
     }
 
     fn validate(config: &DispatcherConfig) -> Result<()> {
-        if config.version != 3 {
+        if config.version != 4 {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "unsupported configuration version",
+            ));
+        }
+        if config.result_path_namespace != "caller-sandbox" {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "unsupported managed result path namespace",
             ));
         }
         if let Some(command) = &config.fallback_command {
@@ -176,7 +182,8 @@ mod tests {
 
     fn config_json() -> Value {
         json!({
-            "version": 3,
+            "version": 4,
+            "resultPathNamespace": "caller-sandbox",
             "registry": {
                 "managed-app-filechooser-demo-app": {
                     "appId": "demo",
@@ -203,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_version_three_and_fallback_command() {
+    fn accepts_version_four_and_fallback_command() {
         let contents = to_vec(&config_json()).expect("valid test JSON");
         assert!(ConfigLoader::parse(&contents).is_ok());
     }
@@ -221,11 +228,31 @@ mod tests {
         );
 
         let mut value = config_json();
+        value["version"] = json!(3);
+        let contents = to_vec(&value).expect("valid test JSON");
+        assert_eq!(
+            ConfigLoader::parse(&contents)
+                .expect_err("version three must be rejected")
+                .kind(),
+            ErrorKind::InvalidData
+        );
+
+        let mut value = config_json();
         value["version"] = json!(2);
         let contents = to_vec(&value).expect("valid test JSON");
         assert_eq!(
             ConfigLoader::parse(&contents)
                 .expect_err("unknown versions must be rejected")
+                .kind(),
+            ErrorKind::InvalidData
+        );
+
+        let mut value = config_json();
+        value["resultPathNamespace"] = json!("host");
+        let contents = to_vec(&value).expect("valid test JSON");
+        assert_eq!(
+            ConfigLoader::parse(&contents)
+                .expect_err("only the caller sandbox namespace is supported")
                 .kind(),
             ErrorKind::InvalidData
         );
