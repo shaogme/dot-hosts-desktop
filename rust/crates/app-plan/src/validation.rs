@@ -185,7 +185,7 @@ impl ManifestValidator {
     }
 
     fn validate_phase(phase: &PhasePlan, expected_kind: PhaseKind) -> Result<(), ManifestError> {
-        if phase.version != 8 {
+        if phase.version != 9 {
             return Err(ManifestError::Invalid(
                 "unsupported plan version".to_owned(),
             ));
@@ -624,7 +624,7 @@ mod tests {
     fn run_manifest() -> Value {
         json!({
             "run": {
-                "version": 8,
+                "version": 9,
                 "id": "fixture-app",
                 "entry": "app",
                 "domain": "fixture-app",
@@ -697,7 +697,10 @@ mod tests {
             "policy": {
                 "see": [],
                 "talk": [],
-                "start_services": ["org.freedesktop.portal.Desktop"],
+                "start_services": [
+                    {"kind": "exact", "base": "org.freedesktop.portal.Desktop"},
+                    {"kind": "namespace", "base": "org.example.Firefox"}
+                ],
                 "own": [{"kind": "pid_id", "base": "org.example.StatusNotifierItem"}],
                 "calls": [{
                     "name": {"kind": "exact", "base": "org.freedesktop.portal.Desktop"},
@@ -802,8 +805,8 @@ mod tests {
             .as_object_mut()
             .expect("policy object")
             .remove("start_services");
-        let defaulted: BusProxyPlan =
-            from_value(missing_start_services).expect("older policy defaults service activation");
+        let defaulted: BusProxyPlan = from_value(missing_start_services)
+            .expect("omitted service activation defaults to an empty list");
         assert!(defaulted.policy.start_services.is_empty());
 
         let mut missing_backend = input.clone();
@@ -819,14 +822,26 @@ mod tests {
         assert!(ManifestValidator::parse_json(&malformed_pid_id.to_string()).is_err());
 
         let mut malformed_start_service = input.clone();
-        malformed_start_service["run"]["busProxy"]["policy"]["start_services"][0] =
-            json!("org.example.*");
+        malformed_start_service["run"]["busProxy"]["policy"]["start_services"][0] = json!({
+            "kind": "namespace",
+            "base": "org.example.*"
+        });
         assert!(ManifestValidator::parse_json(&malformed_start_service.to_string()).is_err());
+
+        let mut legacy_start_service = input.clone();
+        legacy_start_service["run"]["busProxy"]["policy"]["start_services"][0] =
+            json!("org.freedesktop.portal.Desktop");
+        assert!(ManifestValidator::parse_json(&legacy_start_service.to_string()).is_err());
+
+        let mut malformed_start_service_kind = input.clone();
+        malformed_start_service_kind["run"]["busProxy"]["policy"]["start_services"][0]["kind"] =
+            json!("pid_id");
+        assert!(ManifestValidator::parse_json(&malformed_start_service_kind.to_string()).is_err());
 
         let mut duplicate_start_service = input.clone();
         duplicate_start_service["run"]["busProxy"]["policy"]["start_services"] = json!([
-            "org.freedesktop.portal.Desktop",
-            "org.freedesktop.portal.Desktop"
+            {"kind": "exact", "base": "org.freedesktop.portal.Desktop"},
+            {"kind": "exact", "base": "org.freedesktop.portal.Desktop"}
         ]);
         assert!(ManifestValidator::parse_json(&duplicate_start_service.to_string()).is_err());
 
@@ -852,8 +867,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pre_v8_plans_and_legacy_closure_file_sources() {
-        for version in [1, 2, 3, 4, 5, 6, 7] {
+    fn rejects_pre_v9_plans_and_legacy_closure_file_sources() {
+        for version in [1, 2, 3, 4, 5, 6, 7, 8] {
             let mut old_version = run_manifest();
             old_version["run"]["version"] = json!(version);
             assert!(ManifestValidator::parse_json(&old_version.to_string()).is_err());

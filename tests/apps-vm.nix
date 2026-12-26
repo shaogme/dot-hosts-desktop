@@ -1329,6 +1329,24 @@ PY
           cat "$label-first-open.log"
           exit 1
         fi
+        ${pkgs.xdg-utils}/bin/xdg-open \
+          "http://192.0.2.44:18081/$label-second" >"$label-second-open.log" 2>&1 &
+        for i in {1..600}; do
+          if grep -Fxq "/$label-second" /tmp/apps-vm-http-requests; then break; fi
+          sleep .1
+        done
+        grep -Fxq "/$label-second" /tmp/apps-vm-http-requests || {
+          cat "$label-second-open.log" sway.log "$firefox_log"
+          ${pkgs.procps}/bin/pgrep -a firefox || true
+          ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true && echo "Firefox instance lock was released unexpectedly"
+          cat /tmp/apps-vm-http-requests
+          exit 1
+        }
+        if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+          cat "$label-second-open.log"
+          echo "Firefox instance lock was released after the second URL"
+          exit 1
+        fi
       }
       test_reused_sandbox_forwarding() {
         app_id="$1"

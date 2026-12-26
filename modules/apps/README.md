@@ -67,7 +67,7 @@
 
 **路由与文件选择器的组合限制：** `route = "bypass"` 通过 `sg proxy-bypass` 改变进程的 GID；宿主的 XDG Document Portal 是未启用 `allow_other` 的 FUSE 文件系统，要求调用者的 UID/GID 与挂载者一致。两者不能同时使用，策略编译器会拒绝该组合。基础配置在 v2rayN 和 Clash Verge 启用 bypass 时不默认开启 FileChooser；关闭入口的 bypass 后，原有 FileChooser 默认值自动恢复。Portal Settings、托盘、宿主 URI 打开、显式 grant 以及 `--app-import` 不受此限制。不要通过开放 FUSE 的 `allow_other` 或取消代理路由来绕过此限制。
 
-应用专属的 D-Bus 规则在对应的 `policy.nix` 文件中声明为 `entries.<entry>.bus`，包括 `talk`、`own`、`calls`、`broadcasts`、`callbacks`、`unicast_signals` 和精确的 `start_services` 名单。公共策略编译器合并这些规则与由通用权限（例如 Portal、FileChooser、托盘）生成的规则。服务激活名单只允许启动列出的 well-known name，本身不会开放普通方法调用；入口设置不能覆盖应用策略里的这组规则。
+应用专属的 D-Bus 规则在对应的 `policy.nix` 文件中声明为 `entries.<entry>.bus`，包括 `talk`、`own`、`calls`、`broadcasts`、`callbacks`、`unicast_signals` 和 `start_services` selector。公共策略编译器合并这些规则与由通用权限（例如 Portal、FileChooser、托盘）生成的规则。服务激活 selector 只允许匹配的 well-known name，本身不会开放普通方法调用；入口设置不能覆盖应用策略里的这组规则。
 
 ### 各应用入口的默认策略
 
@@ -108,7 +108,7 @@
 
 `activate-window` 仅对无参数调用查询 Niri。launcher 从入口声明的精确 `app_id` 中选择窗口，优先当前聚焦窗口，再按 `focus_timestamp` 最近者和窗口 ID 排序；聚焦后会验证目标仍存在且已聚焦。查找失败、Niri 不可用或无匹配窗口时启动独立沙箱。URI、文件或其它参数总是启动独立沙箱，确保打开请求不会被丢弃。并发启动通过短期 host lock 协调。
 
-`independent` 每次调用都启动新沙箱。计划 schema 为 v8；v7 及更早版本 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
+`independent` 每次调用都启动新沙箱。计划 schema 为 v9；v8 及更早版本 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
 
 启用应用时，`config/apps/default.nix` 会为图形 `app` 入口默认选择 `portal = "desktop"`、`graphics = "render"` 和 `fonts = "system"`；这些默认使用 `lib.mkDefault`，可由主机配置覆盖为 `null`。Portal 权限只加在图形 `app`，不会传给 ChatGPT 的 `shell`、`container`、`vm` 或 Steam 的 `steam-run`。Settings `Read` / `ReadAll` 和广播 `SettingChanged` 都由 Portal 权限单独控制；Portal 权限或 FileChooser 权限任一启用时才开放精确 Portal 对象上的 `Properties.Get`。客户端可通过这些方法读取 `org.freedesktop.appearance/color-scheme` 并接收配色变更。Portal 路由由宿主 Niri 会话配置；图形会话启动时会预启动 `xdg-desktop-portal`，服务环境设置 `XDG_CURRENT_DESKTOP=niri`，启用 darkman Settings 后端时门户服务排在 darkman 之后。
 
@@ -208,11 +208,11 @@ desktop.apps.vscode.entries.app.grants.repo = {
 
 ### XDG 应用互相调用
 
-图形入口默认获得可选权限 `xdgOpen = "host"`。它在沙箱私有目录提供 `xdg-open`，放在 `PATH` 最前端。未声明默认文件处理器的入口会代理 Portal `OpenURI` 和 `OpenFile`，并强制 GIO 使用 Portal；启用本地默认文件处理器的入口只代理 `OpenURI`，`xdg-open` 的本地路径和本机 `file:` URI 会在当前沙箱调用该处理器，其它 URI 继续交给宿主 Portal。Portal Settings、FileChooser 或 `xdgOpen` 任一功能会将 `org.freedesktop.portal.Desktop` 精确加入服务激活 allowlist；这不会开放 Portal 方法或 `talk`。`talk` 只授权普通 D-Bus 访问，不能单独启动服务；服务激活名单也不会代替各功能的窄 `calls` 和广播规则。D-Bus 权限以类型化计划传给代理，launcher 在 0700 runtime 子目录中独占创建 0600 JSON 配置并使用上游 v1 schema 启动代理。
+图形入口默认获得可选权限 `xdgOpen = "host"`。它在沙箱私有目录提供 `xdg-open`，放在 `PATH` 最前端。未声明默认文件处理器的入口会代理 Portal `OpenURI` 和 `OpenFile`，并强制 GIO 使用 Portal；启用本地默认文件处理器的入口只代理 `OpenURI`，`xdg-open` 的本地路径和本机 `file:` URI 会在当前沙箱调用该处理器，其它 URI 继续交给宿主 Portal。Portal Settings、FileChooser 或 `xdgOpen` 任一功能会将 `org.freedesktop.portal.Desktop` 以 exact selector 加入服务激活规则；这不会开放 Portal 方法或 `talk`。`talk` 只授权普通 D-Bus 访问，不能单独启动服务；服务激活规则也不会代替各功能的窄 `calls` 和广播规则。D-Bus 权限以类型化计划传给代理，launcher 在 0700 runtime 子目录中独占创建 0600 JSON 配置并使用 v2 schema 启动代理。
 
 本地默认处理器的入口不开放 `org.freedesktop.portal.OpenFile`。应用直接调用该 Portal 方法会被拒绝；经 `xdg-open` 打开的本地路径仍沿用当前入口已有的 HOME 和文件授权。入口未选择带默认打开能力的 backend，或将 `fileManager` 设为 `null` 时，保留原有 Portal `OpenFile` 行为。宿主 MIME 默认项、宿主 `applications` 目录和 URI scheme handler 不会进入沙箱。
 
-Firefox 还需要通过 `dbus` 代理自身的会话名称，才能在同构建共享沙箱中接收后续链接。计划使用上游 JSON v1 的 `callbacks` 规则，限定唯一发送方发往客户端 unique name 或 Firefox 自有名称的 `/org/mozilla/firefox/Remote.OpenURL`；`unicast_signals` 也由类型化计划支持，未配置时不增加入站信号权限。稳定版使用 `firefox`，Developer Edition 使用 `firefox-developer-edition`；两者都不开放宿主会话总线的其他服务。
+Firefox 还需要通过 `dbus` 代理自身的会话名称，才能在同构建共享沙箱中接收后续链接。计划使用代理 v2 的 `callbacks` 规则，限定唯一发送方发往客户端 unique name 或 Firefox 自有名称的 `/org/mozilla/firefox/Remote.OpenURL`；服务激活规则分别精确允许 `org.mozilla.firefox`、`org.mozilla.firefox_dev`，并允许这两个基名下的 profile 子名称；`unicast_signals` 也由类型化计划支持，未配置时不增加入站信号权限。稳定版使用 `firefox`，Developer Edition 使用 `firefox-developer-edition`；两者都不开放宿主会话总线的其他服务。
 
 app→app 的本地文件交接要求目标入口声明并启用 `files.import`；启动器会把 Portal 文档中的普通文件复制为沙箱内只读文件。目录授权仍应使用 grant。此权限不会把宿主 XDG 配置目录或完整用户会话总线挂入沙箱。若要关闭某个入口的宿主程序调用，可覆盖：
 
@@ -267,7 +267,7 @@ desktop.apps.steam.entries.app.gamepad = "joystick";
 
 ### 托管应用文件管理器
 
-入口可通过 `desktop.apps.<app>.entries.<entry>.fileManager` 选择已注册的后端 ID。设置为 `null` 会关闭该入口的文件管理器和它声明的默认文件关联；未注册的 ID 会在应用求值时报告对应应用、入口和缺失 ID。此字段控制入口闭包、可选配置挂载、独立启动命令和后端声明的桌面集成，不属于权限策略，也不会写入 v8 run plan。基础配置会为清单中启用的入口设置默认后端；主机可逐入口覆盖或关闭：
+入口可通过 `desktop.apps.<app>.entries.<entry>.fileManager` 选择已注册的后端 ID。设置为 `null` 会关闭该入口的文件管理器和它声明的默认文件关联；未注册的 ID 会在应用求值时报告对应应用、入口和缺失 ID。此字段控制入口闭包、可选配置挂载、独立启动命令和后端声明的桌面集成，不属于权限策略，也不会写入 v9 run plan。基础配置会为清单中启用的入口设置默认后端；主机可逐入口覆盖或关闭：
 
 ```nix
 desktop.apps.firefox.entries.app.fileManager = "backend-id";

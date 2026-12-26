@@ -253,7 +253,7 @@ mod tests {
     use serde_json::{from_value, json};
 
     #[test]
-    fn serializes_multiple_backends_and_routes_as_upstream_v1() {
+    fn serializes_multiple_backends_and_routes_as_proxy_v1() {
         let bus_proxy: BusProxyPlan = from_value(json!({
             "backends": [
                 {"name": "session", "address": {"kind": "session"}},
@@ -269,7 +269,7 @@ mod tests {
             "policy": {
                 "see": [],
                 "talk": [],
-                "start_services": ["org.freedesktop.portal.Desktop"],
+                "start_services": [{"kind": "exact", "base": "org.freedesktop.portal.Desktop"}],
                 "own": [],
                 "calls": [],
                 "broadcasts": [{
@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(config["proxies"][0]["default_backend"], "session");
         assert_eq!(
             config["proxies"][0]["policy"]["start_services"],
-            json!(["org.freedesktop.portal.Desktop"])
+            json!([{"kind": "exact", "base": "org.freedesktop.portal.Desktop"}])
         );
         assert_eq!(config["proxies"][0]["routes"][0]["backend"], "container");
         assert_eq!(

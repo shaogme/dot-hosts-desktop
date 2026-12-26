@@ -169,7 +169,7 @@ let
         closureMounts = lib.filter (mount: mount.kind == "closure") r.mounts;
       in
       r.id == id
-      && r.version == 8
+      && r.version == 9
       && r.entry == entry
       && !(r ? bus)
       && !(r ? fileManager)
@@ -618,7 +618,7 @@ assert !(configuredData.desktop.appPolicy.active.chatgpt.vm.permissions ? portal
 assert configuredSteamPlan.permissions.portal == "desktop";
 assert !(configuredData.desktop.appPolicy.active.steam."steam-run".permissions ? portal);
 assert portalOnlyPlan.busProxy.policy.start_services == [
-  "org.freedesktop.portal.Desktop"
+  { kind = "exact"; base = "org.freedesktop.portal.Desktop"; }
 ];
 assert lib.all (
   member:
@@ -791,8 +791,9 @@ assert lib.any (
   && rule.member == "OpenURL"
 ) configuredFirefoxPlan.busProxy.policy.calls;
 assert configuredFirefoxPlan.busProxy.policy.start_services == [
-  "org.mozilla.firefox"
-  "org.freedesktop.portal.Desktop"
+  { kind = "exact"; base = "org.mozilla.firefox"; }
+  { kind = "namespace"; base = "org.mozilla.firefox"; }
+  { kind = "exact"; base = "org.freedesktop.portal.Desktop"; }
 ];
 assert lib.any (
   rule:
@@ -849,9 +850,11 @@ assert
     }
   ];
 assert configuredFirefoxDeveloperPlan.busProxy.policy.start_services == [
-  "org.mozilla.firefox_dev"
-  "org.mozilla.firefox"
-  "org.freedesktop.portal.Desktop"
+  { kind = "exact"; base = "org.mozilla.firefox_dev"; }
+  { kind = "namespace"; base = "org.mozilla.firefox_dev"; }
+  { kind = "exact"; base = "org.mozilla.firefox"; }
+  { kind = "namespace"; base = "org.mozilla.firefox"; }
+  { kind = "exact"; base = "org.freedesktop.portal.Desktop"; }
 ];
 assert lib.all
   (

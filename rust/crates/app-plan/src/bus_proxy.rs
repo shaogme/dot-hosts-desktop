@@ -1,6 +1,6 @@
 use crate::types::{
     BusBackendAddress, BusInboundRule, BusMethodRule, BusNamePattern, BusNameSelector,
-    BusPathPattern, BusProxyPlan,
+    BusPathPattern, BusProxyPlan, BusServiceSelector,
 };
 use std::collections::BTreeSet;
 
@@ -60,13 +60,17 @@ impl BusProxyValidator {
         for selector in proxy.policy.see.iter().chain(&proxy.policy.talk) {
             Self::validate_name_selector(selector)?;
         }
-        let mut start_services = BTreeSet::new();
-        for name in &proxy.policy.start_services {
-            if !Self::valid_bus_name(name) || !start_services.insert(name.as_str()) {
-                return Err(
-                    "bus proxy start_services must contain unique well-known names".to_owned(),
-                );
+        let mut start_services = Vec::new();
+        for selector in &proxy.policy.start_services {
+            let (kind, base) = match selector {
+                BusServiceSelector::Exact { base } => ("exact", base),
+                BusServiceSelector::Namespace { base } => ("namespace", base),
+            };
+            Self::validate_pattern(kind, base)?;
+            if start_services.contains(&selector) {
+                return Err("bus proxy start_services must contain unique selectors".to_owned());
             }
+            start_services.push(selector);
         }
         for pattern in &proxy.policy.own {
             Self::validate_name_pattern(pattern)?;

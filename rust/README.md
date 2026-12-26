@@ -99,7 +99,7 @@ xdg-open [--local-handler PATH] URI|FILE [URI|FILE ...]
 
 ## 计划 JSON
 
-计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `8`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。v7 及更早版本计划会被当前 validator 拒绝。
+计划根对象只接受 `run` 和可选的 `bootstrap`。两个阶段都必须带有 `version`、`id`、`entry`、`domain`、`phase`、`capabilities`、`descriptors`、`namespaces`、`mounts`、`environment`、`cwd` 和 `command`。`version` 当前必须为 `9`；阶段标签分别为 `run` 和 `bootstrap`。如果存在 bootstrap，其 `version`、`id`、`entry` 和 `domain` 必须与 run 一致。v8 及更早版本计划会被当前 validator 拒绝。
 
 `document-portal` mount 只接受 source `doc`、目标 `/run/user/@uid@/doc` 和读写模式。builder 会从当前 UID 的 runtime directory 安全打开该目录，再将其 bind 到沙箱。该 mount 保留 Document Portal 自身的文档访问控制，不由通用 HOME grant 表达。
 
@@ -163,7 +163,7 @@ aliasCommands, packageEnvironment, instance, seccomp, conflictGrants, logging
 - 挂载源通过已验证的文件描述符绑定。文件系统遍历使用 `O_NOFOLLOW` 并检查 mount ID、owner 和文件身份；授权目录还会检查树内端点、子挂载以及不同授权之间的重叠。外部挂载授权需要声明匹配的设备号。
 - 应用环境通过 `--clearenv` 重建。X11 模式会查找当前 display 对应的本地 `MIT-MAGIC-COOKIE-1` 记录，并生成只含所需 cookie 的沙箱 Xauthority 数据。
 - 图形设备挂载会核对字符设备 major/minor 与 `/sys/devices` 下的 sysfs 目标，只构造对应设备及必要 PCI/driver 路径。
-- `busProxy` 非空时，launcher 在独立的 0700 runtime 子目录写入独占创建、0600 权限的上游 JSON 配置，再以 `--config` 和 readiness `--fd` 启动 `xdg-dbus-proxy`；session backend 指向当前 `$XDG_RUNTIME_DIR/bus`。`busProxy.policy.start_services` 是精确、合法且去重的 well-known D-Bus 名称列表，只控制 `StartServiceByName`；它不授权普通方法或信号，`talk` 也不授权服务激活。旧计划省略该字段时按空列表处理。就绪后只把代理 socket 挂入沙箱。无策略时不写配置、不启动代理，也不挂载代理 socket。
+- `busProxy` 非空时，launcher 在独立的 0700 runtime 子目录写入独占创建、0600 权限的代理 v1 JSON 配置，再以 `--config` 和 readiness `--fd` 启动 `xdg-dbus-proxy`；session backend 指向当前 `$XDG_RUNTIME_DIR/bus`。`busProxy.policy.start_services` 是合法且去重的 `exact` / `namespace` well-known D-Bus selector 列表，只控制 `StartServiceByName`；它不授权普通方法或信号，`talk` 也不授权服务激活。省略该字段时按空列表处理。就绪后只把代理 socket 挂入沙箱。无策略时不写配置、不启动代理，也不挂载代理 socket。
 - transfer 的路径改写只使用计划生成的轻量映射表，不遍历授权目录。`reuse-sandbox` 调用先准备改写参数和导入文件并尝试转发；成功转发不进行完整授权解析。主实例取得锁后完整解析一次，其它策略在启动前解析一次；builder 只消费这轮返回的授权 FD 和身份。
 - 等价冲突源在一次解析中只递归扫描一次目录树，快照缓存不会跨启动保留。主实例授权失败时会释放锁、移除 socket，并清空本次导入 inbox。
 

@@ -577,7 +577,7 @@ let
       busStartServices =
         lib.unique (
           (policy.bus.start_services or [ ])
-          ++ lib.optional ((p ? portal) || fileChooserEnabled || xdgOpen) "org.freedesktop.portal.Desktop"
+          ++ lib.optional ((p ? portal) || fileChooserEnabled || xdgOpen) (exactName "org.freedesktop.portal.Desktop")
         );
       busProxy =
         if
@@ -867,7 +867,7 @@ let
         ++ lib.optional (p ? tun) (device "tun" "/dev/net/tun")
         ++ lib.optional (p ? cgroup) (resource "cgroup" "kernel" "cgroup" "/sys/fs/cgroup" "ro");
       common = {
-        version = 8;
+        version = 9;
         inherit id entry domain;
         capabilities = [ ];
         descriptors = [

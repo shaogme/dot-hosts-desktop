@@ -391,6 +391,23 @@ let
         && lib.hasSuffix "/bin/app-instance-runner" run.instance.runner
       ))
     (builtins.attrValues managedPackages);
+  firefoxStartServicesOK =
+    let
+      selectors = id: cfg.desktop.apps.${id}.package.plans.app.run.busProxy.policy.start_services;
+      exact = base: { kind = "exact"; inherit base; };
+      namespace = base: { kind = "namespace"; inherit base; };
+      mozillaSelectors = values: lib.filter (selector: lib.hasPrefix "org.mozilla." selector.base) values;
+    in
+    mozillaSelectors (selectors "firefox") == [
+      (exact "org.mozilla.firefox")
+      (namespace "org.mozilla.firefox")
+    ]
+    && mozillaSelectors (selectors "firefox-developer-edition") == [
+      (exact "org.mozilla.firefox_dev")
+      (namespace "org.mozilla.firefox_dev")
+      (exact "org.mozilla.firefox")
+      (namespace "org.mozilla.firefox")
+    ];
   proxyPolicyOK = lib.all (id:
     let run = cfg.desktop.apps.${id}.package.plans.app.run;
         proxy = run.busProxy;
@@ -465,7 +482,7 @@ let
         ++ lib.optional fileChooserEnabled requestClose)
       && proxy.policy.broadcasts == (lib.optional portalEnabled (settingsCall "SettingChanged"))
       && (!(portalEnabled || fileChooserEnabled || xdgOpenEnabled)
-        || lib.elem "org.freedesktop.portal.Desktop" proxy.policy.start_services)
+        || lib.elem (exact "org.freedesktop.portal.Desktop") proxy.policy.start_services)
       && proxy.policy.callbacks == []
       && proxy.policy.unicast_signals == (lib.optional fileChooserEnabled chooserResponse)
       && run.permissions.network == "host"
@@ -1455,6 +1472,7 @@ pkgs.runCommand "${name}-static-check" {
 
   # ── 19. 沙箱隔离与系统安全性静态验证 ─────────────────────────────────
   test "${lib.boolToString proxyPolicyOK}" = true
+  test "${lib.boolToString firefoxStartServicesOK}" = true
   test "${lib.boolToString (chatgptPlans.container.run.permissions ? tun && chatgptPlans.vm.run.permissions ? kvm && !(chatgptPlans.app.run.permissions ? tun) && !(chatgptPlans.shell.run.permissions ? kvm))}" = true
   echo "[${name}] 沙箱隔离与系统安全性静态验证通过！"
 
