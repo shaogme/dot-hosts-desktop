@@ -1279,11 +1279,23 @@ let
             test -f "开发 工作/written"
             ${downloads}/bin/telegram-desktop downloads
             test "$(cat /data/downloads/telegram-desktop/created-by-app)" = saved
+            mkdir -p "$XDG_RUNTIME_DIR/pulse"
+            socat UNIX-LISTEN:"$XDG_RUNTIME_DIR/pulse/native",fork /dev/null >/dev/null 2>&1 &
+            pulse_pid=$!
+            for i in {1..100}; do
+              if test -S "$XDG_RUNTIME_DIR/pulse/native"; then break; fi
+              sleep .1
+            done
+            test -S "$XDG_RUNTIME_DIR/pulse/native"
             test ! -e .sandboxes/steam-run/.steam
-            steam-shell -c 'test -s /usr/lib32/libc.so.6 && test -s /usr/lib64/libc.so.6 && test -x "$(command -v steam)" && test ! -d /grants && test ! -e /dev/dri/renderD128 && test "$1" = first && test "$2" = "second word"' steam-shell-probe first 'second word'
+            steam-shell -c 'test -s /usr/lib32/libc.so.6 && test -s /usr/lib64/libc.so.6 && test -x "$(command -v steam)" && test ! -d /grants && test -c /dev/dri/renderD128 && test "$1" = first && test "$2" = "second word"' steam-shell-probe first 'second word'
             printf '%s\n' 'command -v steam >/dev/null && echo STEAM_SHELL_INTERACTIVE_OK' 'exit' \
               | script -q -e -c steam-shell /dev/null >steam-shell-tty.log 2>&1
             grep -F STEAM_SHELL_INTERACTIVE_OK steam-shell-tty.log
+            wine-shell -ec 'test "$WINEPREFIX" = "$HOME/wineprefix"; test -S "''${PULSE_SERVER#unix:}"; test "$2" = "second word"; wine --version' wine-shell-probe first 'second word'
+            printf '%s\n' '[[ $- == *i* ]] && echo WINE_SHELL_INTERACTIVE_OK' 'exit' \
+              | script -q -e -c wine-shell /dev/null >wine-shell-tty.log 2>&1
+            grep -Fx $'WINE_SHELL_INTERACTIVE_OK\r' wine-shell-tty.log
             wine --version >wine.log 2>&1 || { cat wine.log; exit 1; }
             test "$(readlink .sandboxes/wine/wineprefix/dosdevices/d:)" = /home/app/Downloads
             test "$(readlink .sandboxes/wine/wineprefix/dosdevices/e:)" = /home/app/Games
@@ -1307,14 +1319,6 @@ let
               wait "$vp" "$cp" || true
               sleep 2
             done
-          mkdir -p "$XDG_RUNTIME_DIR/pulse"
-          socat UNIX-LISTEN:"$XDG_RUNTIME_DIR/pulse/native",fork /dev/null >/dev/null 2>&1 &
-          pulse_pid=$!
-          for i in {1..100}; do
-            if test -S "$XDG_RUNTIME_DIR/pulse/native"; then break; fi
-            sleep .1
-          done
-          test -S "$XDG_RUNTIME_DIR/pulse/native"
           firefox_log="$HOME/.local/state/managed-apps/firefox/app.log"
           ${firefoxLogProbe}/bin/firefox hold >firefox-primary.stdout 2>firefox-primary.stderr &
           firefox_primary_pid=$!
@@ -1465,6 +1469,7 @@ pkgs.testers.nixosTest {
     virtualisation.memorySize = 4096;
     virtualisation.diskSize = 8192;
     virtualisation.cores = 4;
+    boot.kernelModules = [ "vgem" ];
     users.users.alice = {
       isNormalUser = true;
       uid = 1234;

@@ -205,7 +205,9 @@ let
         env = staticEnv;
         id = pname;
         qtMajor = _expectedQtMajor;
-        command = entry: entryCommands.${entry} or ([ (toString init) ] ++ lib.optional isWine "wine");
+        command = entry: entryCommands.${entry} or (
+          [ (toString init) ] ++ lib.optional isWine (if entry == "shell" then "wine-shell" else "wine")
+        );
         desktopCommand =
           if desktopInit == null then null else [ (toString desktopInit) ] ++ lib.optional isWine "wine";
         wineAliases = lib.optionals isWine aliases;

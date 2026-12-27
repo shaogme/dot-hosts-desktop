@@ -6,20 +6,19 @@ ChatGPT Desktop 由 `modules/apps` 自动发现，支持 x86_64 Linux。启用�
 desktop.apps.chatgpt.enable = true;
 ```
 
-项目授权按入口声明，并且 `app` 与 `shell` 必须完全一致，因为两者共享同一个状态域。公共应用配置会把开发仓库和待发送文件分别以项目读写、共享只读方式授权；也可按需覆盖：
+Shell 沿用 `entries.app` 的可选权限和文件管理器设置，日志可单独配置。项目授权按入口声明，并且 `app` 与 `shell` 必须完全一致，因为两者共享同一个状态域。公共应用配置会把开发仓库和待发送文件分别以项目读写、共享只读方式授权；也可按需覆盖：
 
 ```nix
-desktop.apps.chatgpt.entries.app.grants.repo = {
-  purpose = "project";
-  mode = "rw";
-  source.home = "Projects/example";
-  reason = "编辑 example 项目";
-};
-desktop.apps.chatgpt.entries.shell.grants.repo = {
-  purpose = "project";
-  mode = "rw";
-  source.home = "Projects/example";
-  reason = "从 Shell 操作同一项目";
+desktop.apps.chatgpt.entries = let
+  repo = {
+    purpose = "project";
+    mode = "rw";
+    source.home = "Projects/example";
+    reason = "编辑 example 项目";
+  };
+in {
+  app.grants.repo = repo;
+  shell.grants.repo = repo;
 };
 ```
 
@@ -29,10 +28,10 @@ desktop.apps.chatgpt.entries.shell.grants.repo = {
 
 | 命令 | 启用方式 | 主要权限 | 状态域 |
 |---|---|---|---|
-| `chatgpt` | `desktop.apps.chatgpt.enable = true` | Wayland、宿主网络、单个渲染节点、KVM、只读 cgroup、TUN、受过滤的桌面 Portal、开发 seccomp 规则；默认通知、StatusNotifier 托盘、Fcitx 输入法和系统字体 | `chatgpt` |
-| `chatgpt-shell` | 随主应用安装 | 宿主网络、嵌套用户命名空间、开发 seccomp；无显示、图形、音频或 Portal | 与应用共享 `chatgpt` |
+| `chatgpt` | `desktop.apps.chatgpt.enable = true` | Wayland、宿主网络、嵌套用户命名空间、单个渲染节点、KVM、只读 cgroup、TUN、受过滤的桌面 Portal、开发 seccomp 规则；默认 FileChooser、宿主 URI 打开、通知、StatusNotifier 托盘、Fcitx 输入法和系统字体 | `chatgpt` |
+| `chatgpt-shell` | 随主应用安装 | 与图形入口使用相同的必需权限和默认可选权限 | 与应用共享 `chatgpt` |
 
-图形入口直接提供 KVM、只读 cgroup 和 TUN 权限，QEMU 与 rootless Podman 可以在同一沙箱内运行。使用 KVM 需要当前用户能访问宿主 `/dev/kvm`，通常需要加入 `kvm` 组。app 与 shell 共用 HOME、私有 Store、工作区和授权；shell 不继承图形入口的 KVM、cgroup 或 TUN 权限。最终权限可以通过包的 `passthru.plans.<entry>.run` 检查。
+两个入口均提供 KVM、只读 cgroup 和 TUN 权限，QEMU 与 rootless Podman 可以在同一沙箱内运行。使用 KVM 需要当前用户能访问宿主 `/dev/kvm`，通常需要加入 `kvm` 组。app 与 shell 共用 HOME、私有 Store、工作区和授权。启动 Shell 也需要可用的 Wayland socket 和渲染设备。最终权限可以通过包的 `passthru.plans.<entry>.run` 检查。
 
 ## 私有数据和启动阶段
 
@@ -53,11 +52,11 @@ bootstrap 成功后，启动器在私有 Store 的 `/nix/var/nix/gcroots` 中登
 
 应用与 Shell 在 `~/.sandboxes/chatgpt` 和私有 Nix Store 中共享可写状态，按同一信任域管理。工具链包括 Nix、npins、Rustup、Python、Node.js、Git、QEMU、Podman 和常用构建调试工具。应用中的 Podman 使用 rootless 单 UID 映射与 VFS；没有宿主 subuid/subgid 映射，镜像内多用户属主会折叠到当前用户。
 
-ChatGPT 图形入口默认请求 `fonts = "system"`，通过应用闭包中的系统字体包和生成的 Fontconfig 配置读取字体。`chatgpt-shell` 不请求这项权限；未授权的入口只使用内置回退字体。字体文件不会从宿主用户 HOME 目录读取。更改系统字体后，退出并重新启动应用。
+ChatGPT 图形入口和 Shell 默认请求 `fonts = "system"`，通过应用闭包中的系统字体包和生成的 Fontconfig 配置读取字体。未授权的入口只使用内置回退字体。字体文件不会从宿主用户 HOME 目录读取。更改系统字体后，退出并重新启动应用。
 
 ## 隔离边界
 
-普通入口保留宿主网络访问，因此可连接本机回环服务。Wayland 和桌面 Portal 是宿主服务接口；Portal 仅代理策略允许的方法，不能据此推断任意文件交付都受逐文件限制。Shell 不连接显示服务，但和应用共享可写 HOME、Store、工具及显式项目授权。Bubblewrap 与 seccomp 限制受管进程的访问，不防御同一宿主 UID 的任意进程或被授权目录内的恶意内容。Nix 单用户配置可由当前用户更改；内层构建默认启用严格 sandbox 并关闭 fallback，具体构建仍应按实际工具链验证。
+普通入口保留宿主网络访问，因此可连接本机回环服务。Wayland 和桌面 Portal 是宿主服务接口；Portal 仅代理策略允许的方法，不能据此推断任意文件交付都受逐文件限制。Shell 和应用均可连接显示服务，二者共享可写 HOME、Store、工具及显式项目授权。Bubblewrap 与 seccomp 限制受管进程的访问，不防御同一宿主 UID 的任意进程或被授权目录内的恶意内容。Nix 单用户配置可由当前用户更改；内层构建默认启用严格 sandbox 并关闭 fallback，具体构建仍应按实际工具链验证。
 
 ## 更新与测试
 

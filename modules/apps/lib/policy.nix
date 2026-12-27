@@ -372,7 +372,8 @@ let
     in
     assert all safeName (attrNames (settings.roots or { }));
     assert all (k: hasAttr k policy.entries) (attrNames entries);
-    assert id != "chatgpt" || resolved.app.grants == resolved.shell.grants;
+    assert !(resolved ? shell) || resolved.app.domain != resolved.shell.domain
+      || (resolved.app.grants == resolved.shell.grants && resolved.app.permissions == resolved.shell.permissions);
     builtins.deepSeq resolved (filterAttrs (_: v: v.enabled) resolved);
 in
 {

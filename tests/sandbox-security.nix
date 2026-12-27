@@ -50,37 +50,6 @@ let
         settings
       ];
     }).config;
-  fileChooserWithoutDisplayRejected =
-    let
-      evaluated = import (pkgs.path + "/nixos/lib/eval-config.nix") {
-        inherit pkgs;
-        modules = [
-          ../modules/apps
-          ../modules/fileManager
-          {
-            system.stateVersion = "26.05";
-            desktop.fileManager.yazi.enable = false;
-            desktop.fileChooser = {
-              backend = "test";
-              backends.test = {
-                launcher = pkgs.writeShellScript "test-filechooser-launcher" "exit 0";
-                terminalExecutable = "${pkgs.rio}/bin/rio";
-                rootPaths = [ pkgs.rio ];
-              };
-            };
-            desktop.fileManager.backends.test = {
-              command = [ "${pkgs.hello}/bin/hello" ];
-              executableName = "test-fm";
-            };
-            desktop.apps.chatgpt.enable = true;
-            desktop.apps.chatgpt.entries.shell.fileChooser = "desktop";
-          }
-        ];
-      };
-    in
-    !(builtins.tryEval (
-      builtins.deepSeq evaluated.config.desktop.apps.chatgpt.package.passthru.plans.shell true
-    )).success;
   evaluateWithDataDefaults =
     settings:
     (import (pkgs.path + "/nixos/lib/eval-config.nix") {
@@ -444,6 +413,7 @@ let
   configuredWeChatPlan = configuredWeChatPackage.passthru.plans.app.run;
   configuredV2RayNPlan = configuredData.desktop.apps.v2rayn.package.passthru.plans.app.run;
   configuredSteamPlan = configuredData.desktop.apps.steam.package.passthru.plans.app.run;
+  configuredWineShell = configuredData.desktop.apps.wine.package.passthru.plans.shell.run;
   configuredWinePlan = configuredData.desktop.apps.wine.package.passthru.plans.app.run;
   configuredChatGPTApp = configuredData.desktop.apps.chatgpt.package.passthru.plans.app.run;
   configuredChatGPTShell = configuredData.desktop.apps.chatgpt.package.passthru.plans.shell.run;
@@ -684,7 +654,7 @@ assert lib.all
   ];
 assert configuredChatGPTApp.selected.portal == "desktop";
 assert !(configuredChatGPTApp.required ? portal);
-assert !(configuredData.desktop.appPolicy.active.chatgpt.shell.permissions ? portal);
+assert configuredData.desktop.appPolicy.active.chatgpt.shell.permissions.portal == "desktop";
 assert configuredSteamPlan.permissions.portal == "desktop";
 assert configuredData.desktop.appPolicy.active.steam."steam-run".permissions.portal == "desktop";
 assert
@@ -731,7 +701,7 @@ assert
   == "desktop";
 assert builtins.hasAttr "managed-app-filechooser-steam-steam-run"
   steamRunChooser.desktop.fileChooser.managedEntries;
-assert !(configuredData.desktop.appPolicy.active.chatgpt.shell.permissions ? fileChooser);
+assert builtins.hasAttr "managed-app-filechooser-chatgpt-shell" configuredData.desktop.fileChooser.managedEntries;
 assert configuredData.desktop.fileChooser.managedBackend == "yazi";
 assert configuredData.desktop.fileChooser.managedConfig != null;
 assert
@@ -1091,8 +1061,17 @@ assert
       base = "org.freedesktop.StatusNotifierItem";
     }
   ];
-assert !(configuredChatGPTShell.permissions ? fileChooser);
-assert configuredChatGPTShell.busProxy == null;
+assert configuredChatGPTShell.permissions.fileChooser == "desktop";
+assert configuredChatGPTShell.permissions == configuredChatGPTApp.permissions;
+assert configuredChatGPTShell.busProxy.policy == configuredChatGPTApp.busProxy.policy;
+assert configuredWinePlan.permissions.audio == "pulse";
+assert configuredWineShell.permissions == configuredWinePlan.permissions;
+assert configuredWineShell.grants == configuredWinePlan.grants;
+assert configuredWineShell.domain == configuredWinePlan.domain;
+assert configuredWineShell.command == [
+  (builtins.head configuredWinePlan.command)
+  "wine-shell"
+];
 assert configuredSteamPlan.permissions.tray == "status-notifier";
 assert configuredQQPlan.permissions.tray == "status-notifier";
 assert configuredWeChatPlan.permissions.tray == "status-notifier";
@@ -1232,7 +1211,7 @@ assert systemFonts.permissions.fonts == "system";
 assert systemFonts.environment.FONTCONFIG_FILE != "";
 assert !(plans.chatgpt.shell.run.permissions ? fonts);
 assert !(plans.chatgpt.shell.run.permissions ? fileChooser);
-assert fileChooserWithoutDisplayRejected;
+assert plans.chatgpt.shell.run.permissions == plans.chatgpt.app.run.permissions;
 assert reject "onlyoffice" {
   desktop.apps.onlyoffice.entries.app.fonts = "system";
   desktop.appPolicy.deny = [ "fonts" ];
@@ -1268,6 +1247,14 @@ assert reject "vscode" {
   };
 };
 assert reject "chatgpt" { desktop.apps.chatgpt.entries.app.grants.repo = project; };
+assert reject "chatgpt" {
+  desktop.apps.chatgpt.enable = true;
+  desktop.apps.chatgpt.entries.shell.portal = lib.mkForce "desktop";
+};
+assert reject "wine" {
+  desktop.apps.wine.enable = true;
+  desktop.apps.wine.entries.shell.network = lib.mkForce "host";
+};
 assert reject "v2rayn" { desktop.apps.v2rayn.entries.shell.enable = true; };
 assert reject "v2rayn" { desktop.appPolicy.deny = [ "network" ]; };
 assert reject "v2rayn" { desktop.apps.v2rayn.package = pkgs.hello; };
@@ -1282,7 +1269,7 @@ pkgs.runCommand "sandbox-security-check" { } ''
   grep -Fx 'application/octet-stream=firefox-app-default-opener.desktop;' ${configuredFirefoxDefaultOpenData}/share/applications/mimeapps.list
   grep -Fx 'Exec=/run/app-bin/yazi-default-open %F' ${configuredFirefoxDefaultOpenData}/share/applications/firefox-app-default-opener.desktop
   grep -F 'xdg-open %s1' ${configuredFirefoxYaziConfig}/yazi.toml
-  ! grep -F 'xdg-open' ${configuredChatGPTShellYaziConfig}/yazi.toml
+  grep -F 'xdg-open %s1' ${configuredChatGPTShellYaziConfig}/yazi.toml
   ! grep -F 'shell ' ${configuredChatGPTShellYaziConfig}/keymap.toml
   touch "$out"
 ''

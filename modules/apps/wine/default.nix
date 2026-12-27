@@ -33,10 +33,17 @@ let
   '';
 in
 {
-  imports = [ appModule ];
+  imports = [
+    appModule
+    (lib.mkAliasOptionModule [ "desktop" "apps" "wine-shell" "enable" ] [ "desktop" "apps" "wine" "enable" ])
+  ];
 
   config = lib.mkIf wineEnabled (lib.mkMerge [
     {
+      desktop.apps.wine.entries.shell = lib.removeAttrs config.desktop.apps.wine.entries.app [
+        "enable"
+        "logging"
+      ];
       environment.systemPackages = [ bridge ];
 
       systemd.user.services.wine-sni-bridge = {

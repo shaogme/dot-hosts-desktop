@@ -44,12 +44,9 @@ in
     assert builtins.any (
       mount: mount.kind == "kernel" && mount.source == "cgroup" && mount.target == "/sys/fs/cgroup" && mount.access == "ro"
     ) cfg.package.plans.app.run.mounts;
-    assert !(cfg.package.plans.shell.run.permissions ? kvm);
-    assert !(cfg.package.plans.shell.run.permissions ? cgroup);
-    assert !(cfg.package.plans.shell.run.permissions ? tun);
+    assert cfg.package.plans.shell.run.permissions == cfg.package.plans.app.run.permissions;
     assert !(cfg.package.plans ? vm || cfg.package.plans ? container);
     assert cfg.package.plans.app.run.permissions.fonts == "system";
-    assert !(cfg.package.plans.shell.run.permissions ? fonts);
     assert cfg.package.plans.shell.bootstrap.grants == {};
     cfg.package.drvPath;
   package = cfg.package;
@@ -57,8 +54,10 @@ in
     name = "chatgpt-private-store";
     nodes.machine = {
       imports = [ settings ];
-      users.users.alice = { isNormalUser = true; extraGroups = [ "kvm" ]; };
-      boot.kernelModules = [ "tun" ];
+      users.users.alice = { isNormalUser = true; uid = 1234; extraGroups = [ "kvm" ]; };
+      boot.kernelModules = [ "tun" "vgem" ];
+      hardware.graphics.enable = true;
+      virtualisation.qemu.options = [ "-cpu" "host" ];
       virtualisation.diskSize = 49152;
       virtualisation.memorySize = 4096;
     };
@@ -68,6 +67,10 @@ in
 
       machine.wait_for_unit("multi-user.target")
       machine.succeed("su - alice -c 'mkdir -p Projects/timing-small; touch secret Projects/timing-small/file'")
+      machine.succeed("loginctl enable-linger alice; systemctl start user@1234.service")
+      machine.succeed("systemd-run --uid=alice ${pkgs.socat}/bin/socat UNIX-LISTEN:/run/user/1234/wayland-0,fork /dev/null")
+      machine.wait_until_succeeds("test -S /run/user/1234/wayland-0")
+      machine.succeed("test -c /dev/kvm && test -c /dev/dri/renderD128")
       def sandbox(command: str, timing_log=None) -> None:
           invocation = "chatgpt-shell -ec " + shlex.quote(command)
           if timing_log:
@@ -126,7 +129,7 @@ in
       sandbox("test -r \"$FONTCONFIG_FILE\"; test -r \"$(fc-match -f %{file} sans-serif)\"")
       sandbox("node --version; python3 --version; nix --version")
       machine.succeed("cp ${./chatgpt-runtime.sh} /home/alice/Projects/check.sh")
-      sandbox("bash /grants/repo/check.sh shell")
+      sandbox("bash /grants/repo/check.sh")
       sandbox("cd /nix/store/*-chatgpt-unpacked-*/lib/chatgpt; /lib64/ld-linux-x86-64.so.2 --list ./ChatGPT; resources/node --version; resources/codex --version")
       sandbox("echo private > /tmp/test; nix store add /tmp/test > /grants/repo/store-path")
       machine.succeed('path=$(cat /home/alice/Projects/store-path); test ! -e "$path" && test -f "/home/alice/.sandboxes/chatgpt-nix$path"')

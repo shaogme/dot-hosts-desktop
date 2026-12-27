@@ -413,10 +413,10 @@ let
   };
   temp = path: record "baseline" "tmpfs" null path "rw" "私有临时空间";
   volume = source: target: record "state" "volume" source target "rw" "持久化私有状态";
-  base = [
+  base = etcAccess: [
     (temp "/tmp")
     (temp "/run")
-    (temp "/etc")
+    (record "baseline" "tmpfs" null "/etc" etcAccess "私有系统配置")
     (temp "/var/tmp")
     (record "baseline" "kernel" "proc" "/proc" "rw" "私有进程视图")
     (record "baseline" "kernel" "dev" "/dev" "rw" "最小设备集")
@@ -765,7 +765,7 @@ let
         record owner kind source target access reasons.${owner};
       device = owner: path: resource owner "device" path path "rw";
       mounts =
-        base
+        base (if p ? nested then "ro" else "rw")
         ++ (
           if sandboxIdentity.privateStore then
             [
@@ -899,7 +899,7 @@ let
           NIX_REMOTE = "local";
           NIX_CONFIG = "experimental-features = nix-command\nbuild-users-group =";
         };
-        mounts = base ++ [
+        mounts = base "rw" ++ [
           (record "bootstrap" "kernel" "store" "/nix/store" "ro" "离线复制注册闭包")
           (temp "/nix/var")
           (volume "${store}/nix" "/target/nix")

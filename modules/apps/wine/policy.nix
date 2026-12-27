@@ -1,17 +1,12 @@
-{
-  id = "wine";
-  state.homeDirs = [
-    "wineprefix"
-    "Downloads"
-    "Games"
-    ".cache/winetricks"
-  ];
-  entries.app = {
+let
+  wineEntry = {
     optional.portal = [ "desktop" ];
     reasons.portal = "读取桌面配色并接收深浅色切换通知";
     optional.fileChooser = [ "desktop" ];
     reasons.fileChooser = "向桌面文件选择器请求单项文档授权";
     repeatOpen.strategy = "independent";
+    required.audio = "pulse";
+    reasons.audio = "Windows 程序播放和录制音频";
     required.display = "x11";
     optional.network = [ "host" ];
     optional.graphics = [ "render" ];
@@ -44,4 +39,15 @@
     reasons."files.download" = "独立下载目录";
     reasons."files.games" = "游戏安装目录";
   };
+in
+{
+  id = "wine";
+  state.homeDirs = [
+    "wineprefix"
+    "Downloads"
+    "Games"
+    ".cache/winetricks"
+  ];
+  entries.app = wineEntry;
+  entries.shell = wineEntry;
 }

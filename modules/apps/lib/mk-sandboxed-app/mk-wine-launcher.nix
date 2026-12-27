@@ -272,6 +272,9 @@ in
         CALL_CMD="$1"
         shift
         case "$CALL_CMD" in
+          wine-shell)
+            exec ${pkgs.bashInteractive}/bin/bash "$@"
+            ;;
           winecfg)
             wine winecfg "$@"
             APP_EXIT_CODE=$?

@@ -1,20 +1,9 @@
-{
-  id = "chatgpt";
-  sandboxIdentity = {
-    name = "chatgpt";
-    home = "/home/chatgpt";
-    privateStore = true;
-  };
-  state.homeDirs = [ ];
-  entries.app = {
+let
+  chatgptEntry = {
     optional.portal = [ "desktop" ];
     reasons.portal = "读取桌面配色并接收深浅色切换通知";
     optional.fileChooser = [ "desktop" ];
     reasons.fileChooser = "向桌面文件选择器请求单项文档授权";
-    repeatOpen = {
-      strategy = "activate-window";
-      windowAppIds = [ "chatgpt" ];
-    };
     required.display = "wayland";
     required.network = "host";
     required.nested = "user";
@@ -54,34 +43,24 @@
     reasons."fonts" = "读取系统统一字体包以渲染界面与文档";
     reasons."files.project" = "编辑指定项目";
     reasons."files.shared" = "读取待上传或发送的共享文件";
-    schemes = [ "codex" ];
   };
-  entries.shell = {
+in
+{
+  id = "chatgpt";
+  sandboxIdentity = {
+    name = "chatgpt";
+    home = "/home/chatgpt";
+    privateStore = true;
+  };
+  state.homeDirs = [ ];
+  entries.app = chatgptEntry // {
+    schemes = [ "codex" ];
+    repeatOpen = {
+      strategy = "activate-window";
+      windowAppIds = [ "chatgpt" ];
+    };
+  };
+  entries.shell = chatgptEntry // {
     repeatOpen.strategy = "independent";
-    optional.fileChooser = [ "desktop" ];
-    required = {
-      network = "host";
-      nested = "user";
-      seccomp = "development";
-    };
-    optional.files.project = {
-      kind = "directory";
-      modes = [
-        "ro"
-        "rw"
-      ];
-    };
-    optional.files.shared = {
-      kind = "directory";
-      modes = [ "ro" ];
-    };
-    reasons = {
-      network = "开发依赖";
-      nested = "严格构建";
-      seccomp = "限制内核调用";
-      fileChooser = "向桌面文件选择器请求单项文档授权";
-      "files.project" = "编辑指定项目";
-      "files.shared" = "读取待上传或发送的共享文件";
-    };
   };
 }

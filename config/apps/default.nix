@@ -73,6 +73,10 @@ let
     downloads = downloadGrant app;
     shared = sharedFilesGrant;
   };
+  chatgptGrants = lib.mkIf config.desktop.apps.chatgpt.enable {
+    coding = codingGrant;
+    shared = sharedFilesGrant;
+  };
   steamRunOrShellEnabled =
     config.desktop.apps.steam.entries.steam-run.enable == true
     || config.desktop.apps."steam-run".enable
@@ -229,7 +233,7 @@ in
     };
     peazip = defaultApp (appEnabled "peazip" [ "PeaZip" ]) { };
 
-    # Steam 的两个入口与 ChatGPT 主入口都在策略中要求 graphics = "render"。
+    # Steam 与 ChatGPT 的各入口都在策略中要求 graphics = "render"。
     steam = {
       enable = lib.mkDefault true;
       entries = {
@@ -240,29 +244,18 @@ in
     "steam-shell".enable = lib.mkDefault true;
     chatgpt = {
       enable = lib.mkDefault true;
-      entries = {
-        app = {
-          xdgOpen = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "host");
-          fileChooser = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "desktop");
-          portal = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "desktop");
-          fileManager = fileManagerDefault config.desktop.apps.chatgpt.enable;
-          notifications = lib.mkDefault "notify";
-          tray = lib.mkDefault "status-notifier";
-          inputMethod = lib.mkDefault "fcitx";
-          fonts = systemFonts config.desktop.apps.chatgpt.enable;
-          grants = lib.mkIf config.desktop.apps.chatgpt.enable {
-            coding = codingGrant;
-            shared = sharedFilesGrant;
-          };
-        };
-        shell = {
-          fileManager = fileManagerDefault config.desktop.apps.chatgpt.enable;
-          grants = lib.mkIf config.desktop.apps.chatgpt.enable {
-            coding = codingGrant;
-            shared = sharedFilesGrant;
-          };
-        };
+      entries.app = {
+        xdgOpen = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "host");
+        fileChooser = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "desktop");
+        portal = lib.mkIf config.desktop.apps.chatgpt.enable (lib.mkDefault "desktop");
+        fileManager = fileManagerDefault config.desktop.apps.chatgpt.enable;
+        notifications = lib.mkDefault "notify";
+        tray = lib.mkDefault "status-notifier";
+        inputMethod = lib.mkDefault "fcitx";
+        fonts = systemFonts config.desktop.apps.chatgpt.enable;
+        grants = chatgptGrants;
       };
+      entries.shell.grants = chatgptGrants;
     };
 
     # 这些应用由主机配置启用；这里只为已启用的入口补上常用权限默认值。

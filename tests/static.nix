@@ -1525,7 +1525,7 @@ pkgs.runCommand "${name}-static-check" {
   # ── 19. 沙箱隔离与系统安全性静态验证 ─────────────────────────────────
   test "${lib.boolToString proxyPolicyOK}" = true
   test "${lib.boolToString firefoxStartServicesOK}" = true
-  test "${lib.boolToString (chatgptPlans.app.run.permissions ? tun && chatgptPlans.app.run.permissions ? kvm && chatgptPlans.app.run.permissions ? cgroup && !(chatgptPlans.shell.run.permissions ? tun) && !(chatgptPlans.shell.run.permissions ? kvm) && !(chatgptPlans.shell.run.permissions ? cgroup))}" = true
+  test "${lib.boolToString (chatgptPlans.app.run.permissions ? tun && chatgptPlans.app.run.permissions ? kvm && chatgptPlans.app.run.permissions ? cgroup && chatgptPlans.shell.run.permissions == chatgptPlans.app.run.permissions)}" = true
   echo "[${name}] 沙箱隔离与系统安全性静态验证通过！"
 
   echo "静态检查通过！"

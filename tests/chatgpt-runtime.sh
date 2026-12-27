@@ -11,10 +11,11 @@ test -r "$DIRENV_CONFIG/lib/nix-direnv.sh"
 grep -Eq '^Seccomp:[[:space:]]+2$' /proc/self/status
 python3 -c 'import os; assert not [n for n in os.listdir("/proc/self/fd") if int(n) > 2 and os.path.exists("/proc/self/fd/" + n)]'
 grep -Eq '^CapEff:[[:space:]]+0000000000000000$' /proc/self/status
-if [[ $1 == shell ]]; then
-  test ! -e /dev/kvm && test ! -e /dev/net/tun && test ! -e /sys/fs/cgroup
-  test -z "${WAYLAND_DISPLAY-}${DISPLAY-}${DBUS_SESSION_BUS_ADDRESS-}"
-fi
+test -c /dev/kvm
+test -c /dev/net/tun
+test -r /sys/fs/cgroup/cgroup.controllers
+test -c /dev/dri/renderD128
+test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
 test "$(nix config show sandbox)" = true
 test "$(nix config show sandbox-fallback)" = false
 touch /workspace/outside

@@ -90,7 +90,18 @@ impl MountBuilder {
                 },
             )?;
         }
+        if Self::read_only_etc(phase) {
+            state.pair("--remount-ro", "/etc");
+        }
         Ok(())
+    }
+
+    fn read_only_etc(phase: &PhasePlan) -> bool {
+        phase.mounts.iter().any(|mount| {
+            mount.kind == MountKind::Tmpfs
+                && mount.target == "/etc"
+                && mount.access == AccessMode::ReadOnly
+        })
     }
 
     fn add_mount(state: &mut BuilderState, context: MountContext<'_>) -> Result<()> {
@@ -346,8 +357,15 @@ impl MountBuilder {
             }
         };
         let descriptor = state.data(content, target, true, None)?;
+        // --ro-bind-data unlinks its backing file, so a nested bwrap cannot bind it again.
+        // Keep named files on the private tmpfs until it is remounted read-only.
+        let operation = if target.starts_with("/etc/") && Self::read_only_etc(phase) {
+            "--file"
+        } else {
+            "--ro-bind-data"
+        };
         state.arguments.extend([
-            OsString::from("--ro-bind-data"),
+            OsString::from(operation),
             descriptor,
             OsString::from(target),
         ]);
