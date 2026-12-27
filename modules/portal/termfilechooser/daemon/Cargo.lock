@@ -428,6 +428,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "lazy_static"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -453,6 +459,23 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "managed-portal-daemon"
+version = "0.1.0"
+dependencies = [
+ "managed-filechooser",
+ "termfilechooser-backend",
+ "termfilechooser-config",
+ "termfilechooser-daemon",
+ "termfilechooser-domain",
+ "termfilechooser-execution-location",
+ "termfilechooser-logging",
+ "termfilechooser-routing-protocol",
+ "termfilechooser-session-channel",
+ "tokio",
+ "zbus",
 ]
 
 [[package]]
@@ -646,6 +669,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sharded-slab"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
+dependencies = [
+ "lazy_static",
+]
+
+[[package]]
 name = "signal-hook-registry"
 version = "1.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -732,19 +764,21 @@ dependencies = [
 [[package]]
 name = "termfilechooser-backend"
 version = "0.1.0"
+source = "git+https://github.com/shaogme/termfilechooser-rs?branch=main#b260f6b43c7a8f03d34b27ee449ed2e86ca4eba0"
 dependencies = [
- "managed-filechooser",
  "termfilechooser-domain",
  "termfilechooser-execution-location",
  "termfilechooser-routing-protocol",
  "termfilechooser-session-channel",
  "tokio",
+ "tracing",
  "zbus",
 ]
 
 [[package]]
 name = "termfilechooser-config"
 version = "0.1.0"
+source = "git+https://github.com/shaogme/termfilechooser-rs?branch=main#b260f6b43c7a8f03d34b27ee449ed2e86ca4eba0"
 dependencies = [
  "serde",
  "termfilechooser-domain",
@@ -755,21 +789,24 @@ dependencies = [
 [[package]]
 name = "termfilechooser-daemon"
 version = "0.1.0"
+source = "git+https://github.com/shaogme/termfilechooser-rs?branch=main#b260f6b43c7a8f03d34b27ee449ed2e86ca4eba0"
 dependencies = [
- "managed-filechooser",
  "termfilechooser-backend",
  "termfilechooser-config",
  "termfilechooser-domain",
  "termfilechooser-execution-location",
+ "termfilechooser-logging",
  "termfilechooser-routing-protocol",
  "termfilechooser-session-channel",
  "tokio",
+ "tracing",
  "zbus",
 ]
 
 [[package]]
 name = "termfilechooser-domain"
 version = "0.1.0"
+source = "git+https://github.com/shaogme/termfilechooser-rs?branch=main#b260f6b43c7a8f03d34b27ee449ed2e86ca4eba0"
 dependencies = [
  "getrandom 0.3.4",
  "serde",
@@ -779,24 +816,28 @@ dependencies = [
 [[package]]
 name = "termfilechooser-execution-location"
 version = "0.1.0"
+source = "git+https://github.com/shaogme/termfilechooser-rs?branch=main#b260f6b43c7a8f03d34b27ee449ed2e86ca4eba0"
 dependencies = [
  "termfilechooser-domain",
  "termfilechooser-routing-protocol",
  "termfilechooser-session-channel",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
-name = "termfilechooser-manager"
+name = "termfilechooser-logging"
 version = "0.1.0"
+source = "git+https://github.com/shaogme/termfilechooser-rs?branch=main#b260f6b43c7a8f03d34b27ee449ed2e86ca4eba0"
 dependencies = [
- "termfilechooser-domain",
- "termfilechooser-session-channel",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
 name = "termfilechooser-routing-protocol"
 version = "0.1.0"
+source = "git+https://github.com/shaogme/termfilechooser-rs?branch=main#b260f6b43c7a8f03d34b27ee449ed2e86ca4eba0"
 dependencies = [
  "serde",
  "termfilechooser-domain",
@@ -805,6 +846,7 @@ dependencies = [
 [[package]]
 name = "termfilechooser-session-channel"
 version = "0.1.0"
+source = "git+https://github.com/shaogme/termfilechooser-rs?branch=main#b260f6b43c7a8f03d34b27ee449ed2e86ca4eba0"
 dependencies = [
  "ciborium",
  "getrandom 0.3.4",
@@ -812,24 +854,7 @@ dependencies = [
  "serde",
  "termfilechooser-domain",
  "tokio",
-]
-
-[[package]]
-name = "termfilechooser-terminal-ui"
-version = "0.1.0"
-dependencies = [
- "termfilechooser-domain",
- "termfilechooser-manager",
- "termfilechooser-routing-protocol",
- "termfilechooser-session-channel",
- "tokio",
-]
-
-[[package]]
-name = "termfilechooser-ui"
-version = "0.1.0"
-dependencies = [
- "termfilechooser-terminal-ui",
+ "tracing",
 ]
 
 [[package]]
@@ -850,6 +875,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "thread_local"
+version = "1.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]
@@ -977,6 +1011,17 @@ name = "tracing-core"
 version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
+
+[[package]]
+name = "tracing-subscriber"
+version = "0.3.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
+dependencies = [
+ "sharded-slab",
+ "thread_local",
+ "tracing-core",
+]
 
 [[package]]
 name = "uds_windows"

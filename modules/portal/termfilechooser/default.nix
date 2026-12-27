@@ -10,8 +10,6 @@ with lib;
 
 let
   cfg = config.desktop.portal.termfilechooser;
-  sources = import ./npins;
-  source = sources.termfilechooser-rs { inherit pkgs; };
   defaultHostExecutor = config.desktop.fileChooser.managedBackends.yazi.hostPortalExecutor or null;
   tomlString = value: builtins.toJSON value;
   tomlArray = values: "[ ${concatStringsSep ", " (map tomlString values)} ]";
@@ -74,8 +72,8 @@ in
 
     package = mkOption {
       type = types.package;
-      default = import ./package.nix { inherit pkgs lib source; };
-      description = "固定提交的 termfilechooser-rs hybrid backend 软件包。";
+      default = import ./package.nix { inherit pkgs lib; };
+      description = "固定上游提交并接入托管应用路由的 termfilechooser-rs backend 软件包。";
     };
 
     terminal = mkOption {

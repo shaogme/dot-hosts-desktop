@@ -1,29 +1,43 @@
 {
   pkgs,
   lib,
-  source,
 }:
 
 let
+  pin = (import ./npins).termfilechooser-rs;
+  source = pin { inherit pkgs; };
   upstream = import "${source}/nix/package.nix" {
     inherit lib;
     rustPlatform = pkgs.rustPlatform;
   };
-in
-upstream.overrideAttrs (old: {
-  src = source;
-  patches = (old.patches or [ ]) ++ [ ./patches/termfilechooser-hybrid.patch ];
-  cargoDeps = pkgs.rustPlatform.importCargoLock {
-    lockFile = ./Cargo.lock;
+  daemon = pkgs.rustPlatform.buildRustPackage {
+    pname = "managed-portal-daemon";
+    version = upstream.version;
+    src = lib.fileset.toSource {
+      root = ../../..;
+      fileset = lib.fileset.unions [
+        ./daemon/Cargo.toml
+        ./daemon/Cargo.lock
+        ./daemon/src
+        ../../../rust/Cargo.toml
+        ../../../rust/crates/app-instance-protocol
+        ../../../rust/crates/managed-filechooser
+      ];
+    };
+    sourceRoot = "source/modules/portal/termfilechooser/daemon";
+    cargoLock = {
+      lockFile = ./daemon/Cargo.lock;
+      outputHashes."termfilechooser-backend-${upstream.version}" = pin.hash;
+    };
+    meta.license = lib.licenses.unfree;
   };
-  postPatch = (old.postPatch or "") + ''
-    cp ${./Cargo.lock} Cargo.lock
-    mkdir -p crates/app-instance-protocol crates/managed-filechooser
-    cp -a ${../../../rust/crates/app-instance-protocol}/. crates/app-instance-protocol/
-    cp -a ${../../../rust/crates/managed-filechooser}/. crates/managed-filechooser/
-  '';
+in
+assert lib.assertMsg
+  (lib.hasInfix "termfilechooser-rs?branch=main#${pin.revision}" (builtins.readFile ./daemon/Cargo.lock))
+  "termfilechooser-rs pin and daemon/Cargo.lock differ. Run modules/portal/termfilechooser/update.sh";
+upstream.overrideAttrs (old: {
   postInstall = (old.postInstall or "") + ''
-    rm -f "$out/bin/managed-filechooser-dispatcher"
+    install -m755 ${daemon}/bin/managed-portal-daemon "$out/bin/termfilechooser-daemon"
     dbus_service="$out/share/dbus-1/services/org.freedesktop.impl.portal.desktop.termfilechooser_rs.service"
     sed -i '/^Exec=/a SystemdService=termfilechooser-rs.service' "$dbus_service"
     portal_file="$out/share/xdg-desktop-portal/portals/termfilechooser-rs.portal"
@@ -33,7 +47,4 @@ upstream.overrideAttrs (old: {
       printf '%s\n' 'UseIn=niri;' >> "$portal_file"
     fi
   '';
-  meta = old.meta // {
-    license = lib.licenses.unfree;
-  };
 })

@@ -1,0 +1,14 @@
+{
+  "version": 4,
+  "resultPathNamespace": "caller-sandbox",
+  "registry": {
+    "managed-app-filechooser-demo-app": {
+      "appId": "demo",
+      "entry": "app",
+      "domain": "demo",
+      "home": "/home/app",
+      "grants": []
+    }
+  },
+  "capabilities": {"multiple": true, "directory": true, "save": true, "initialDirectory": true}
+}

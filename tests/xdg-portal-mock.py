@@ -14,7 +14,7 @@ from dbus_next.errors import DBusError
 from dbus_next.service import ServiceInterface, method
 
 
-target_app, log_path, dispatcher, terminal_command, gio_library, gobject_library, systemd_library = sys.argv[1:]
+target_app, log_path, gio_library, gobject_library, systemd_library = sys.argv[1:]
 runtime = os.environ["XDG_RUNTIME_DIR"]
 document_path = Path(runtime) / "doc" / "xdg-open-test" / "received.txt"
 request_counter = [0]
@@ -194,10 +194,6 @@ async def main():
                 method = message.member
                 title = message.body[1]
                 options = message.body[2]
-                multiple = method == "OpenFile" and options.get("multiple", Variant("b", False)).value
-                directory = method == "OpenFile" and options.get("directory", Variant("b", False)).value
-                save = method == "SaveFile"
-                flags = ["1" if multiple else "0", "1" if directory else "0", "1" if save else "0"]
                 caller = await bus.call(
                     Message(
                         destination="org.freedesktop.DBus",
@@ -216,11 +212,6 @@ async def main():
                         f"unit={unit_name} "
                         f"desktop={desktop_path}\n"
                     )
-                output_path = Path(runtime) / f"filechooser-output-{current_request}"
-                descriptor = os.open(output_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                os.close(descriptor)
-                environment = os.environ.copy()
-                environment["TERMCMD"] = terminal_command
                 initial_path = {
                     "outside": "/home/app/filechooser-outside",
                     "readonly-save": "/grants/input",
@@ -242,14 +233,20 @@ async def main():
                     "home-target": "/home/app/filechooser-home-target",
                     "home-target-save": "/home/app/filechooser-home-target-save",
                 }.get(title, "/home/app")
-                command = [dispatcher, *flags, initial_path, str(output_path), "0", app_id]
-                result = subprocess.run(command, env=environment, check=False)
-                uris = []
-                status = 0 if result.returncode == 0 else 1
-                if status == 0:
-                    selected_paths = output_path.read_text(encoding="utf-8").splitlines()
-                    uris = ["file://" + quote(selected_path, safe="/") for selected_path in selected_paths]
-                output_path.unlink(missing_ok=True)
+                options["current_folder"] = Variant("ay", initial_path.encode() + b"\0")
+                reply = await bus.call(
+                    Message(
+                        destination="org.freedesktop.impl.portal.desktop.termfilechooser_rs",
+                        path="/org/freedesktop/portal/desktop",
+                        interface="org.freedesktop.impl.portal.FileChooser",
+                        member=method,
+                        signature="osssa{sv}",
+                        body=[request_path, app_id, message.body[0], title, options],
+                    )
+                )
+                if reply.message_type == MessageType.ERROR:
+                    raise RuntimeError(f"FileChooser backend failed: {reply.body}")
+                status, results = reply.body
                 with open(log_path + ".filechooser", "a", encoding="utf-8") as log:
                     log.write(f"{method} {title} status={status} app={app_id}\n")
                 bus.send(
@@ -260,7 +257,7 @@ async def main():
                         interface="org.freedesktop.portal.Request",
                         member="Response",
                         signature="ua{sv}",
-                        body=[status, {"uris": Variant("as", uris)}],
+                        body=[status, results],
                     )
                 )
 

@@ -1397,6 +1397,10 @@ pkgs.runCommand "${name}-static-check" {
       exit 1
     }
     "${termChooserCfg.package}/bin/termfilechooser-daemon" --check-config "${termChooserHmConfig}"
+    PATH="${pkgs.dbus}/bin:${pkgs.systemd}/bin:$PATH" \
+      dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- \
+      bash ${./termfilechooser-routing.sh} ${termChooserCfg.package} \
+      ${../modules/portal/termfilechooser/daemon/src/pipeline/registry.json}
     if [ "${if termChooserCfg.setAsDefaultFileChooser && niriEnabled then (if niriFileChooserVal == "termfilechooser-rs" then "true" else "false") else "true"}" != "true" ]; then
       echo "错误: Niri FileChooser backend 未切换为 termfilechooser-rs"
       exit 1

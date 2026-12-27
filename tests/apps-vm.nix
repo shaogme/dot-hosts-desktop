@@ -601,9 +601,9 @@ let
   fileChooserNamespaceProbe = probe "peazip" fileChooserNamespaceProbeSettings (
     fileChooserProbeBackend // { roots.coding = "/data"; }
   );
-  directChooserTerminal = pkgs.writeShellScriptBin "apps-vm-chooser-terminal" ''
-    exec ${pkgs.python3}/bin/python3 ${./apps-vm-chooser-terminal.py} "$@"
-  '';
+  chooserPortal = import ../modules/portal/termfilechooser/package.nix {
+    inherit pkgs lib;
+  };
   fallbackChooser = pkgs.writeShellScriptBin "filechooser-fallback-probe" ''
     printf '%s\n' "$@" > "$FILECHOOSER_FALLBACK_LOG"
   '';
@@ -693,8 +693,12 @@ let
       registry = { };
     }
   );
-  fileChooserDispatcher = pkgs.writeShellScriptBin "apps-vm-managed-filechooser" ''
-    exec ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- "$@"
+  chooserDaemon = pkgs.writeShellScript "apps-vm-chooser-daemon" ''
+    export TERMFILECHOOSER_MANAGED_CONFIG=${fileChooserDispatcherConfig}
+    export XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/chooser-config"
+    ${pkgs.coreutils}/bin/mkdir -p "$XDG_CONFIG_HOME/termfilechooser-rs"
+    ${pkgs.coreutils}/bin/cp ${chooserPortal}/share/termfilechooser-rs/config.toml.example "$XDG_CONFIG_HOME/termfilechooser-rs/config.toml"
+    exec ${chooserPortal}/bin/termfilechooser-daemon
   '';
   loggingDisabledProbe = probe "clash-verge" { app.logging.enable = false; } { };
   textLoggingProbe = probe "clash-verge" {
@@ -1038,18 +1042,18 @@ let
         "OpenFile multiple": 0,
         "OpenFile directory": 0,
         "SaveFile save": 0,
-        "OpenFile outside": 1,
-        "SaveFile readonly-save": 1,
-        "OpenFile symlink": 1,
-        "OpenFile replace-result": 1,
-        "OpenFile oversize-result": 1,
-        "OpenFile unsafe-result-mode": 1,
+        "OpenFile outside": 2,
+        "SaveFile readonly-save": 2,
+        "OpenFile symlink": 2,
+        "OpenFile replace-result": 2,
+        "OpenFile oversize-result": 2,
+        "OpenFile unsafe-result-mode": 2,
         "OpenFile cancel": 1,
         "OpenFile keys": 0,
         "OpenFile mouse": 0,
         "OpenFile resize": 0,
-        "OpenFile interrupt": 1,
-        "OpenFile yazi-cancel": 1,
+        "OpenFile interrupt": 2,
+        "OpenFile yazi-cancel": 2,
     }
     sessions = set()
     lines = Path(sys.argv[4]).read_text(encoding="utf-8").splitlines()
@@ -1521,8 +1525,7 @@ pkgs.testers.nixosTest {
       managedChooserCli
       fileChooserDispatcherConfig
       fileChooserCapabilityConfig
-      fileChooserDispatcher
-      directChooserTerminal
+      chooserDaemon
       file
       disk
       archive
@@ -1556,7 +1559,8 @@ pkgs.testers.nixosTest {
     machine.succeed("nft add rule inet socks_tun_bypass verify ip daddr 192.0.2.44 tcp dport 18081 meta mark 0x55 counter")
     machine.succeed("for d in /mnt /media /data /run/media /dev/shm; do mkdir -p $d; touch $d/marker; chmod 666 $d/marker; done")
     machine.succeed("mkdir -p /data/downloads/telegram-desktop /data/files /data/coding '/home/alice/Chooser target'; echo 'download fixture' >/data/downloads/telegram-desktop/marker; echo 'shared fixture' >/data/files/outgoing; echo 'coding fixture' >/data/coding/a; echo 'home target fixture' >'/home/alice/Chooser target/readme.txt'; chown -R alice:users /data '/home/alice/Chooser target'")
-    machine.succeed("install -d -o alice -g users /home/alice/.local /home/alice/.local/share /home/alice/.local/share/dbus-1 /home/alice/.local/share/dbus-1/services; cat >/home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service <<'EOF'\n[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} ${downloads}/bin/telegram-desktop /home/alice/portal.log ${fileChooserDispatcher}/bin/apps-vm-managed-filechooser ${directChooserTerminal}/bin/apps-vm-chooser-terminal ${pkgs.glib.out}/lib/libgio-2.0.so.0 ${pkgs.glib.out}/lib/libgobject-2.0.so.0 ${pkgs.systemd}/lib/libsystemd.so.0\nEOF\nchown alice:users /home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service")
+    machine.succeed("install -d -o alice -g users /home/alice/.local /home/alice/.local/share /home/alice/.local/share/dbus-1 /home/alice/.local/share/dbus-1/services; cat >/home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service <<'EOF'\n[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} ${downloads}/bin/telegram-desktop /home/alice/portal.log ${pkgs.glib.out}/lib/libgio-2.0.so.0 ${pkgs.glib.out}/lib/libgobject-2.0.so.0 ${pkgs.systemd}/lib/libsystemd.so.0\nEOF\nchown alice:users /home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service")
+    machine.succeed("cat >/home/alice/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.termfilechooser_rs.service <<'EOF'\n[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.termfilechooser_rs\nExec=${chooserDaemon}\nEOF")
     machine.succeed("loginctl enable-linger alice; systemctl start user@1234.service")
     machine.fail("su - bob -c '${v}/bin/v2rayn first'")
     machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1234 ${check}'", timeout=360)

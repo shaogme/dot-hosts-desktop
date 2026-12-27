@@ -16,9 +16,9 @@
       },
       "branch": "main",
       "submodules": false,
-      "revision": "ca90f7755be92c80dc4e5cad1e8aa3cea75457b5",
-      "url": "https://github.com/shaogme/termfilechooser-rs/archive/ca90f7755be92c80dc4e5cad1e8aa3cea75457b5.tar.gz",
-      "hash": "sha256-0VM7718nztL7I4Kf91QbBg8VJ2ql1O/qP/50LemODhA="
+      "revision": "b260f6b43c7a8f03d34b27ee449ed2e86ca4eba0",
+      "url": "https://github.com/shaogme/termfilechooser-rs/archive/b260f6b43c7a8f03d34b27ee449ed2e86ca4eba0.tar.gz",
+      "hash": "sha256-HE/gB30yVK/FIwrG7PJjaLWPvKqC7j9/d3y7c2uVx0g="
     }
   },
   "version": 8
