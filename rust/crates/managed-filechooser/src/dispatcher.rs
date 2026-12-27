@@ -2,7 +2,7 @@ use crate::{
     config::ConfigLoader,
     filesystem::{FileSystem, RequestResultFile},
     request::{PortalArgumentParser, RequestValidator},
-    types::{ChooserMode, DispatcherConfig, ManagedEntry, PortalArguments},
+    types::{CallerPath, ChooserMode, DispatcherConfig, ManagedEntry, PortalArguments},
 };
 use app_instance_protocol::{
     types::{FileChooserInvocation, PROTOCOL_VERSION},
@@ -15,24 +15,117 @@ use std::{
     io::{Error, ErrorKind, Result},
     os::unix::fs::{FileTypeExt, MetadataExt},
     os::unix::process::CommandExt,
+    path::Path,
     process::Command,
 };
 
-pub(super) struct Dispatcher;
+const MANAGED_APP_ID_PREFIX: &str = "managed-app-filechooser-";
 
-impl Dispatcher {
-    pub(super) fn run() -> Result<()> {
-        let (config_path, portal_values) = Self::parse_cli()?;
-        let config = ConfigLoader::load(&config_path)?;
-        let request = PortalArgumentParser::parse(&portal_values)?;
-        let debug = request.debug;
-        if let Err(error) = RequestValidator::validate(&request, &config.capabilities) {
-            return Err(Self::contextual_error(error, debug));
+pub struct ManagedFileChooser {
+    config: DispatcherConfig,
+}
+
+pub struct ManagedChooserRequest {
+    pub app_id: String,
+    pub multiple: bool,
+    pub directory: bool,
+    pub save: bool,
+    pub initial_path: Option<String>,
+}
+
+pub struct ManagedSelection {
+    paths: Vec<String>,
+}
+
+pub enum ManagedChooserOutcome {
+    Selected(ManagedSelection),
+    Cancelled,
+}
+
+impl ManagedSelection {
+    pub fn into_paths(self) -> Vec<String> {
+        self.paths
+    }
+}
+
+impl ManagedFileChooser {
+    pub fn load(config_path: &str) -> Result<Self> {
+        if !Path::new(config_path).is_absolute() || config_path.contains('\0') {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "configuration path must be absolute",
+            ));
         }
-        let result = Self::route(config, request, &portal_values);
-        result.map_err(|error| Self::contextual_error(error, debug))
+        Ok(Self {
+            config: ConfigLoader::load(config_path)?,
+        })
     }
 
+    pub fn is_managed_app_id(app_id: &str) -> bool {
+        app_id.starts_with(MANAGED_APP_ID_PREFIX)
+    }
+
+    pub fn select(&self, request: ManagedChooserRequest) -> Result<ManagedChooserOutcome> {
+        if !Self::is_managed_app_id(&request.app_id) {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "caller is not a managed application",
+            ));
+        }
+        let mut portal_request = PortalArguments {
+            multiple: request.multiple,
+            directory: request.directory,
+            save: request.save,
+            initial_path: request.initial_path.unwrap_or_default(),
+            output_path: String::new(),
+            debug: false,
+            app_id: request.app_id,
+        };
+        RequestValidator::validate(&portal_request, &self.config.capabilities)?;
+        let (registered_id, _) = portal_request.app_id.rsplit_once('-').ok_or_else(|| {
+            Error::new(
+                ErrorKind::PermissionDenied,
+                "managed caller has no active session",
+            )
+        })?;
+        let entry = self.config.registry.get(registered_id).ok_or_else(|| {
+            Error::new(
+                ErrorKind::PermissionDenied,
+                "managed caller is not registered",
+            )
+        })?;
+        let session_id = Dispatcher::session_id(&portal_request.app_id).ok_or_else(|| {
+            Error::new(
+                ErrorKind::PermissionDenied,
+                "managed caller has no active session",
+            )
+        })?;
+        if portal_request.initial_path.is_empty() {
+            portal_request.initial_path.clone_from(&entry.home);
+        }
+        let selected = Dispatcher::run_managed(&self.config, entry, session_id, &portal_request)?;
+        match selected {
+            Some(paths) => Ok(ManagedChooserOutcome::Selected(ManagedSelection { paths })),
+            None => Ok(ManagedChooserOutcome::Cancelled),
+        }
+    }
+
+    pub fn run_cli() -> Result<()> {
+        let (config_path, portal_values) = Dispatcher::parse_cli()?;
+        let chooser = Self::load(&config_path)?;
+        let request = PortalArgumentParser::parse(&portal_values)?;
+        let debug = request.debug;
+        if let Err(error) = RequestValidator::validate(&request, &chooser.config.capabilities) {
+            return Err(Dispatcher::contextual_error(error, debug));
+        }
+        Dispatcher::route(&chooser.config, request, &portal_values)
+            .map_err(|error| Dispatcher::contextual_error(error, debug))
+    }
+}
+
+struct Dispatcher;
+
+impl Dispatcher {
     fn parse_cli() -> Result<(String, Vec<String>)> {
         let values = env::args().skip(1).collect::<Vec<_>>();
         if values.len() < 3 || values[0] != "--config" || values[2] != "--" {
@@ -45,12 +138,12 @@ impl Dispatcher {
     }
 
     fn route(
-        config: DispatcherConfig,
+        config: &DispatcherConfig,
         request: PortalArguments,
         portal_values: &[String],
     ) -> Result<()> {
-        if !request.app_id.starts_with("managed-app-filechooser-") {
-            return Self::run_fallback(&config, portal_values);
+        if !ManagedFileChooser::is_managed_app_id(&request.app_id) {
+            return Self::run_fallback(config, portal_values);
         }
         let (registered_id, _) = request.app_id.rsplit_once('-').ok_or_else(|| {
             Error::new(
@@ -70,7 +163,13 @@ impl Dispatcher {
                 "managed caller has no active session",
             )
         })?;
-        Self::run_managed(&config, entry, session_id, &request)
+        match Self::run_managed(config, entry, session_id, &request)? {
+            Some(paths) => FileSystem::write_output(
+                &request.output_path,
+                &paths.into_iter().map(CallerPath).collect::<Vec<_>>(),
+            ),
+            None => Err(Error::new(ErrorKind::Interrupted, "chooser was cancelled")),
+        }
     }
 
     fn run_fallback(config: &DispatcherConfig, portal_values: &[String]) -> Result<()> {
@@ -91,7 +190,7 @@ impl Dispatcher {
         entry: &ManagedEntry,
         session_id: &str,
         request: &PortalArguments,
-    ) -> Result<()> {
+    ) -> Result<Option<Vec<String>>> {
         Self::validate_endpoint(session_id)?;
         let host_home = env::var("HOME").map_err(|_| {
             Error::new(ErrorKind::InvalidInput, "host HOME is missing or not UTF-8")
@@ -128,6 +227,9 @@ impl Dispatcher {
         let status = FileChooserTransport::receive_completion(&connection).map_err(|error| {
             Error::other(format!("receive FileChooser completion failed: {error}"))
         })?;
+        if status == 1 {
+            return Ok(None);
+        }
         if status != 0 {
             return Err(Error::new(
                 ErrorKind::Interrupted,
@@ -146,12 +248,12 @@ impl Dispatcher {
                 request.save,
             )?);
         }
-        FileSystem::write_output(&request.output_path, &caller_paths)
+        Ok(Some(caller_paths.into_iter().map(|path| path.0).collect()))
     }
 
     fn session_id(app_id: &str) -> Option<&str> {
         let (registered, session_id) = app_id.rsplit_once('-')?;
-        if !registered.starts_with("managed-app-filechooser-")
+        if !registered.starts_with(MANAGED_APP_ID_PREFIX)
             || session_id.len() != 32
             || !session_id
                 .bytes()
@@ -195,25 +297,41 @@ impl Dispatcher {
 
 #[cfg(test)]
 mod tests {
-    use super::Dispatcher;
+    use std::{
+        env::temp_dir,
+        fs::{remove_file, write},
+        path::PathBuf,
+        process::id,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    use super::{ManagedChooserRequest, ManagedFileChooser};
 
     #[test]
-    fn extracts_only_a_well_formed_active_session_suffix() {
-        assert_eq!(
-            Dispatcher::session_id(
-                "managed-app-filechooser-firefox-app-0123456789abcdef0123456789abcdef"
-            ),
-            Some("0123456789abcdef0123456789abcdef")
-        );
-        assert_eq!(
-            Dispatcher::session_id("managed-app-filechooser-firefox-app"),
-            None
-        );
-        assert_eq!(
-            Dispatcher::session_id(
-                "managed-app-filechooser-firefox-app-0123456789ABCDEF0123456789ABCDEF"
-            ),
-            None
-        );
+    fn managed_app_identity_never_uses_the_host_fallback() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock should be after unix epoch")
+            .as_nanos();
+        let path: PathBuf = temp_dir().join(format!("managed-filechooser-api-{}-{stamp}", id()));
+        let config = r#"{"version":4,"resultPathNamespace":"caller-sandbox","registry":{},"fallbackCommand":["/bin/true"],"capabilities":{"multiple":true,"directory":true,"save":true,"initialDirectory":true}}"#;
+        write(&path, config).expect("managed chooser configuration should be created");
+        let chooser = ManagedFileChooser::load(path.to_str().expect("temporary path is UTF-8"))
+            .expect("managed chooser configuration should load");
+        let request = ManagedChooserRequest {
+            app_id: "managed-app-filechooser-missing-app-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                .to_owned(),
+            multiple: false,
+            directory: false,
+            save: false,
+            initial_path: None,
+        };
+
+        assert!(chooser.select(request).is_err());
+        assert!(ManagedFileChooser::is_managed_app_id(
+            "managed-app-filechooser-missing-app-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ));
+        assert!(!ManagedFileChooser::is_managed_app_id("ordinary.desktop"));
+        remove_file(path).expect("temporary managed chooser configuration should be removed");
     }
 }

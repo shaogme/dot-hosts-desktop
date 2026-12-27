@@ -85,6 +85,16 @@ let
   anyrunPackagePresent = lib.elem cfg.desktop.launcher.anyrun.package cfg.environment.systemPackages;
   anyrunService = cfg.systemd.user.services.anyrun or null;
   homeManagerUsers = cfg.home-manager.users or { };
+  termChooserCfg = cfg.desktop.portal.termfilechooser;
+  termChooserEnabled = termChooserCfg.enable or false;
+  termChooserService = cfg.systemd.user.services.termfilechooser-rs or null;
+  termChooserPortalConfig = cfg.environment.etc."xdg/termfilechooser-rs/managed.json".source or null;
+  termChooserHmUserNames = lib.filter (
+    userName: builtins.hasAttr "termfilechooser-rs/config.toml" (homeManagerUsers.${userName}.xdg.configFile or { })
+  ) (builtins.attrNames homeManagerUsers);
+  termChooserHmConfig =
+    if termChooserHmUserNames == [ ] then null
+    else homeManagerUsers.${builtins.head termChooserHmUserNames}.xdg.configFile."termfilechooser-rs/config.toml".source;
   homeManagerAnyRunServicePresent = lib.any
     (u: (u.systemd.user.services or { }) ? anyrun)
     (builtins.attrValues homeManagerUsers);
@@ -1378,6 +1388,48 @@ pkgs.runCommand "${name}-static-check" {
       exit 1
     fi
     echo "[${name}] Cliphist 剪贴板管理静态验证通过！"
+  '' else ""}
+
+  ${if termChooserEnabled then ''
+    echo "[${name}] 验证 termfilechooser-rs hybrid backend 配置..."
+    test -s "${termChooserPortalConfig}" || {
+      echo "错误: termfilechooser managed registry 缺失或为空"
+      exit 1
+    }
+    test ! -x "${termChooserCfg.package}/bin/managed-filechooser-dispatcher" || {
+      echo "错误: production package still installs the legacy managed argv dispatcher"
+      exit 1
+    }
+    if [ "${if termChooserService != null then "true" else "false"}" != "true" ]; then
+      echo "错误: termfilechooser-rs systemd user service 未定义"
+      exit 1
+    fi
+    if [ "${termChooserService.serviceConfig.Type or ""}" != "dbus" ]; then
+      echo "错误: termfilechooser-rs service Type 应为 dbus"
+      exit 1
+    fi
+    if [ "${termChooserService.serviceConfig.BusName or ""}" != "org.freedesktop.impl.portal.desktop.termfilechooser_rs" ]; then
+      echo "错误: termfilechooser-rs D-Bus name 不正确"
+      exit 1
+    fi
+    if [ "${if lib.hasInfix "termfilechooser-daemon" (termChooserService.serviceConfig.ExecStart or "") then "true" else "false"}" != "true" ]; then
+      echo "错误: termfilechooser-rs service ExecStart 未调用 daemon"
+      exit 1
+    fi
+    if [ "${if termChooserHmConfig != null then "true" else "false"}" != "true" ]; then
+      echo "错误: Home Manager 未生成 termfilechooser-rs/config.toml"
+      exit 1
+    fi
+    test -s "${termChooserHmConfig}" || {
+      echo "错误: Home Manager termfilechooser-rs TOML 配置缺失或为空"
+      exit 1
+    }
+    "${termChooserCfg.package}/bin/termfilechooser-daemon" --check-config "${termChooserHmConfig}"
+    if [ "${if termChooserCfg.setAsDefaultFileChooser && niriEnabled then (if niriFileChooserVal == "termfilechooser-rs" then "true" else "false") else "true"}" != "true" ]; then
+      echo "错误: Niri FileChooser backend 未切换为 termfilechooser-rs"
+      exit 1
+    fi
+    echo "[${name}] termfilechooser-rs hybrid backend 配置通过！"
   '' else ""}
 
   # ── 14. 跨用户存储路径模块 (desktop.storage) 静态验证 ─────────────────────

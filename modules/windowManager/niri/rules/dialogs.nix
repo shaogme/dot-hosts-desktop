@@ -68,7 +68,7 @@
     open-floating = true;
   }
 
-  # 终端文件选择器 (xdg-desktop-portal-termfilechooser) 与终端文件管理器 (yazi)
+  # 终端文件选择器 (termfilechooser-rs) 与终端文件管理器 (yazi)
   {
     match._props = { app-id = "^(termfilechooser)$"; };
     open-floating = true;

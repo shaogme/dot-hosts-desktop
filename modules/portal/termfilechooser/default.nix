@@ -10,36 +10,58 @@ with lib;
 
 let
   cfg = config.desktop.portal.termfilechooser;
-  managedPortalWrapper = config.desktop.fileChooser.portalWrapper;
-
-  activeWrapperExecutable =
-    if cfg.cmd != null then
-      cfg.cmd
-    else if cfg.wrapperScript != null then
-      if isDerivation cfg.wrapperScript then
-        lib.getExe cfg.wrapperScript
-      else if isPath cfg.wrapperScript then
-        lib.getExe (pkgs.writeShellScriptBin "custom-wrapper.sh" (builtins.readFile cfg.wrapperScript))
-      else
-        toString cfg.wrapperScript
-    else
-      "";
-
-  # 生成额外的环境变量配置行 (标准 INI 格式，多行 env= 避免解析截断)
-  customEnvLines = concatStringsSep "\n" (
-    mapAttrsToList (name: val: "env=${name}=${val}") cfg.env
-  );
-
-  # 生成 termfilechooser 主配置文件文本 (INI 格式)
+  sources = import ./npins;
+  source = sources.termfilechooser-rs { inherit pkgs; };
+  defaultHostExecutor = config.desktop.fileChooser.managedBackends.yazi.hostPortalExecutor or null;
+  tomlString = value: builtins.toJSON value;
+  tomlArray = values: "[ ${concatStringsSep ", " (map tomlString values)} ]";
+  executorTables = concatMapStringsSep "\n" (executor: ''
+    [[executors]]
+    id = ${tomlString executor.id}
+    display_name = ${tomlString executor.displayName}
+    sort_order = ${toString executor.sortOrder}
+    command = ${tomlArray executor.command}
+  '') cfg.executors;
+  routeTables = concatMapStringsSep "\n" (route: ''
+    [[routes]]
+    operation = ${tomlString route.operation}
+    executors = ${tomlArray route.executors}
+  '') cfg.routes;
+  executionLauncher = cfg.terminalLauncher ++ [
+    "{ui}"
+    "--session-bootstrap"
+    "{session_bootstrap}"
+  ];
   configContent = ''
-    [filechooser]
-    cmd=${activeWrapperExecutable}
-    default_dir=${cfg.defaultDir}
-    create_help_file=${if cfg.createHelpFile then "1" else "0"}
-    open_mode=${cfg.openMode}
-    save_mode=${cfg.saveMode}
-    env=TERMCMD=${cfg.termcmd}
-    ${optionalString (customEnvLines != "") "${customEnvLines}\n"}${optionalString (cfg.extraConfig != "") cfg.extraConfig}
+    schema_version = 1
+
+    [general]
+    log_level = ${tomlString cfg.logLevel}
+    max_parallel_requests = ${toString cfg.maxParallelRequests}
+    request_start_timeout_ms = ${toString cfg.requestStartTimeoutMs}
+    interaction_timeout_ms = ${toString cfg.interactionTimeoutMs}
+
+    [session_channel]
+    ipc_timeout_ms = ${toString cfg.ipcTimeoutMs}
+    max_frame_bytes = ${toString cfg.maxFrameBytes}
+
+    [chooser]
+    initial_directory = ${tomlString cfg.initialDirectory}
+
+    [limits]
+    max_uri_count = ${toString cfg.maxUriCount}
+    max_path_bytes = ${toString cfg.maxPathBytes}
+
+    [placement]
+    default_location = "host"
+
+    [[execution_locations]]
+    id = "host"
+    launcher = ${tomlArray executionLauncher}
+    title_format = ${tomlString cfg.titleFormat}
+
+    ${executorTables}
+    ${routeTables}
   '';
 in
 {
@@ -47,157 +69,251 @@ in
     enable = mkOption {
       type = types.bool;
       default = true;
-      description = "是否启用 xdg-desktop-portal-termfilechooser 终端文件选择器门户后端。";
+      description = "启用 Rust XDG FileChooser hybrid backend。";
     };
 
     package = mkOption {
       type = types.package;
-      default = pkgs.xdg-desktop-portal-termfilechooser.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ ./patches/managed-app-id.patch ];
-        mesonFlags = [
-          "--sysconfdir=/etc"
-          "-Dsd-bus-provider=libsystemd"
-        ];
-      });
-      defaultText = literalExpression "pkgs.xdg-desktop-portal-termfilechooser.overrideAttrs (...)";
-      description = "xdg-desktop-portal-termfilechooser 软件包。";
-    };
-
-    cmd = mkOption {
-      type = types.nullOr types.str;
-      default = if managedPortalWrapper == null then null else "${managedPortalWrapper}/bin/managed-filechooser";
-      description = "直接指定文件选择器包装脚本的可执行命令或路径。若设置则优先于 wrapperScript。";
-    };
-
-    wrapperScript = mkOption {
-      type = types.nullOr (types.either types.path types.package);
-      default = null;
-      description = "自定义文件选择器包装脚本（Package 或文件路径）。";
+      default = import ./package.nix { inherit pkgs lib source; };
+      description = "固定提交的 termfilechooser-rs hybrid backend 软件包。";
     };
 
     terminal = mkOption {
       type = types.str;
-      description = "唤起终端文件选择器所使用的终端模拟器（必须显式配置，禁止提供默认 fallback）。";
+      description = "宿主执行 chooser 使用的终端可执行文件。";
     };
 
-    termcmd = mkOption {
-      type = types.str;
-      default = "${cfg.terminal} --app-id=termfilechooser --title-placeholder=termfilechooser -e";
-      description = "执行文件选择器所使用的终端命令行模板（注入 TERMCMD 环境变量，配合窗口规则）。";
+    terminalLauncher = mkOption {
+      type = types.listOf types.str;
+      default = [
+        cfg.terminal
+        "--app-id=termfilechooser"
+        "--title-placeholder=termfilechooser"
+        "-e"
+      ];
+      description = "以 argv 数组表示的宿主终端 launcher 前缀。";
     };
 
-    defaultDir = mkOption {
-      type = types.str;
-      default = "$HOME";
-      description = "调用方程序未指定建议打开路径时的默认起始目录。";
-    };
-
-    openMode = mkOption {
-      type = types.enum [ "suggested" "default" "last" ];
-      default = "suggested";
-      description = "打开文件对话框的初始目录决策策略：suggested（调用程序建议）、default（defaultDir）或 last（上次所选目录）。";
-    };
-
-    saveMode = mkOption {
-      type = types.enum [ "suggested" "default" "last" ];
-      default = "suggested";
-      description = "保存文件对话框的初始目录决策策略：suggested（调用程序建议）、default（defaultDir）或 last（上次所选目录）。";
-    };
-
-    createHelpFile = mkOption {
-      type = types.bool;
-      default = false;
-      description = "保存文件时是否预先在目标路径创建占位文件，以便在终端中直接选中并确认保存。";
-    };
-
-    env = mkOption {
-      type = types.attrsOf types.str;
-      default = { };
-      description = "传递给包装脚本执行环境的额外环境变量字典。";
-      example = literalExpression ''
-        {
-          EDITOR = "nvim";
-          LANG = "zh_CN.UTF-8";
+    executors = mkOption {
+      type = types.listOf (
+        types.submodule {
+          options = {
+            id = mkOption { type = types.str; };
+            displayName = mkOption { type = types.str; };
+            sortOrder = mkOption {
+              type = types.ints.unsigned;
+              default = 10;
+            };
+            command = mkOption { type = types.listOf types.str; };
+          };
         }
-      '';
+      );
+      default =
+        if defaultHostExecutor == null then
+          [ ]
+        else
+          [
+            {
+              id = "yazi";
+              displayName = "Yazi";
+              sortOrder = 10;
+              command = [
+                "${defaultHostExecutor}/bin/termfilechooser-yazi-adapter"
+                "{operation}"
+                "{start_directory}"
+                "{result_file}"
+              ];
+            }
+          ];
+      description = "Unmanaged desktop requests routed to host executor argv arrays.";
+    };
+
+    routes = mkOption {
+      type = types.listOf (
+        types.submodule {
+          options = {
+            operation = mkOption {
+              type = types.enum [
+                "open-file"
+                "open-multiple-files"
+                "open-directory"
+                "open-multiple-directories"
+                "save-directory"
+              ];
+            };
+            executors = mkOption { type = types.listOf types.str; };
+          };
+        }
+      );
+      default = [
+        {
+          operation = "open-file";
+          executors = [ "yazi" ];
+        }
+        {
+          operation = "open-multiple-files";
+          executors = [ "yazi" ];
+        }
+        {
+          operation = "open-directory";
+          executors = [ "yazi" ];
+        }
+        {
+          operation = "save-directory";
+          executors = [ "yazi" ];
+        }
+      ];
+      description = "Exact operation routes for unmanaged desktop applications.";
+    };
+
+    initialDirectory = mkOption {
+      type = types.enum [
+        "home"
+        "current"
+      ];
+      default = "home";
+      description = "Default host-side chooser directory when the request has no usable suggestion.";
+    };
+
+    titleFormat = mkOption {
+      type = types.str;
+      default = "Select a file";
+      description = "Window title prefix passed to the terminal launcher.";
+    };
+
+    logLevel = mkOption {
+      type = types.enum [
+        "error"
+        "warn"
+        "info"
+        "debug"
+        "trace"
+      ];
+      default = "info";
+    };
+
+    maxParallelRequests = mkOption {
+      type = types.ints.between 1 64;
+      default = 4;
+    };
+
+    requestStartTimeoutMs = mkOption {
+      type = types.ints.between 100 120000;
+      default = 10000;
+    };
+
+    interactionTimeoutMs = mkOption {
+      type = types.ints.between 0 120000;
+      default = 0;
+    };
+
+    ipcTimeoutMs = mkOption {
+      type = types.ints.between 100 120000;
+      default = 5000;
+    };
+
+    maxFrameBytes = mkOption {
+      type = types.ints.between 4096 1048576;
+      default = 1048576;
+    };
+
+    maxUriCount = mkOption {
+      type = types.ints.between 1 4096;
+      default = 256;
+    };
+
+    maxPathBytes = mkOption {
+      type = types.ints.between 1 1048576;
+      default = 4096;
     };
 
     setAsDefaultFileChooser = mkOption {
       type = types.bool;
       default = true;
-      description = "是否自动将 termfilechooser 设为系统与 Niri 的默认 FileChooser 门户后端。";
-    };
-
-    extraConfig = mkOption {
-      type = types.lines;
-      default = "";
-      description = "追加写入 xdg-desktop-portal-termfilechooser 配置文件的自定义配置文本。";
+      description = "将 termfilechooser-rs 设为 Niri 的默认 FileChooser backend。";
     };
 
     homeManager = {
       enable = mkOption {
         type = types.bool;
         default = true;
-        description = "若系统中启用了 Home Manager，是否自动将 termfilechooser 配置注入到所有 Home Manager 用户中。";
+        description = "通过 Home Manager 写入上游读取的 XDG TOML 配置。";
+      };
+      configPath = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "关闭 Home Manager 注入时，用户手动维护的 termfilechooser-rs/config.toml 绝对路径。";
       };
     };
   };
 
   config = mkIf cfg.enable (mkMerge [
     {
-      # 校验：必须配置有效的包装脚本或执行命令与终端
       assertions = [
         {
-          assertion = cfg.cmd != null || cfg.wrapperScript != null;
-          message = "桌面门户配置错误：xdg-desktop-portal-termfilechooser 需要配置 cmd 或 wrapperScript。请提供有效的文件选择器命令或包装脚本。";
+          assertion = cfg.terminal != "";
+          message = "desktop.portal.termfilechooser.terminal must name an explicit terminal executable";
         }
         {
-          assertion = cfg.terminal != "";
-          message = "desktop.portal.termfilechooser: 启用了终端文件选择器门户时，必须显式配置终端模拟器 (desktop.portal.termfilechooser.terminal)，禁止提供默认 fallback。";
+          assertion = cfg.executors != [ ];
+          message = "termfilechooser-rs requires at least one configured executor";
+        }
+        {
+          assertion = config.desktop.fileChooser.managedConfig != null;
+          message = "termfilechooser-rs requires a managed FileChooser registry configuration";
+        }
+        {
+          assertion =
+            (options ? home-manager && cfg.homeManager.enable) || cfg.homeManager.configPath != null;
+          message = "Home Manager injection is disabled; set desktop.portal.termfilechooser.homeManager.configPath to the user's config.toml path";
         }
       ];
 
-      # 1. 注册包装脚本包（如果为 derivation）
-      environment.systemPackages = optional (cfg.wrapperScript != null && isDerivation cfg.wrapperScript) cfg.wrapperScript;
-
-      # 2. 系统级配置文件部署 (/etc/xdg/xdg-desktop-portal-termfilechooser/config)
-      environment.etc = {
-        "xdg/xdg-desktop-portal-termfilechooser/config".text = configContent;
+      environment.systemPackages = [ cfg.package ];
+      environment.etc = optionalAttrs (config.desktop.fileChooser.managedConfig != null) {
+        "xdg/termfilechooser-rs/managed.json".source = config.desktop.fileChooser.managedConfig;
       };
-
-      # 3. 注册 XDG Desktop Portal 后端
-      #    niri 会话不读 common，FileChooser 所有权在 niri 聚合器（filechooser=mkForce）。
-      #    此处仅注册 extraPortals，路由由 niri 侧声明。
       xdg.portal = {
         enable = true;
         extraPortals = [ cfg.package ];
       };
-
-      # 4. 配置 systemd user 服务的环境变量 PATH，确保能找到系统与用户终端
-      systemd.user.services.xdg-desktop-portal-termfilechooser = {
+      systemd.user.services.termfilechooser-rs = {
+        description = "termfilechooser-rs XDG FileChooser backend";
+        partOf = [ "graphical-session.target" ];
+        serviceConfig = {
+          Type = "dbus";
+          BusName = "org.freedesktop.impl.portal.desktop.termfilechooser_rs";
+          ExecStart = "${cfg.package}/bin/termfilechooser-daemon";
+          Restart = "on-failure";
+        };
         environment = {
           PATH = mkDefault "/run/wrappers/bin:/run/current-system/sw/bin:/etc/profiles/per-user/%u/bin";
+        }
+        // optionalAttrs (!cfg.homeManager.enable) {
+          XDG_CONFIG_HOME = dirOf (dirOf cfg.homeManager.configPath);
+        }
+        // optionalAttrs (config.desktop.fileChooser.managedConfig != null) {
+          TERMFILECHOOSER_MANAGED_CONFIG = config.desktop.fileChooser.managedConfig;
         };
       };
-
-      # 5. 联动向 Niri 声明使用 termfilechooser
-      desktop.windowManager.niri = mkIf (config ? desktop && config.desktop ? windowManager && config.desktop.windowManager ? niri && config.desktop.windowManager.niri.enable && cfg.setAsDefaultFileChooser) {
-        portal = {
-          filechooser = mkDefault "termfilechooser";
-        };
-      };
+      desktop.windowManager.niri =
+        mkIf
+          (
+            config ? desktop
+            && config.desktop ? windowManager
+            && config.desktop.windowManager ? niri
+            && config.desktop.windowManager.niri.enable
+            && cfg.setAsDefaultFileChooser
+          )
+          {
+            portal.filechooser = mkDefault "termfilechooser-rs";
+          };
     }
-
-    # 6. Home Manager 自动联动
     (optionalAttrs (options ? home-manager) {
       home-manager = mkIf cfg.homeManager.enable {
         sharedModules = [
           ({ ... }: {
-            home.packages = optional (cfg.wrapperScript != null && isDerivation cfg.wrapperScript) cfg.wrapperScript;
-
-            xdg.configFile = {
-              "xdg-desktop-portal-termfilechooser/config".text = configContent;
-            };
+            xdg.configFile."termfilechooser-rs/config.toml".text = configContent;
           })
         ];
       };

@@ -1,0 +1,25 @@
+{
+  "pins": {
+    "nixpkgs": {
+      "type": "Channel",
+      "name": "nixpkgs-unstable",
+      "artifact": "nixexprs.tar.xz",
+      "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1152040.dc6ea0273c33/nixexprs.tar.xz",
+      "hash": "sha256-9Dq2kXFTMP0NRAIMPKDtOyJBb7jVfp2XY1SnJJqWc7g="
+    },
+    "termfilechooser-rs": {
+      "type": "Git",
+      "repository": {
+        "type": "GitHub",
+        "owner": "shaogme",
+        "repo": "termfilechooser-rs"
+      },
+      "branch": "main",
+      "submodules": false,
+      "revision": "ca90f7755be92c80dc4e5cad1e8aa3cea75457b5",
+      "url": "https://github.com/shaogme/termfilechooser-rs/archive/ca90f7755be92c80dc4e5cad1e8aa3cea75457b5.tar.gz",
+      "hash": "sha256-0VM7718nztL7I4Kf91QbBg8VJ2ql1O/qP/50LemODhA="
+    }
+  },
+  "version": 8
+}

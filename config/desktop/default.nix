@@ -86,7 +86,7 @@ in
     };
   };
 
-  # 文件管理器与桌面门户 (Yazi & termfilechooser)
+  # 文件管理器与桌面门户 (Yazi & termfilechooser-rs)
   desktop.fileManager.yazi = {
     enable = lib.mkDefault true;
     terminal = lib.mkDefault defaultTerminalExecutable;
@@ -112,10 +112,9 @@ in
   desktop.portal.termfilechooser = {
     enable = lib.mkDefault true;
     terminal = lib.mkDefault defaultTerminalExecutable;
-    env = {
-      EDITOR = lib.mkDefault defaultEditor;
-    };
   };
+
+  desktop.windowManager.niri.portal.filechooser = lib.mkDefault "termfilechooser-rs";
 
   desktop.notification.swaync = {
     enable = lib.mkDefault true;

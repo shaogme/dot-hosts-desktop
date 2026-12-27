@@ -23,14 +23,14 @@ let
     fileManagers = config.desktop.fileManager.backends;
   };
   fileChooserSettings = optionalAttrs (
-    hasAttrByPath [ "desktop" "fileChooser" "backends" ] options
+    hasAttrByPath [ "desktop" "fileChooser" "managedBackends" ] options
   ) {
-    fileChooserBackends = config.desktop.fileChooser.backends;
-    fileChooserBackend = config.desktop.fileChooser.backend;
+    managedFileChooserBackends = config.desktop.fileChooser.managedBackends;
+    managedFileChooserBackend = config.desktop.fileChooser.managedBackend;
     hostChooser =
-      if config.desktop.fileChooser.backend != null
-        && builtins.hasAttr config.desktop.fileChooser.backend config.desktop.fileChooser.backends
-      then config.desktop.fileChooser.backends.${config.desktop.fileChooser.backend}.hostChooser or null
+      if config.desktop.fileChooser.managedBackend != null
+        && builtins.hasAttr config.desktop.fileChooser.managedBackend config.desktop.fileChooser.managedBackends
+      then config.desktop.fileChooser.managedBackends.${config.desktop.fileChooser.managedBackend}.hostChooser or null
       else null;
   };
   settings = {

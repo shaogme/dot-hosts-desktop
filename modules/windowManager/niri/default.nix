@@ -298,7 +298,7 @@ in
       };
 
       filechooser = mkOption {
-        type = types.enum [ "termfilechooser" "gtk" "gnome" "none" ];
+        type = types.enum [ "termfilechooser-rs" "gtk" "gnome" "none" ];
         default = "gnome";
         description = "Niri 会话中默认处理文件选择接口 (org.freedesktop.impl.portal.FileChooser) 的门户后端。";
       };

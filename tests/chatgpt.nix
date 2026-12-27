@@ -119,7 +119,22 @@ in
       machine.succeed("su - alice -c 'chatgpt-container -ec \"unshare -Urn ip tuntap add dev test0 mode tun\"'")
       machine.succeed("su - alice -c 'chatgpt-container -s container' < ${./chatgpt-runtime.sh}")
       if machine.execute("test -c /dev/kvm")[0] == 0:
-          machine.succeed("su - alice -c 'chatgpt-vm -ec \"test -c /dev/kvm && test ! -e /dev/net/tun\"'")
+          kvm_probe = (
+              "test -c /dev/kvm && python3 -c "
+              + shlex.quote(
+                  "import fcntl, os; "
+                  "fd = os.open('/dev/kvm', os.O_RDWR); "
+                  "api_version = fcntl.ioctl(fd, 0xAE00, 0); "
+                  "assert api_version == 12, api_version; "
+                  "print('KVM API version:', api_version); "
+                  "os.close(fd)"
+              )
+              + " && test ! -e /dev/net/tun"
+          )
+          machine.succeed(
+              "su - alice -c "
+              + shlex.quote("chatgpt-vm -ec " + shlex.quote(kvm_probe))
+          )
       sandbox("cd /nix/store/*-chatgpt-unpacked-*/lib/chatgpt; /lib64/ld-linux-x86-64.so.2 --list ./ChatGPT; resources/node --version; resources/codex --version")
       sandbox("echo private > /tmp/test; nix store add /tmp/test > /grants/repo/store-path")
       machine.succeed('path=$(cat /home/alice/Projects/store-path); test ! -e "$path" && test -f "/home/alice/.sandboxes/chatgpt-nix$path"')

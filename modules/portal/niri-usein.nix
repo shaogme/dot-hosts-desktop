@@ -68,20 +68,6 @@ in
           done
         '';
       });
-      xdg-desktop-portal-termfilechooser = prev.xdg-desktop-portal-termfilechooser.overrideAttrs (old: {
-        postInstall = (old.postInstall or "") + ''
-          for f in "$out"/share/xdg-desktop-portal/portals/*.portal; do
-            [ -f "$f" ] || continue
-            if grep -q "^UseIn=" "$f"; then
-              if ! grep -q "niri" "$f"; then
-                sed -i 's/^UseIn=\(.*\)/UseIn=niri;\1/' "$f"
-              fi
-            else
-              echo "UseIn=niri;" >> "$f"
-            fi
-          done
-        '';
-      });
     })
   ];
 }

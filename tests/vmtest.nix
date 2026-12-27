@@ -26,6 +26,12 @@ pkgs.testers.nixosTest {
       hasPodman = serverCfg.base.container.podman.enable or false;
       normalUsers = pkgs.lib.filterAttrs (_: u: u.isNormalUser) serverCfg.users.users;
       testUser = if normalUsers != {} then builtins.head (builtins.attrNames normalUsers) else "shaog";
+      chooserCfg = serverCfg.desktop.portal.termfilechooser;
+      chooserConfigPath =
+        if chooserCfg.homeManager.enable then
+          "${serverCfg.home-manager.users.${testUser}.home.homeDirectory}/.config/termfilechooser-rs/config.toml"
+        else
+          chooserCfg.homeManager.configPath;
     in
     ''
       # 等待系统启动完成
@@ -243,9 +249,13 @@ pkgs.testers.nixosTest {
 
       # 验证桌面门户 (termfilechooser)
       if ${if (serverCfg.desktop ? portal && serverCfg.desktop.portal ? termfilechooser && serverCfg.desktop.portal.termfilechooser.enable) then "True" else "False"}:
-          server.succeed("test -f /etc/xdg/xdg-desktop-portal-termfilechooser/config")
-          server.succeed("test -f /etc/xdg/xdg-desktop-portal-termfilechooser/yazi-wrapper.sh")
-          server.succeed("test -x /etc/xdg/xdg-desktop-portal-termfilechooser/yazi-wrapper.sh")
+          server.succeed("test -f /etc/xdg/termfilechooser-rs/managed.json")
+          server.succeed("test -f /etc/systemd/user/termfilechooser-rs.service")
+          server.succeed("test -f /run/current-system/sw/share/xdg-desktop-portal/portals/termfilechooser-rs.portal")
+          server.succeed("grep -Fx 'UseIn=niri;' /run/current-system/sw/share/xdg-desktop-portal/portals/termfilechooser-rs.portal")
+          server.succeed("grep -Fx 'SystemdService=termfilechooser-rs.service' /run/current-system/sw/share/dbus-1/services/org.freedesktop.impl.portal.desktop.termfilechooser_rs.service")
+          server.succeed("test -s ${chooserConfigPath}")
+          server.succeed("${chooserCfg.package}/bin/termfilechooser-daemon --check-config ${chooserConfigPath}")
 
       # 验证 Wi-Fi 管理支持 (Packages)
       if ${if serverCfg.desktop.packages.wifi.enable or false then "True" else "False"}:

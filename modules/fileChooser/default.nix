@@ -1,121 +1,143 @@
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 with lib;
 
 let
   cfg = config.desktop.fileChooser;
-  absoluteTarget = value:
-    builtins.isString value
-    && hasPrefix "/" value
-    && value != "/"
-    && all (part: part != "" && part != "." && part != "..") (
-      splitString "/" (removePrefix "/" value)
-    );
-  chooserBackend =
-    if cfg.backend == null then null
-    else cfg.backends.${cfg.backend} or (throw "desktop.fileChooser.backend '${cfg.backend}' is not registered");
-  dispatcher =
-    if chooserBackend == null then null
+  managedBackend =
+    if cfg.managedBackend == null then null else cfg.managedBackends.${cfg.managedBackend} or null;
+  managedConfig =
+    if managedBackend == null then
+      null
     else
-      let
-        portalChooser = chooserBackend.portalChooser or null;
-        configFile = pkgs.writeText "managed-filechooser-config.json" (builtins.toJSON {
+      pkgs.writeText "managed-filechooser-registry.json" (
+        builtins.toJSON {
           version = 4;
           resultPathNamespace = "caller-sandbox";
           registry = cfg.managedEntries;
-          fallbackCommand = portalChooser;
+          fallbackCommand = null;
           capabilities = {
-            multiple = chooserBackend.capabilities.multiple;
-            directory = chooserBackend.capabilities.directory;
-            save = chooserBackend.capabilities.save;
-            initialDirectory = chooserBackend.capabilities.initialDirectory;
+            multiple = managedBackend.capabilities.multiple;
+            directory = managedBackend.capabilities.directory;
+            save = managedBackend.capabilities.save;
+            initialDirectory = managedBackend.capabilities.initialDirectory;
           };
-        });
-        rustRuntime = import ../apps/lib/rust-runtime.nix { inherit pkgs; };
-      in
-      pkgs.writeShellScriptBin "managed-filechooser" ''
-        exec ${rustRuntime}/bin/managed-filechooser-dispatcher --config ${configFile} -- "$@"
-      '';
+        }
+      );
 in
 {
   options.desktop.fileChooser = {
-    backend = mkOption {
-      type = types.nullOr (types.addCheck types.str (value: builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]*" value != null));
+    managedBackend = mkOption {
+      type = types.nullOr (
+        types.addCheck types.str (value: builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]*" value != null)
+      );
       default = null;
-      description = "Backend used for managed application FileChooser requests.";
+      description = "Managed application FileChooser runner and grant configuration.";
     };
 
-    backends = mkOption {
-      type = types.attrsOf (types.submodule {
-        options = {
-          hostChooser = mkOption { type = types.nullOr types.package; default = null; };
-          portalChooser = mkOption {
-            type = types.nullOr (types.addCheck (types.listOf types.str) (argv: argv != [ ] && hasPrefix "/nix/store/" (head argv)));
-            default = null;
-          };
-          launcher = mkOption {
-            type = types.nullOr types.package;
-            default = null;
-            description = "Fixed launcher executed by the active app-instance-runner for managed chooser requests.";
-          };
-          terminalExecutable = mkOption {
-            type = types.nullOr (types.addCheck types.str (
-              value: hasPrefix "/nix/store/" value
-            ));
-            default = null;
-            description = "Store-backed terminal executable exposed at /run/app-bin/terminal in chooser-enabled app sandboxes.";
-          };
-          rootPaths = mkOption {
-            type = types.listOf types.package;
-            default = [ ];
-            description = "Store roots needed by the in-sandbox FileChooser launcher, terminal, and configuration.";
-          };
-          configMounts = mkOption {
-            type = types.listOf (types.submodule {
-              options = {
-                source = mkOption { type = types.package; };
-                target = mkOption { type = types.addCheck types.str absoluteTarget; };
-              };
-            });
-            default = [ ];
-            description = "Additional read-only configuration mounts used by the in-sandbox chooser.";
-          };
-          capabilities = mkOption {
-            type = types.submodule {
-              options = {
-                multiple = mkOption { type = types.bool; default = false; };
-                directory = mkOption { type = types.bool; default = false; };
-                save = mkOption { type = types.bool; default = false; };
-                initialDirectory = mkOption { type = types.bool; default = false; };
-              };
+    managedBackends = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            hostChooser = mkOption {
+              type = types.nullOr types.package;
+              default = null;
+              description = "Host chooser used by explicit file import and export commands.";
             };
-            default = { };
+            hostPortalExecutor = mkOption {
+              type = types.nullOr types.package;
+              default = null;
+              description = "NUL-result adapter for unmanaged desktop portal requests.";
+            };
+            launcher = mkOption {
+              type = types.nullOr types.package;
+              default = null;
+              description = "Fixed launcher executed by the active app-instance-runner.";
+            };
+            terminalExecutable = mkOption {
+              type = types.nullOr (types.addCheck types.str (value: hasPrefix "/nix/store/" value));
+              default = null;
+              description = "Store-backed terminal executable mounted inside chooser-enabled app sandboxes.";
+            };
+            rootPaths = mkOption {
+              type = types.listOf types.package;
+              default = [ ];
+              description = "Store roots needed by chooser launchers, terminal and configuration.";
+            };
+            configMounts = mkOption {
+              type = types.listOf (
+                types.submodule {
+                  options = {
+                    source = mkOption { type = types.package; };
+                    target = mkOption {
+                      type = types.addCheck types.str (
+                        value:
+                        builtins.isString value
+                        && hasPrefix "/" value
+                        && value != "/"
+                        && all (part: part != "" && part != "." && part != "..") (splitString "/" (removePrefix "/" value))
+                      );
+                    };
+                  };
+                }
+              );
+              default = [ ];
+              description = "Additional read-only configuration mounts for the in-sandbox chooser.";
+            };
+            capabilities = mkOption {
+              type = types.submodule {
+                options = {
+                  multiple = mkOption {
+                    type = types.bool;
+                    default = false;
+                  };
+                  directory = mkOption {
+                    type = types.bool;
+                    default = false;
+                  };
+                  save = mkOption {
+                    type = types.bool;
+                    default = false;
+                  };
+                  initialDirectory = mkOption {
+                    type = types.bool;
+                    default = false;
+                  };
+                };
+              };
+              default = { };
+            };
           };
-        };
-      });
+        }
+      );
       default = { };
-      description = "Registered managed FileChooser backends.";
+      description = "Registered sandbox chooser runtimes and host import/export choosers.";
     };
 
     managedEntries = mkOption {
       type = types.attrsOf types.anything;
       default = { };
       internal = true;
-      description = "Generated managed app chooser launch registry.";
+      description = "Generated app, entry, domain and grant registry for managed FileChooser requests.";
     };
 
-    portalWrapper = mkOption {
-      type = types.nullOr types.package;
+    managedConfig = mkOption {
+      type = types.nullOr types.path;
       readOnly = true;
-      default = if dispatcher == null then null else dispatcher;
-      description = "Host-side dispatcher used by the standard FileChooser portal backend.";
+      default = managedConfig;
+      description = "Trusted registry configuration loaded by the hybrid Portal dispatcher.";
     };
   };
 
   config.assertions = [
     {
-      assertion = cfg.backend == null || builtins.hasAttr cfg.backend cfg.backends;
-      message = "desktop.fileChooser.backend must reference a registered backend";
+      assertion = cfg.managedBackend == null || managedBackend != null;
+      message = "desktop.fileChooser.managedBackend must reference a registered managed backend";
     }
   ];
 }

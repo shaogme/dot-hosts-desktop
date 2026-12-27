@@ -397,7 +397,7 @@ let
       data = evaluateWithDataDefaults {
         desktop.apps.firefox.enable = true;
         desktop.apps.firefox.entries.app.fileManager = lib.mkForce null;
-        desktop.fileChooser.backend = lib.mkForce "missing-backend";
+        desktop.fileChooser.managedBackend = lib.mkForce "missing-backend";
       };
     in
     !(builtins.tryEval (
@@ -645,8 +645,8 @@ assert deniedPortalDefaultsRejected;
 assert configuredData.desktop.appPolicy.active.firefox.app.permissions.fileChooser == "desktop";
 assert configuredData.desktop.appPolicy.active.steam."steam-run".permissions.fileChooser == "desktop";
 assert !(configuredData.desktop.appPolicy.active.chatgpt.shell.permissions ? fileChooser);
-assert configuredData.desktop.fileChooser.backend == "yazi";
-assert configuredData.desktop.fileChooser.portalWrapper != null;
+assert configuredData.desktop.fileChooser.managedBackend == "yazi";
+assert configuredData.desktop.fileChooser.managedConfig != null;
 assert configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app".appId
   == "firefox";
 assert configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app".entry

@@ -152,12 +152,12 @@ let
       null
     else
       let
-        backendId = settings.fileChooserBackend or null;
+        backendId = settings.managedFileChooserBackend or null;
         backend =
           if backendId == null then
-            throw "${id}.${entry}: FileChooser permission is enabled but desktop.fileChooser.backend is not configured"
+            throw "${id}.${entry}: FileChooser permission is enabled but desktop.fileChooser.managedBackend is not configured"
           else
-            (settings.fileChooserBackends or { }).${backendId}
+            (settings.managedFileChooserBackends or { }).${backendId}
               or (throw "${id}.${entry}: FileChooser backend '${backendId}' is not registered");
         launcher =
           if (backend.launcher or null) == null then
@@ -171,7 +171,7 @@ let
             backend.terminalExecutable;
         configMounts = backend.configMounts or [ ];
       in
-      assert builtins.hasAttr backendId (settings.fileChooserBackends or { });
+      assert builtins.hasAttr backendId (settings.managedFileChooserBackends or { });
       assert builtins.length (lib.unique (map (mount: mount.target) configMounts)) == builtins.length configMounts;
       {
         capabilities = backend.capabilities or { };
@@ -186,7 +186,7 @@ let
     if fileManagerRuntimes.${entry} != null then
       fileManagerRuntimes.${entry}
     else if fileChooserRuntimes.${entry} != null then
-      fileManagerFor entry (policy // { fileManager = settings.fileChooserBackend or null; }) false
+      fileManagerFor entry (policy // { fileManager = settings.managedFileChooserBackend or null; }) false
     else
       null
   ) policies;

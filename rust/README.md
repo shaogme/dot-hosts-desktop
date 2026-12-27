@@ -21,8 +21,9 @@ flowchart TD
     H --> P
     R[app-instance-runner] --> IP
     X[xdg-open-portal] -. 桌面 OpenURI / OpenFile .-> D[Desktop Portal]
-    C[managed-filechooser dispatcher] -. FileChooser .-> D
+    C[termfilechooser-rs hybrid pipeline] -. FileChooser .-> D
     C --> R[app-instance-runner in active sandbox]
+    C --> V[managed-filechooser grant validation]
     R --> T[Configured terminal]
     T --> Y[Yazi PTY]
     S --> B[bubblewrap]
@@ -45,7 +46,7 @@ flowchart TD
 | [`app-sandbox`](crates/app-sandbox) | 库 | 将阶段计划和已打开的描述符转换成 bubblewrap 参数；准备隔离命名空间、环境、挂载、设备、生成文件及可选 seccomp filter。 |
 | [`app-launcher`](crates/app-launcher) | 库 + 两个二进制 | `app-launcher` 协调计划、路由、文件传递、重复打开策略、D-Bus proxy 和 bubblewrap；`app-launcher-scope` 为 desktop FileChooser 入口发布临时 desktop identity，并在命名 transient user scope 中运行 launcher。 |
 | [`xdg-open-portal`](crates/xdg-open-portal) | 库 + 二进制 | 将非文件 URI 交给桌面 `OpenURI` Portal；可将本地常规文件或目录交给入口内的默认处理器，未配置处理器时再使用 `OpenFile` Portal。 |
-| [`managed-filechooser`](crates/managed-filechooser) | 二进制 | dispatcher 校验 Portal 参数和版本化注册表，按 app/entry/session 路由活动沙箱并验证授权结果。非托管桌面应用仍转交给 fallback argv。 |
+| [`managed-filechooser`](crates/managed-filechooser) | 库 + 测试 CLI | hybrid pipeline 调用库接口，以动态 app ID 查找 registry 并连接活动 runner；目录 FD、no-follow 和 mount ID 检查 grant 对象。生产 Portal 包不安装旧 argv dispatcher。 |
 
 主要依赖方向如下：`app-launcher` 组合多个库并以既有安全日志 writer 提供事件 sink；各库只通过 tracing 产生事件，不初始化 subscriber。`app-sandbox`、`app-instance-host` 和 `app-transfer` 复用 `app-safe-fs` / `app-plan`；runner 依赖协议库和共享日志 crate。`xdg-open-portal` 使用共享日志 crate、serde 与 zbus。托管 D-Bus 代理由 `modules/apps/lib/xdg-dbus-proxy.nix` 从共享 npins 固定的 shaogme 源码构建。
 
@@ -77,9 +78,11 @@ app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --chooser CHOOSER 
 
 `app-host-chooser --mode file|directory --initial-path ABSOLUTE-PATH --result-file ABSOLUTE-PATH` 是启动器使用的宿主接口。正常结果必须是一条绝对 UTF-8 路径；取消写入空结果，多条结果和格式错误会被拒绝。Yazi 结果通过私有临时文件返回，不经过 stdout。确认接口为 `app-host-chooser --confirm-export --source ABSOLUTE-PATH --destination ABSOLUTE-PATH`。
 
-Portal FileChooser 使用宿主 dispatcher 和一条活动沙箱 IPC 通道。启用 desktop FileChooser 的 wrapper 先调用 `app-launcher-scope`：它校验 manifest 中的 app/entry，生成随机 128 位 session ID 和独立 unit nonce，在宿主 `XDG_DATA_HOME/applications` 原子发布 `<portal_app_id>.desktop`，再用 `systemd-run --user --scope --collect` 启动 `app-launcher`。systemd 的 scope 模式会把 systemd-run 进程 `exec` 成 app-launcher，因此 helper 等待该子进程即可等到 launcher 退出并取得退出码。scope 名为 `app-dotbase-<portal_app_id>-u<nonce>.scope`；xdg-desktop-portal 1.22.1 从调用 PID 所属的 unit 去掉固定 `dotbase-` launcher 段和尾部 nonce，随后用 GDesktopAppInfo 查找桌面文件并把完整动态 app ID 传给 termfilechooser。dispatcher 保留 `<registry_id>-<session_id>` 约定，从 app/entry 和最后一段 session ID 找到注册表入口和 endpoint。launcher 使用收到的 ID 独占创建 0700 会话目录，将目录以可写 FD bind 到 `/run/app-filechooser`，并继续在应用环境设置 `MANAGED_APP_SESSION_ID` 供 runner 校验；Portal 不再从 PID environ 读取身份。桌面文件在 scope 结束后按 inode 清理，下次启动只会清扫带专用标记且关联 unit 已确认 inactive 的残留文件。dispatcher 将结构化 invocation 直接发送给活动 runner；runner 在已存在的 Bubblewrap namespace 中启动固定 launcher，由 launcher 执行配置的终端和 `/run/app-bin/yazi`。终端与 Yazi 共用应用环境、挂载及 `/run/yazi` 配置，不创建新的 Bubblewrap。dispatcher 使用映射出的 host path 做授权、文件类型和 no-follow 对象检查，验证后将 Yazi 提交的 caller namespace path 原样写入 Portal 结果；它不会把 host path 暴露给调用应用。v4 结果约定适用于 HOME、HOME target grant、普通 grant、多选和 SaveFile；v3 dispatcher 配置会被拒绝。越界路径、符号链接、只读 grant 上的保存、替换过的结果文件及不符合选择数量的结果仍会被拒绝。`--app-import` 和 `--app-export` 继续使用宿主 transfer chooser，不调用 Portal FileChooser IPC。
+FileChooser 的 hybrid route 在固定上游 `termfilechooser-rs` `RequestPipeline` 上按 Portal `app_id` 分流。`app-launcher-scope` 校验 manifest 中的 app/entry，生成 128 位 session ID 和独立 unit nonce，在宿主 `XDG_DATA_HOME/applications` 原子发布临时 desktop identity，再用 `systemd-run --user --scope --collect` 启动 `app-launcher`。XDP 1.22.1 从调用 PID 所属的 unit 找到桌面文件并将动态 app ID 放进 `PortalRequest`。managed ID 按 registry app/entry 和尾部 session ID 精确匹配；已识别的 managed request 若 session、entry 或 grant 校验失败会失败关闭。它通过 `app-instance-protocol` 的 chooser IPC 发送结构化 invocation 给活动 runner。runner 在原 Bubblewrap namespace 中启动固定 launcher 和 Yazi PTY，沿用 `/run/yazi` 配置，不新建沙箱。launcher 使用同一 ID 独占创建 0700 session 目录，将目录 FD bind 到 `/run/app-filechooser`，并在 app 环境设置 `MANAGED_APP_SESSION_ID`；Portal 不读取调用方 environ。桌面 identity 在 scope 结束后按 inode 清理。
 
-dispatcher 的 CLI 为 `managed-filechooser-dispatcher --config CONFIG.json -- PORTAL-ARG-1 ... PORTAL-ARG-7 [TERMINAL-ARG ...]`。前七项是 portal 请求字段；追加的终端命令词不会参与请求解析，非托管 fallback 仍收到原始参数。Nix 生成的 JSON 配置使用版本 `4`；v3 及其它版本会被拒绝，serde 结构拒绝未知字段。配置只含能力、授权 roots 与非托管 fallback。托管响应路径固定属于调用方沙箱 namespace；host path 只用于检查授权对象。托管请求不读取 `TERMCMD`，也不在宿主启动终端或 client。状态目录逐段使用 no-follow directory FD 打开；请求结果文件限制为 1 MiB，验证创建时的 device/inode、owner、link count 和权限。响应路径通过映射出的 host 对象经目录 FD 相对打开，拒绝符号链接并检查文件类型与 SaveFile 写权限。instance protocol 当前为版本 `4`，旧版本明确拒绝。
+managed path validator 只把 host mapping 用于 grant 检查：以目录 FD/no-follow 方式确认对象类型、mount ID、grant mode 和结果数量，随后返回 chooser 提交的 caller namespace 路径。公共 response validator 仍检查 Portal 字段、路径结构、filters、choices 和 writable；host route 则继续做宿主 filesystem 检查。非托管桌面应用由上游 `BackendRuntime` 走 host executor。Yazi host adapter 通过 NUL 结尾结果协议交付路径；Yazi 当前行式输出不能无损表示含换行的文件名，因此 adapter 拒绝歧义结果。`open-multiple-directories` 不在默认 route 中。`--app-import` / `--app-export` 仍使用宿主 transfer chooser。
+
+保留的 `managed-filechooser-dispatcher --config CONFIG.json -- PORTAL-ARG-1 ... PORTAL-ARG-7` 仅用于本地 crate 测试，不安装在生产 Portal package 中。生产 JSON registry 使用版本 `4`；Serde 拒绝未知字段。运行时结果文件限制为 1 MiB，并检查创建时的 device/inode、owner、link count 和权限。instance protocol 当前为版本 `4`，旧版本明确拒绝。
 
 ### `app-instance-runner`
 

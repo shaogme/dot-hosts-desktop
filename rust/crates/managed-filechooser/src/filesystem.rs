@@ -4,7 +4,8 @@ use crate::types::{
 use rustix::{
     fd::OwnedFd,
     fs::{
-        fstat, ftruncate, mkdirat, openat, statat, unlinkat, AtFlags, FileType, Mode, OFlags, CWD,
+        fstat, ftruncate, mkdirat, openat, statat, statx, unlinkat, AtFlags, FileType, Mode,
+        OFlags, StatxFlags, CWD,
     },
     io::{dup, write, Errno},
     process::getuid,
@@ -72,6 +73,8 @@ impl FileSystem {
         save: bool,
     ) -> Result<CallerPath> {
         let candidate = Self::map_selection(entry, host_home, selected)?;
+        let grant_root = Self::open_mount_root(&candidate.root)?;
+        let grant_mount_id = Self::mount_id(&grant_root)?;
         if save {
             if candidate.mode != "rw" {
                 return Err(Error::new(
@@ -80,7 +83,9 @@ impl FileSystem {
                 ));
             }
             let leaf = Self::locate_leaf(&candidate.root, &candidate.suffix)?;
-            Self::open_save_target(&leaf)?;
+            let target = Self::open_save_target(&leaf)?;
+            let object = target.as_ref().unwrap_or(&leaf.parent);
+            Self::validate_mount_id(grant_mount_id, object)?;
         } else {
             let leaf = Self::locate_leaf(&candidate.root, &candidate.suffix)?;
             let flags = if directory {
@@ -91,6 +96,7 @@ impl FileSystem {
                 | OFlags::NOFOLLOW;
             let descriptor = openat(&leaf.parent, leaf.name.as_str(), flags, Mode::empty())?;
             let info = fstat(&descriptor)?;
+            Self::validate_mount_id(grant_mount_id, &descriptor)?;
             let kind = FileType::from_raw_mode(info.st_mode);
             if directory && !kind.is_dir() {
                 return Err(Error::new(
@@ -106,6 +112,43 @@ impl FileSystem {
             }
         }
         Ok(CallerPath(selected.to_owned()))
+    }
+
+    fn open_mount_root(path: &str) -> Result<OwnedFd> {
+        if !Self::canonical_absolute(path) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "grant root is not a canonical absolute path",
+            ));
+        }
+        openat(
+            CWD,
+            path,
+            OFlags::PATH | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .map_err(Into::into)
+    }
+
+    fn mount_id(descriptor: &OwnedFd) -> Result<u64> {
+        let info = statx(descriptor, "", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)?;
+        if info.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "kernel did not return mount identity for grant validation",
+            ));
+        }
+        Ok(info.stx_mnt_id)
+    }
+
+    fn validate_mount_id(expected: u64, descriptor: &OwnedFd) -> Result<()> {
+        if Self::mount_id(descriptor)? != expected {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "chooser selection crossed a grant mount boundary",
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn write_output(path: &str, caller_paths: &[CallerPath]) -> Result<()> {
@@ -267,51 +310,22 @@ impl FileSystem {
         })
     }
 
-    fn open_save_target(leaf: &LeafLocation) -> Result<OwnedFd> {
-        let flags = OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOFOLLOW;
-        loop {
-            match openat(&leaf.parent, leaf.name.as_str(), flags, Mode::empty()) {
-                Ok(descriptor) => {
-                    let info = fstat(&descriptor)?;
-                    if !FileType::from_raw_mode(info.st_mode).is_file() {
-                        return Err(Error::new(
-                            ErrorKind::InvalidInput,
-                            "SaveFile target is not a regular file",
-                        ));
-                    }
-                    return Ok(descriptor);
-                }
-                Err(Errno::NOENT) => {
-                    let create_flags = OFlags::WRONLY
-                        | OFlags::CREATE
-                        | OFlags::EXCL
-                        | OFlags::NONBLOCK
-                        | OFlags::CLOEXEC
-                        | OFlags::NOFOLLOW;
-                    match openat(
-                        &leaf.parent,
-                        leaf.name.as_str(),
-                        create_flags,
-                        Mode::from_raw_mode(0o600),
-                    ) {
-                        Ok(descriptor) => {
-                            let info = fstat(&descriptor)?;
-                            if !FileType::from_raw_mode(info.st_mode).is_file()
-                                || info.st_uid != getuid().as_raw()
-                            {
-                                return Err(Error::new(
-                                    ErrorKind::PermissionDenied,
-                                    "new SaveFile target has unsafe identity or type",
-                                ));
-                            }
-                            return Ok(descriptor);
-                        }
-                        Err(Errno::EXIST) => continue,
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                Err(error) => return Err(error.into()),
-            }
+    fn open_save_target(leaf: &LeafLocation) -> Result<Option<OwnedFd>> {
+        match statat(&leaf.parent, leaf.name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(metadata) if FileType::from_raw_mode(metadata.st_mode).is_file() => openat(
+                &leaf.parent,
+                leaf.name.as_str(),
+                OFlags::PATH | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+                Mode::empty(),
+            )
+            .map(Some)
+            .map_err(Into::into),
+            Ok(_) => Err(Error::new(
+                ErrorKind::InvalidInput,
+                "SaveFile target is not a regular file",
+            )),
+            Err(Errno::NOENT) => Ok(None),
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -681,6 +695,17 @@ mod tests {
     }
 
     #[test]
+    fn selections_cannot_cross_a_mount_boundary_inside_a_grant() -> Result<()> {
+        let directory = TemporaryDirectory::new()?;
+        let grant_root = FileSystem::open_mount_root(directory.string())?;
+        let proc_root = FileSystem::open_mount_root("/proc")?;
+        let grant_mount = FileSystem::mount_id(&grant_root)?;
+
+        assert!(FileSystem::validate_mount_id(grant_mount, &proc_root).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn longest_internal_prefix_selects_the_grant_source() -> Result<()> {
         let home = TemporaryDirectory::new()?;
         let sandbox = home.0.join(".sandboxes/demo/deep");
@@ -748,7 +773,7 @@ mod tests {
             .0,
             "/home/app/Chooser target/saved.txt"
         );
-        assert!(grant_root.join("saved.txt").is_file());
+        assert!(!grant_root.join("saved.txt").exists());
         Ok(())
     }
 

@@ -529,8 +529,8 @@ let
     exec /run/app-bin/terminal --app-id=termfilechooser --title-placeholder=termfilechooser -e /run/app-bin/yazi "$@"
   '';
   fileChooserProbeBackend = {
-    fileChooserBackend = "probe";
-    fileChooserBackends.probe = {
+    managedFileChooserBackend = "probe";
+    managedFileChooserBackends.probe = {
       capabilities = {
         multiple = true;
         directory = true;
@@ -594,84 +594,82 @@ let
   fallbackChooser = pkgs.writeShellScriptBin "filechooser-fallback-probe" ''
     printf '%s\n' "$@" > "$FILECHOOSER_FALLBACK_LOG"
   '';
-  fileChooserDispatcher =
-    (import (pkgs.path + "/nixos/lib/eval-config.nix") {
-      inherit pkgs;
-      modules = [
-        ../modules/fileChooser
-        {
-          desktop.fileChooser = {
-            backend = "probe";
-            backends.probe = {
-              portalChooser = [ "${fallbackChooser}/bin/filechooser-fallback-probe" "--configured-option" "option-value" ];
-              capabilities = {
-                multiple = true;
-                directory = true;
-                save = true;
-                initialDirectory = true;
-              };
-            };
-            managedEntries."managed-app-filechooser-clash-verge-app" = {
-              appId = "clash-verge";
-              entry = "app";
-              domain = "clash-verge";
-              home = "/home/app";
-              grants = [
-                {
-                  internal = "/grants/input";
-                  base = "HOME";
-                  path = "Chooser input.txt";
-                  mode = "ro";
-                  kind = "file";
-                }
-              ];
-            };
-            managedEntries."managed-app-filechooser-peazip-app" = {
-              appId = "peazip";
-              entry = "app";
-              domain = "peazip";
-              home = "/home/app";
-              grants = [
-                {
-                  internal = "/grants/coding";
-                  base = "/data";
-                  path = "coding";
-                  mode = "rw";
-                  kind = "directory";
-                }
-                {
-                  internal = "/home/app/Chooser target";
-                  base = "HOME";
-                  path = "Chooser target";
-                  mode = "rw";
-                  kind = "directory";
-                }
-              ];
-            };
-          };
-        }
-      ];
-    }).config.desktop.fileChooser.portalWrapper;
-  fileChooserCapabilityDispatcher =
-    (import (pkgs.path + "/nixos/lib/eval-config.nix") {
-      inherit pkgs;
-      modules = [
-        ../modules/fileChooser
-        {
-          desktop.fileChooser = {
-            backend = "probe";
-            backends.probe = {
-              capabilities = {
-                multiple = false;
-                directory = false;
-                save = false;
-                initialDirectory = false;
-              };
-            };
-          };
-        }
-      ];
-    }).config.desktop.fileChooser.portalWrapper;
+  managedChooserCli = pkgs.rustPlatform.buildRustPackage {
+    pname = "managed-filechooser-cli-test";
+    version = "0.1.0";
+    src = ../rust;
+    cargoLock.lockFile = ../rust/Cargo.lock;
+    cargoBuildFlags = [ "-p" "managed-filechooser" "--bin" "managed-filechooser-dispatcher" ];
+    doCheck = false;
+    installPhase = ''
+      install -Dm755 target/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/release/managed-filechooser-dispatcher "$out/bin/managed-filechooser"
+    '';
+  };
+  fileChooserDispatcherConfig = pkgs.writeText "apps-vm-managed-filechooser.json" (builtins.toJSON {
+    version = 4;
+    resultPathNamespace = "caller-sandbox";
+    fallbackCommand = [ "${fallbackChooser}/bin/filechooser-fallback-probe" "--configured-option" "option-value" ];
+    capabilities = {
+      multiple = true;
+      directory = true;
+      save = true;
+      initialDirectory = true;
+    };
+    registry = {
+      "managed-app-filechooser-clash-verge-app" = {
+        appId = "clash-verge";
+        entry = "app";
+        domain = "clash-verge";
+        home = "/home/app";
+        grants = [
+          {
+            internal = "/grants/input";
+            base = "HOME";
+            path = "Chooser input.txt";
+            mode = "ro";
+            kind = "file";
+          }
+        ];
+      };
+      "managed-app-filechooser-peazip-app" = {
+        appId = "peazip";
+        entry = "app";
+        domain = "peazip";
+        home = "/home/app";
+        grants = [
+          {
+            internal = "/grants/coding";
+            base = "/data";
+            path = "coding";
+            mode = "rw";
+            kind = "directory";
+          }
+          {
+            internal = "/home/app/Chooser target";
+            base = "HOME";
+            path = "Chooser target";
+            mode = "rw";
+            kind = "directory";
+          }
+        ];
+      };
+    };
+  });
+  fileChooserCapabilityConfig = pkgs.writeText "apps-vm-managed-filechooser-capabilities.json" (builtins.toJSON {
+    version = 4;
+    resultPathNamespace = "caller-sandbox";
+    fallbackCommand = null;
+    capabilities = {
+      multiple = false;
+      directory = false;
+      save = false;
+      initialDirectory = false;
+    };
+    registry = { };
+  });
+  fileChooserDispatcher = pkgs.writeShellScriptBin "apps-vm-managed-filechooser" ''
+    exec ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- "$@"
+  '';
   loggingDisabledProbe = probe "clash-verge" { app.logging.enable = false; } { };
   textLoggingProbe = probe "clash-verge" {
     app.logging.level = "debug";
@@ -902,7 +900,7 @@ let
         test -e portal.log.ready || { cat portal-mock.log; exit 1; }
         fallback_log="$XDG_RUNTIME_DIR/filechooser-fallback.log"
         FILECHOOSER_FALLBACK_LOG="$fallback_log" env -u TERMCMD \
-          ${fileChooserDispatcher}/bin/managed-filechooser \
+          ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
           1 0 0 /home/app /tmp/unused-output 0 ordinary-probe
         printf '%s\n' \
           '--configured-option' \
@@ -910,23 +908,23 @@ let
           '1' '0' '0' '/home/app' '/tmp/unused-output' '0' 'ordinary-probe' \
           >"$XDG_RUNTIME_DIR/filechooser-fallback-expected"
         diff -u "$XDG_RUNTIME_DIR/filechooser-fallback-expected" "$fallback_log"
-        if ${fileChooserDispatcher}/bin/managed-filechooser \
+        if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
           2 0 0 /home/app /tmp/unused-output 0 ordinary-probe; then
           exit 1
         fi
-        if ${fileChooserDispatcher}/bin/managed-filechooser \
+        if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
           1 1 0 /home/app /tmp/unused-output 0 ordinary-probe; then
           exit 1
         fi
-        if ${fileChooserCapabilityDispatcher}/bin/managed-filechooser \
+        if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserCapabilityConfig} -- \
           1 0 0 /home/app /tmp/unused-output 0 ordinary-probe; then
           exit 1
         fi
-        if ${fileChooserDispatcher}/bin/managed-filechooser \
+        if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
           0 0 0 /home/app /tmp/unused-output 0 managed-app-filechooser-unregistered; then
           exit 1
         fi
-        if ${fileChooserDispatcher}/bin/managed-filechooser \
+        if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
           0 0 0 /home/app /tmp/unused-output 0 managed-app-filechooser-clash-verge-app-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; then
           exit 1
         fi
@@ -1487,8 +1485,10 @@ pkgs.testers.nixosTest {
       fileChooserProbe
       fileChooserNoLogProbe
       fileChooserNamespaceProbe
+      managedChooserCli
+      fileChooserDispatcherConfig
+      fileChooserCapabilityConfig
       fileChooserDispatcher
-      fileChooserCapabilityDispatcher
       directChooserTerminal
       file
       disk
@@ -1523,7 +1523,7 @@ pkgs.testers.nixosTest {
     machine.succeed("nft add rule inet socks_tun_bypass verify ip daddr 192.0.2.44 tcp dport 18081 meta mark 0x55 counter")
     machine.succeed("for d in /mnt /media /data /run/media /dev/shm; do mkdir -p $d; touch $d/marker; chmod 666 $d/marker; done")
     machine.succeed("mkdir -p /data/downloads/telegram-desktop /data/files /data/coding '/home/alice/Chooser target'; echo 'download fixture' >/data/downloads/telegram-desktop/marker; echo 'shared fixture' >/data/files/outgoing; echo 'coding fixture' >/data/coding/a; echo 'home target fixture' >'/home/alice/Chooser target/readme.txt'; chown -R alice:users /data '/home/alice/Chooser target'")
-    machine.succeed("install -d -o alice -g users /home/alice/.local /home/alice/.local/share /home/alice/.local/share/dbus-1 /home/alice/.local/share/dbus-1/services; cat >/home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service <<'EOF'\n[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} ${downloads}/bin/telegram-desktop /home/alice/portal.log ${fileChooserDispatcher}/bin/managed-filechooser ${directChooserTerminal}/bin/apps-vm-chooser-terminal ${pkgs.glib.out}/lib/libgio-2.0.so.0 ${pkgs.glib.out}/lib/libgobject-2.0.so.0 ${pkgs.systemd}/lib/libsystemd.so.0\nEOF\nchown alice:users /home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service")
+    machine.succeed("install -d -o alice -g users /home/alice/.local /home/alice/.local/share /home/alice/.local/share/dbus-1 /home/alice/.local/share/dbus-1/services; cat >/home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service <<'EOF'\n[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} ${downloads}/bin/telegram-desktop /home/alice/portal.log ${fileChooserDispatcher}/bin/apps-vm-managed-filechooser ${directChooserTerminal}/bin/apps-vm-chooser-terminal ${pkgs.glib.out}/lib/libgio-2.0.so.0 ${pkgs.glib.out}/lib/libgobject-2.0.so.0 ${pkgs.systemd}/lib/libsystemd.so.0\nEOF\nchown alice:users /home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service")
     machine.succeed("loginctl enable-linger alice; systemctl start user@1234.service")
     machine.fail("su - bob -c '${v}/bin/v2rayn first'")
     machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1234 ${check}'", timeout=360)

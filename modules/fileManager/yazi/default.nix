@@ -98,28 +98,62 @@ let
     ${optionalString cfg.shellIntegration.enableAliasYy "alias yy=${cfg.shellIntegration.shellWrapperName}"}
   '';
 
-  # 生成供 termfilechooser 等桌面门户使用的 Yazi 文件选择器包装脚本
-  yaziWrapperPkg = pkgs.writeShellScriptBin "yazi-wrapper.sh" ''
-    set -e
+  hostPortalExecutorPkg = pkgs.writeShellScriptBin "termfilechooser-yazi-adapter" ''
+        set -eu
+        operation="$1"
+        start_directory="$2"
+        result_file="$3"
+        native_file="$result_file.yazi-native"
+        cwd_file="$result_file.yazi-cwd"
 
-    # 保证终端模拟器与基础命令行工具在 PATH 中可寻址
-    export PATH="/run/wrappers/bin:/run/current-system/sw/bin:/etc/profiles/per-user/''${USER:-$(id -un)}/bin:$HOME/.nix-profile/bin:$PATH"
+        case "$operation" in
+          open-file|open-multiple-files|open-directory|save-directory) ;;
+          *) exit 2 ;;
+        esac
 
-    multiple="$1"
-    directory="$2"
-    save="$3"
-    path="$4"
-    out="$5"
-    debug="$6"
-    shift 7 # the portal caller id follows the request flags
+        ${pkgs.coreutils}/bin/rm -f -- "$native_file" "$cwd_file" "$result_file"
+        chooser_args=(--chooser-file="$native_file" "$start_directory")
+        if [ "$operation" = "open-directory" ]; then
+          chooser_args=(--chooser-file="$native_file" --cwd-file="$cwd_file" "$start_directory")
+        fi
 
-    if [ "$debug" = "1" ]; then
-        set -x
-    fi
-    ${chooserRunner}
-    run_yazi_chooser \
-      "${cfg.terminal} --app-id=termfilechooser --title-placeholder=termfilechooser -e" \
-      "$multiple" "$directory" "$save" "$path" "$out"
+        ${lib.escapeShellArg cfg.terminal} \
+          --app-id=termfilechooser --title-placeholder=termfilechooser -e \
+          ${lib.escapeShellArg "${finalPackage}/bin/yazi"} "''${chooser_args[@]}"
+
+        if [ "$operation" = "open-directory" ] && [ ! -s "$native_file" ] && [ -s "$cwd_file" ]; then
+          ${pkgs.coreutils}/bin/cp -- "$cwd_file" "$native_file"
+        fi
+        if [ ! -s "$native_file" ]; then
+          exit 1
+        fi
+
+        ${pkgs.python3}/bin/python3 - "$operation" "$native_file" "$result_file" <<'PY'
+    import os
+    import sys
+
+    operation, native_path, result_path = sys.argv[1:]
+    data = open(native_path, "rb").read()
+    if b"\0" in data:
+        raise SystemExit("Yazi chooser output contains NUL bytes")
+    if data.endswith(b"\n"):
+        data = data[:-1]
+    paths = data.split(b"\n")
+    limit = 256 if operation == "open-multiple-files" else 1
+    if not paths or any(not path.startswith(b"/") for path in paths) or len(paths) > limit:
+        raise SystemExit("Yazi returned ambiguous or unsupported line-based chooser output")
+
+    # Yazi writes one path per line. A filename containing a newline can look like
+    # several valid selections, so reject records that rejoin to an existing path.
+    if operation == "open-multiple-files":
+        for first in range(len(paths)):
+            for last in range(first + 1, len(paths)):
+                if os.path.lexists(b"\n".join(paths[first : last + 1])):
+                    raise SystemExit("Yazi cannot represent filenames containing newlines")
+
+    with open(result_path, "wb") as output:
+        output.write(b"\0".join(paths) + b"\0")
+    PY
   '';
 
   hostChooserPkg = pkgs.writeShellScriptBin "app-host-chooser" ''
@@ -452,13 +486,16 @@ in
 
   config = mkMerge [
     {
-      desktop.fileChooser.backends.yazi = mkIf cfg.enable {
+      desktop.fileChooser.managedBackends.yazi = mkIf cfg.enable {
         hostChooser = hostChooserPkg;
-        portalChooser = [ "${yaziWrapperPkg}/bin/yazi-wrapper.sh" ];
+        hostPortalExecutor = hostPortalExecutorPkg;
         launcher = fileChooserLauncher;
         terminalExecutable = cfg.terminal;
-        rootPaths = [ config.desktop.terminal.rio.package config.desktop.terminal.rio.configDirectory ]
-          ++ config.desktop.terminal.rio.rootPaths;
+        rootPaths = [
+          config.desktop.terminal.rio.package
+          config.desktop.terminal.rio.configDirectory
+        ]
+        ++ config.desktop.terminal.rio.rootPaths;
         configMounts = [
           {
             source = config.desktop.terminal.rio.configDirectory;
@@ -479,95 +516,96 @@ in
           desktopName = "Yazi";
           icon = "system-file-manager";
           mimeTypes = "all-regular-files-and-directories";
-          command = [ cfg.terminal "-e" "${finalPackage}/bin/yazi" ];
+          command = [
+            cfg.terminal
+            "-e"
+            "${finalPackage}/bin/yazi"
+          ];
         };
         runtimePackages =
-          cfg.extraPackages
-          ++ cfg.sandbox.extraPackages
-          ++ optional (cfg.editor == "hx") pkgs.helix;
-        configMountsFor =
-          portalOpen:
-          [
-            {
-              source = (import ./config.nix {
+          cfg.extraPackages ++ cfg.sandbox.extraPackages ++ optional (cfg.editor == "hx") pkgs.helix;
+        configMountsFor = portalOpen: [
+          {
+            source =
+              (import ./config.nix {
                 inherit pkgs lib;
                 inherit cfg portalOpen;
                 terminalKeybinds = false;
               }).configDirectory;
-              target = "/run/yazi";
-            }
-          ];
+            target = "/run/yazi";
+          }
+        ];
         environment.XDG_CONFIG_HOME = "/run";
       };
     }
     (mkIf cfg.enable (mkMerge [
-    {
-      assertions = [
-        {
-          assertion = !configBuilder.terminalKeybindEnabled || configBuilder.terminalKeybindCommand != "";
-          message = "desktop.fileManager.yazi.terminalKeybind 已启用，但未指定 terminal 终端命令。";
-        }
-        {
-          assertion = cfg.terminal != "";
-          message = "desktop.fileManager.yazi: 启用了 Yazi 文件管理器时，必须显式配置终端模拟器 (desktop.fileManager.yazi.terminal)，禁止提供默认 fallback。";
-        }
-        {
-          assertion = cfg.editor != "";
-          message = "desktop.fileManager.yazi: 启用了 Yazi 文件管理器时，必须显式配置文本编辑器 (desktop.fileManager.yazi.editor)，禁止提供默认 fallback。";
-        }
-      ];
-
-      # 1. NixOS 系统级软件包与桌面项安装
-      environment.systemPackages = [
-        finalPackage
-      ]
-      ++ cfg.extraPackages;
-
-      # 2. 系统级配置文件部署 (/etc/xdg/yazi/...)
-      environment.etc = allEtcFiles;
-
-      # 3. Shell 环境变量与集成函数
-      programs.zsh.interactiveShellInit = mkIf cfg.shellIntegration.enableZsh shellWrapperCode;
-      programs.bash.interactiveShellInit = mkIf cfg.shellIntegration.enableBash shellWrapperCode;
-
-      # 4. 联动向 Niri 注册默认文件管理器启动命令
-      desktop.windowManager.niri =
-        mkIf
-          (
-            config ? desktop
-            && config.desktop ? windowManager
-            && config.desktop.windowManager ? niri
-            && config.desktop.windowManager.niri.enable
-            && cfg.niri.enable
-          )
+      {
+        assertions = [
           {
-            fileManager = {
-              enable = mkDefault true;
-              command = mkDefault "${cfg.terminal} -e yazi";
-              keybind = mkDefault cfg.niri.keybind;
-            };
-          };
-
-    }
-
-    # 6. Home Manager 自动联动
-    (optionalAttrs (options ? home-manager) {
-      home-manager = mkIf cfg.homeManager.enable {
-        sharedModules = [
-          ({ ... }: {
-            home.packages = [
-              finalPackage
-            ]
-            ++ cfg.extraPackages;
-
-            xdg.configFile = allHmConfigFiles;
-
-            programs.zsh.initContent = mkIf cfg.shellIntegration.enableZsh shellWrapperCode;
-            programs.bash.initExtra = mkIf cfg.shellIntegration.enableBash shellWrapperCode;
-          })
+            assertion = !configBuilder.terminalKeybindEnabled || configBuilder.terminalKeybindCommand != "";
+            message = "desktop.fileManager.yazi.terminalKeybind 已启用，但未指定 terminal 终端命令。";
+          }
+          {
+            assertion = cfg.terminal != "";
+            message = "desktop.fileManager.yazi: 启用了 Yazi 文件管理器时，必须显式配置终端模拟器 (desktop.fileManager.yazi.terminal)，禁止提供默认 fallback。";
+          }
+          {
+            assertion = cfg.editor != "";
+            message = "desktop.fileManager.yazi: 启用了 Yazi 文件管理器时，必须显式配置文本编辑器 (desktop.fileManager.yazi.editor)，禁止提供默认 fallback。";
+          }
         ];
-      };
-    })
+
+        # 1. NixOS 系统级软件包与桌面项安装
+        environment.systemPackages = [
+          finalPackage
+        ]
+        ++ cfg.extraPackages;
+
+        # 2. 系统级配置文件部署 (/etc/xdg/yazi/...)
+        environment.etc = allEtcFiles;
+
+        # 3. Shell 环境变量与集成函数
+        programs.zsh.interactiveShellInit = mkIf cfg.shellIntegration.enableZsh shellWrapperCode;
+        programs.bash.interactiveShellInit = mkIf cfg.shellIntegration.enableBash shellWrapperCode;
+
+        # 4. 联动向 Niri 注册默认文件管理器启动命令
+        desktop.windowManager.niri =
+          mkIf
+            (
+              config ? desktop
+              && config.desktop ? windowManager
+              && config.desktop.windowManager ? niri
+              && config.desktop.windowManager.niri.enable
+              && cfg.niri.enable
+            )
+            {
+              fileManager = {
+                enable = mkDefault true;
+                command = mkDefault "${cfg.terminal} -e yazi";
+                keybind = mkDefault cfg.niri.keybind;
+              };
+            };
+
+      }
+
+      # 6. Home Manager 自动联动
+      (optionalAttrs (options ? home-manager) {
+        home-manager = mkIf cfg.homeManager.enable {
+          sharedModules = [
+            ({ ... }: {
+              home.packages = [
+                finalPackage
+              ]
+              ++ cfg.extraPackages;
+
+              xdg.configFile = allHmConfigFiles;
+
+              programs.zsh.initContent = mkIf cfg.shellIntegration.enableZsh shellWrapperCode;
+              programs.bash.initExtra = mkIf cfg.shellIntegration.enableBash shellWrapperCode;
+            })
+          ];
+        };
+      })
     ]))
   ];
 }

@@ -1,14 +1,8 @@
-mod config;
-mod dispatcher;
-mod filesystem;
-mod request;
-mod types;
-
-use dispatcher::Dispatcher;
+use managed_filechooser::ManagedFileChooser;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    match Dispatcher::run() {
+    match ManagedFileChooser::run_cli() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("managed FileChooser: {error}");

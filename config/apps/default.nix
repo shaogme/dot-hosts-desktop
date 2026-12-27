@@ -142,7 +142,7 @@ let
 
 in
 {
-  desktop.fileChooser.backend = lib.mkDefault "yazi";
+  desktop.fileChooser.managedBackend = lib.mkDefault "yazi";
 
   # Host logs stay outside the sandbox and are not an application permission.
   desktop.appPolicy.logging.maxBytes = lib.mkDefault (16 * 1024 * 1024);
