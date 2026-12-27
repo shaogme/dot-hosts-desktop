@@ -1,4 +1,5 @@
 import asyncio
+import ctypes
 import os
 from pathlib import Path
 import re
@@ -13,10 +14,78 @@ from dbus_next.errors import DBusError
 from dbus_next.service import ServiceInterface, method
 
 
-target_app, log_path, dispatcher, terminal_command = sys.argv[1:]
+target_app, log_path, dispatcher, terminal_command, gio_library, gobject_library, systemd_library = sys.argv[1:]
 runtime = os.environ["XDG_RUNTIME_DIR"]
 document_path = Path(runtime) / "doc" / "xdg-open-test" / "received.txt"
 request_counter = [0]
+
+
+def resolve_app_identity(caller_pid):
+    cgroups = Path(f"/proc/{caller_pid}/cgroup").read_text(encoding="utf-8")
+    systemd = ctypes.CDLL(systemd_library)
+    systemd.sd_pid_get_user_unit.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
+    systemd.sd_pid_get_user_unit.restype = ctypes.c_int
+    unit_pointer = ctypes.c_void_p()
+    result = systemd.sd_pid_get_user_unit(caller_pid, ctypes.byref(unit_pointer))
+    if result != 0 or not unit_pointer:
+        raise RuntimeError(f"sd_pid_get_user_unit failed for caller PID {caller_pid}: {result}")
+    try:
+        unit_name = ctypes.string_at(unit_pointer).decode()
+    finally:
+        libc = ctypes.CDLL(None)
+        libc.free.argtypes = [ctypes.c_void_p]
+        libc.free(unit_pointer)
+    cgroup_units = {
+        component
+        for line in cgroups.splitlines()
+        for component in line.split(":", 2)[-1].split("/")
+        if component.endswith(".scope")
+    }
+    if unit_name not in cgroup_units:
+        raise RuntimeError(f"systemd unit {unit_name} is absent from caller cgroups {cgroup_units}")
+    parsed = re.fullmatch(
+        r"app-(?:[A-Za-z0-9]+-)?(.+?)(?:-[A-Za-z0-9]*)(?:\.scope|\.slice)",
+        unit_name,
+    )
+    if parsed is None:
+        raise RuntimeError(f"systemd unit does not match the portal 1.22.1 parser: {unit_name}")
+    app_id = parsed.group(1)
+    if re.fullmatch(r"managed-app-filechooser-.+-[0-9a-f]{32}", app_id) is None:
+        raise RuntimeError(f"systemd unit produced an invalid managed app ID: {app_id}")
+    expected_session = app_id.rsplit("-", 1)[1]
+    environment = Path(f"/proc/{caller_pid}/environ").read_bytes().split(b"\0")
+    session_values = [
+        value.partition(b"=")[2].decode()
+        for value in environment
+        if value.startswith(b"MANAGED_APP_SESSION_ID=")
+    ]
+    if session_values != [expected_session]:
+        raise RuntimeError(
+            f"unit app ID session {expected_session} does not match caller environment {session_values}"
+        )
+
+    gio = ctypes.CDLL(gio_library)
+    gobject = ctypes.CDLL(gobject_library)
+    gio.g_desktop_app_info_new.argtypes = [ctypes.c_char_p]
+    gio.g_desktop_app_info_new.restype = ctypes.c_void_p
+    gio.g_app_info_get_id.argtypes = [ctypes.c_void_p]
+    gio.g_app_info_get_id.restype = ctypes.c_char_p
+    gio.g_desktop_app_info_get_filename.argtypes = [ctypes.c_void_p]
+    gio.g_desktop_app_info_get_filename.restype = ctypes.c_char_p
+    gobject.g_object_unref.argtypes = [ctypes.c_void_p]
+    app_info = gio.g_desktop_app_info_new(f"{app_id}.desktop".encode())
+    if not app_info:
+        raise RuntimeError(f"GDesktopAppInfo could not resolve {app_id}.desktop")
+    try:
+        resolved_id = gio.g_app_info_get_id(app_info).decode()
+        desktop_path = gio.g_desktop_app_info_get_filename(app_info).decode()
+    finally:
+        gobject.g_object_unref(app_info)
+    if resolved_id != f"{app_id}.desktop":
+        raise RuntimeError(f"GDesktopAppInfo resolved unexpected desktop ID {resolved_id}")
+    if Path(desktop_path).name != resolved_id:
+        raise RuntimeError(f"GDesktopAppInfo returned unexpected desktop path {desktop_path}")
+    return app_id, unit_name, desktop_path, session_values[0]
 
 
 class OpenURIPortal(ServiceInterface):
@@ -139,20 +208,13 @@ async def main():
                     )
                 )
                 caller_pid = caller.body[0]
-                caller_environment = Path(f"/proc/{caller_pid}/environ").read_bytes().split(b"\0")
-                caller_variables = {
-                    item.split(b"=", 1)[0].decode(): item.split(b"=", 1)[1].decode()
-                    for item in caller_environment
-                    if b"=" in item
-                }
-                app_id = "managed-app-filechooser-" + caller_variables.get("MANAGED_APP_ID", "")
-                app_entry = caller_variables.get("MANAGED_APP_ENTRY", "")
-                app_id += "-" + app_entry
-                session_id = caller_variables.get("MANAGED_APP_SESSION_ID", "")
+                app_id, unit_name, desktop_path, session_id = resolve_app_identity(caller_pid)
                 with open(log_path + ".filechooser", "a", encoding="utf-8") as log:
-                    log.write(f"CALLER pid={caller_pid} session_present={bool(session_id)}\n")
-                if re.fullmatch(r"[0-9a-f]{32}", session_id):
-                    app_id += "-" + session_id
+                    log.write(
+                        f"CALLER pid={caller_pid} session_present={session_id == app_id.rsplit('-', 1)[1]} "
+                        f"unit={unit_name} "
+                        f"desktop={desktop_path}\n"
+                    )
                 output_path = Path(runtime) / f"filechooser-output-{current_request}"
                 descriptor = os.open(output_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 os.close(descriptor)

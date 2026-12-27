@@ -1039,15 +1039,11 @@ let
     name: plan:
     let
       manifest = pkgs.writeText "${name}-plan.json" (builtins.toJSON plan);
+      fileChooserEnabled = (plan.run.permissions.fileChooser or null) == "desktop";
       niriArgument = lib.optionalString (plan.run.repeatOpen.strategy == "activate-window") ''
         --niri ${lib.escapeShellArg "${settings.niriPackage or pkgs.niri}/bin/niri"} \
       '';
-    in
-    pkgs.writeScriptBin name ''
-      #!${pkgs.runtimeShell}
-      wrapper_path="$(${pkgs.coreutils}/bin/readlink -f -- "$0")"
-      wrapper_root="''${wrapper_path%%/bin/*}"
-      exec ${rustRuntime}/bin/app-launcher \
+      launcherArguments = ''
         --manifest ${lib.escapeShellArg (toString manifest)} \
         --bubblewrap ${lib.escapeShellArg "${pkgs.bubblewrap}/bin/bwrap"} \
         --proxy ${lib.escapeShellArg "${busProxyPackage}/bin/xdg-dbus-proxy"} \
@@ -1055,6 +1051,25 @@ let
         --wrapper-root "$wrapper_root" \
         ${niriArgument} \
         -- "$@"
+      '';
+    in
+    pkgs.writeScriptBin name ''
+      #!${pkgs.runtimeShell}
+      wrapper_path="$(${pkgs.coreutils}/bin/readlink -f -- "$0")"
+      wrapper_root="''${wrapper_path%%/bin/*}"
+      ${
+        if fileChooserEnabled then
+          ''exec ${rustRuntime}/bin/app-launcher-scope \
+            --manifest ${lib.escapeShellArg (toString manifest)} \
+            --systemd-run ${lib.escapeShellArg "${pkgs.systemd}/bin/systemd-run"} \
+            --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
+            --launcher ${lib.escapeShellArg "${rustRuntime}/bin/app-launcher"} \
+            -- \
+            ${launcherArguments}''
+        else
+          ''exec ${rustRuntime}/bin/app-launcher \
+            ${launcherArguments}''
+      }
     '';
   launcher = pkgs.symlinkJoin {
     name = "${id}-launchers";

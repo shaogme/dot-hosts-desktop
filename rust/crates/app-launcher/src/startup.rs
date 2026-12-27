@@ -176,6 +176,18 @@ impl Launcher {
             LauncherFailure::new("unknown", "unknown", ActiveRule::new("manifest"), error)
         })?;
         let run = manifest.run();
+        let file_chooser_enabled = Self::file_chooser_enabled(run);
+        if file_chooser_enabled != parsed.file_chooser_session_id.is_some() {
+            return Err(Self::failure(
+                run,
+                "fileChooser",
+                "FileChooser session ID does not match the run plan",
+            ));
+        }
+        if let Some(session_id) = parsed.file_chooser_session_id.as_deref() {
+            ActiveChooserSession::validate_session_id(session_id)
+                .map_err(|error| Self::failure(run, "fileChooser", error))?;
+        }
         let logging = run
             .logging
             .as_ref()
@@ -333,8 +345,18 @@ impl Launcher {
             active_rule = ActiveRule::new("fileChooser");
             let chooser_session = if Self::file_chooser_enabled(run) {
                 Some(
-                    ActiveChooserSession::create(&account.runtime_directory, account.user_id)
-                        .map_err(|error| Self::failure(run, &active_rule.label(), error))?,
+                    ActiveChooserSession::create(
+                        &account.runtime_directory,
+                        account.user_id,
+                        parsed.file_chooser_session_id.as_deref().ok_or_else(|| {
+                            Self::failure(
+                                run,
+                                &active_rule.label(),
+                                "FileChooser session ID is missing",
+                            )
+                        })?,
+                    )
+                    .map_err(|error| Self::failure(run, &active_rule.label(), error))?,
                 )
             } else {
                 None

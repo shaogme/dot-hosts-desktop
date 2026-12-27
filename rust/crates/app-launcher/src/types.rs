@@ -20,6 +20,7 @@ pub(super) struct LauncherArguments {
 pub(super) struct ParsedCommandLine {
     pub(super) paths: WrapperPaths,
     pub(super) arguments: LauncherArguments,
+    pub(super) file_chooser_session_id: Option<String>,
 }
 
 #[derive(Debug)]

@@ -12,6 +12,7 @@ struct PathOptions {
     chooser: Option<String>,
     wrapper_root: Option<String>,
     niri: Option<String>,
+    file_chooser_session_id: Option<String>,
 }
 
 pub(super) struct Cli;
@@ -28,6 +29,7 @@ impl Cli {
             chooser: None,
             wrapper_root: None,
             niri: None,
+            file_chooser_session_id: None,
         };
         loop {
             let option = arguments.next().ok_or_else(Self::usage_error)?;
@@ -46,6 +48,9 @@ impl Cli {
                     paths.wrapper_root = Some(value)
                 }
                 "--niri" if paths.niri.is_none() => paths.niri = Some(value),
+                "--filechooser-session-id" if paths.file_chooser_session_id.is_none() => {
+                    paths.file_chooser_session_id = Some(value)
+                }
                 _ => return Err(Self::usage_error()),
             }
         }
@@ -83,13 +88,14 @@ impl Cli {
             arguments: LauncherArguments {
                 application_arguments,
             },
+            file_chooser_session_id: paths.file_chooser_session_id,
         })
     }
 
     fn usage_error() -> Error {
         Error::new(
             ErrorKind::InvalidInput,
-            "usage: app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --chooser CHOOSER --wrapper-root STORE-PATH [--niri NIRI] -- [ARG ...]",
+            "usage: app-launcher --manifest PLAN --bubblewrap BWRAP --proxy PROXY --chooser CHOOSER --wrapper-root STORE-PATH [--niri NIRI] [--filechooser-session-id ID] -- [ARG ...]",
         )
     }
 }
@@ -157,5 +163,49 @@ mod tests {
             Some("/nix/store/niri/bin/niri")
         );
         assert_eq!(parsed.arguments.application_arguments, ["tray"]);
+    }
+
+    #[test]
+    fn parses_a_filechooser_session_id_before_application_arguments() {
+        let parsed = Cli::parse([
+            "--manifest".into(),
+            "/nix/store/plan.json".into(),
+            "--bubblewrap".into(),
+            "/nix/store/bwrap/bin/bwrap".into(),
+            "--proxy".into(),
+            "/nix/store/proxy/bin/xdg-dbus-proxy".into(),
+            "--chooser".into(),
+            "/nix/store/chooser/bin/app-host-chooser".into(),
+            "--wrapper-root".into(),
+            "/nix/store/wrapper".into(),
+            "--filechooser-session-id".into(),
+            "0123456789abcdef0123456789abcdef".into(),
+            "--".into(),
+            "--window".into(),
+        ])
+        .expect("parse internal FileChooser session ID");
+        assert_eq!(
+            parsed.file_chooser_session_id.as_deref(),
+            Some("0123456789abcdef0123456789abcdef")
+        );
+        assert_eq!(parsed.arguments.application_arguments, ["--window"]);
+        assert!(Cli::parse([
+            "--manifest".into(),
+            "/nix/store/plan.json".into(),
+            "--bubblewrap".into(),
+            "/nix/store/bwrap/bin/bwrap".into(),
+            "--proxy".into(),
+            "/nix/store/proxy/bin/xdg-dbus-proxy".into(),
+            "--chooser".into(),
+            "/nix/store/chooser/bin/app-host-chooser".into(),
+            "--wrapper-root".into(),
+            "/nix/store/wrapper".into(),
+            "--filechooser-session-id".into(),
+            "first".into(),
+            "--filechooser-session-id".into(),
+            "second".into(),
+            "--".into(),
+        ])
+        .is_err());
     }
 }

@@ -983,6 +983,8 @@ let
           exit 1
         fi
         grep -Fx 'Managed FileChooser returned usable caller namespace paths' filechooser-namespace.log
+        grep -F '/bin/app-launcher-scope' ${fileChooserProbe}/bin/clash-verge
+        if grep -F '/bin/app-launcher-scope' ${portalApp}/bin/clash-verge; then exit 1; fi
         test "$(cat "$HOME/Chooser target/saved.txt")" = 'saved through HOME target grant'
         grep -F ' /run/app-bin/yazi ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
         grep -Fx 'tools=1 config=1' "$HOME/.sandboxes/clash-verge/filechooser-runtime-report"
@@ -1040,6 +1042,26 @@ assert len(sessions) == 1, f"one sandbox run used multiple session IDs: {session
 Path(sys.argv[1]).parent.joinpath("filechooser-primary-session").write_text(
     next(iter(sessions)), encoding="utf-8"
 )
+PY
+        ${pkgs.python3}/bin/python3 - portal.log.filechooser <<'PY'
+import re
+import sys
+from pathlib import Path
+
+lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+callers = [line for line in lines if line.startswith("CALLER ")]
+assert callers, "FileChooser Portal mock did not inspect any caller unit"
+for line in callers:
+    match = re.fullmatch(
+        r"CALLER pid=\d+ session_present=True "
+        r"unit=app-dotbase-(managed-app-filechooser-[A-Za-z0-9._-]+-[0-9a-f]{32})"
+        r"-u[0-9a-f]{16}\.scope desktop=(.+)",
+        line,
+    )
+    assert match, line
+    app_id, desktop_path = match.groups()
+    assert Path(desktop_path).name == f"{app_id}.desktop", line
+    assert "/applications/" in desktop_path, line
 PY
         ${pkgs.python3}/bin/python3 - portal.log.filechooser <<'PY'
 import re
@@ -1501,12 +1523,13 @@ pkgs.testers.nixosTest {
     machine.succeed("nft add rule inet socks_tun_bypass verify ip daddr 192.0.2.44 tcp dport 18081 meta mark 0x55 counter")
     machine.succeed("for d in /mnt /media /data /run/media /dev/shm; do mkdir -p $d; touch $d/marker; chmod 666 $d/marker; done")
     machine.succeed("mkdir -p /data/downloads/telegram-desktop /data/files /data/coding '/home/alice/Chooser target'; echo 'download fixture' >/data/downloads/telegram-desktop/marker; echo 'shared fixture' >/data/files/outgoing; echo 'coding fixture' >/data/coding/a; echo 'home target fixture' >'/home/alice/Chooser target/readme.txt'; chown -R alice:users /data '/home/alice/Chooser target'")
-    machine.succeed("install -d -o alice -g users /home/alice/.local /home/alice/.local/share /home/alice/.local/share/dbus-1 /home/alice/.local/share/dbus-1/services; cat >/home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service <<'EOF'\n[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} ${downloads}/bin/telegram-desktop /home/alice/portal.log ${fileChooserDispatcher}/bin/managed-filechooser ${directChooserTerminal}/bin/apps-vm-chooser-terminal\nEOF\nchown alice:users /home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service")
+    machine.succeed("install -d -o alice -g users /home/alice/.local /home/alice/.local/share /home/alice/.local/share/dbus-1 /home/alice/.local/share/dbus-1/services; cat >/home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service <<'EOF'\n[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=${trayProbePython}/bin/python3 ${./xdg-portal-mock.py} ${downloads}/bin/telegram-desktop /home/alice/portal.log ${fileChooserDispatcher}/bin/managed-filechooser ${directChooserTerminal}/bin/apps-vm-chooser-terminal ${pkgs.glib.out}/lib/libgio-2.0.so.0 ${pkgs.glib.out}/lib/libgobject-2.0.so.0 ${pkgs.systemd}/lib/libsystemd.so.0\nEOF\nchown alice:users /home/alice/.local/share/dbus-1/services/org.freedesktop.portal.Desktop.service")
     machine.succeed("loginctl enable-linger alice; systemctl start user@1234.service")
     machine.fail("su - bob -c '${v}/bin/v2rayn first'")
     machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1234 ${check}'", timeout=360)
     machine.wait_until_succeeds("grep -Fx '/firefox-first' /tmp/apps-vm-http-requests", timeout=30)
     machine.succeed("nft list chain inet socks_tun_bypass verify | grep -E 'counter packets [1-9]'")
+    machine.succeed("test -z \"$(find /home/alice/.local/share/applications -maxdepth 1 -type f -name 'managed-app-filechooser-*.desktop' -print -quit)\"")
     machine.succeed("mkdir -p '/home/alice/开发 工作/nested'; mount -t tmpfs tmpfs '/home/alice/开发 工作/nested'")
     result = machine.succeed("su - alice -c '${editor}/bin/vscode write' 2>&1 || true")
     assert '"reason":"mount boundary"' in result

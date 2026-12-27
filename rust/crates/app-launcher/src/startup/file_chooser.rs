@@ -3,7 +3,6 @@ use rustix::{
     fd::OwnedFd,
     fs::{fstat, mkdirat, openat, unlinkat, AtFlags, FileType, Mode, OFlags},
     io::Errno,
-    rand::{getrandom, GetRandomFlags},
 };
 use std::io::{Error, ErrorKind, Result};
 
@@ -16,29 +15,24 @@ pub(super) struct ActiveChooserSession {
 }
 
 impl ActiveChooserSession {
-    pub(super) fn create(runtime_directory: &str, owner: u32) -> Result<Self> {
+    pub(super) fn create(runtime_directory: &str, owner: u32, session_id: &str) -> Result<Self> {
+        Self::validate_session_id(session_id)?;
         let runtime = FsRoot::open_absolute(runtime_directory, Some(owner))?;
         let parent =
             Self::open_or_create_directory(runtime.descriptor(), "managed-app-filechooser", owner)?;
-        for _ in 0..8 {
-            let session_id = Self::random_token()?;
-            match mkdirat(&parent, session_id.as_str(), Mode::from_raw_mode(0o700)) {
-                Ok(()) => {
-                    let directory = Self::open_directory(&parent, session_id.as_str(), owner)?;
-                    return Ok(Self {
-                        session_id,
-                        parent,
-                        directory,
-                    });
-                }
-                Err(Errno::EXIST) => continue,
-                Err(error) => return Err(error.into()),
+        mkdirat(&parent, session_id, Mode::from_raw_mode(0o700))?;
+        let directory = match Self::open_directory(&parent, session_id, owner) {
+            Ok(directory) => directory,
+            Err(error) => {
+                let _ = unlinkat(&parent, session_id, AtFlags::REMOVEDIR);
+                return Err(error);
             }
-        }
-        Err(Error::new(
-            ErrorKind::AlreadyExists,
-            "could not allocate a FileChooser session directory",
-        ))
+        };
+        Ok(Self {
+            session_id: session_id.to_owned(),
+            parent,
+            directory,
+        })
     }
 
     pub(super) fn session_id(&self) -> &str {
@@ -49,10 +43,18 @@ impl ActiveChooserSession {
         &self.directory
     }
 
-    fn random_token() -> Result<String> {
-        let mut bytes = [0_u8; 16];
-        getrandom(&mut bytes, GetRandomFlags::empty())?;
-        Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    pub(super) fn validate_session_id(session_id: &str) -> Result<()> {
+        if session_id.len() != 32
+            || !session_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "invalid FileChooser session ID",
+            ));
+        }
+        Ok(())
     }
 
     fn open_or_create_directory(parent: &OwnedFd, name: &str, owner: u32) -> Result<OwnedFd> {
@@ -103,7 +105,7 @@ mod tests {
     };
 
     #[test]
-    fn creates_private_random_session_directory_and_removes_it_on_drop() {
+    fn creates_private_session_directory_and_removes_it_on_drop() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock should be after the epoch")
@@ -113,7 +115,8 @@ mod tests {
         fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700))
             .expect("protect test runtime directory");
         let runtime_path = runtime.to_str().expect("runtime path should be UTF-8");
-        let session = ActiveChooserSession::create(runtime_path, getuid().as_raw())
+        let session_id = "0123456789abcdef0123456789abcdef";
+        let session = ActiveChooserSession::create(runtime_path, getuid().as_raw(), session_id)
             .expect("create chooser session");
         let session_id = session.session_id().to_owned();
         assert_eq!(session_id.len(), 32);
@@ -125,6 +128,59 @@ mod tests {
 
         drop(session);
         assert!(!session_path.exists());
+        fs::remove_dir_all(runtime).expect("remove test runtime directory");
+    }
+
+    #[test]
+    fn rejects_invalid_session_ids_and_existing_session_directories() {
+        let runtime = temp_dir().join(format!("managed-filechooser-session-conflict-{}", id()));
+        fs::create_dir(&runtime).expect("create test runtime directory");
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700))
+            .expect("protect test runtime directory");
+        let runtime_path = runtime.to_str().expect("temporary path should be UTF-8");
+        let owner = getuid().as_raw();
+
+        assert!(ActiveChooserSession::create(
+            runtime_path,
+            owner,
+            "A23456789abcdef0123456789abcdef"
+        )
+        .is_err());
+        let session_id = "fedcba9876543210fedcba9876543210";
+        let sessions = runtime.join("managed-app-filechooser");
+        fs::create_dir(&sessions).expect("create session parent");
+        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700))
+            .expect("protect session parent");
+        fs::create_dir(sessions.join(session_id)).expect("create colliding session directory");
+        fs::set_permissions(sessions.join(session_id), fs::Permissions::from_mode(0o700))
+            .expect("protect colliding session directory");
+        assert!(ActiveChooserSession::create(runtime_path, owner, session_id).is_err());
+        fs::remove_dir_all(runtime).expect("remove test runtime directory");
+    }
+
+    #[test]
+    fn drop_removes_the_endpoint_before_removing_the_session_directory() {
+        let runtime = temp_dir().join(format!("managed-filechooser-endpoint-{}", id()));
+        fs::create_dir(&runtime).expect("create test runtime directory");
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700))
+            .expect("protect test runtime directory");
+        let session_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let session = ActiveChooserSession::create(
+            runtime.to_str().expect("temporary path should be UTF-8"),
+            getuid().as_raw(),
+            session_id,
+        )
+        .expect("create chooser session");
+        let endpoint = runtime
+            .join("managed-app-filechooser")
+            .join(session_id)
+            .join("endpoint.sock");
+        fs::write(&endpoint, b"endpoint fixture").expect("create endpoint fixture");
+
+        drop(session);
+
+        assert!(!endpoint.exists());
+        assert!(!endpoint.parent().expect("session path has parent").exists());
         fs::remove_dir_all(runtime).expect("remove test runtime directory");
     }
 }
