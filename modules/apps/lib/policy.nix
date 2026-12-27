@@ -199,9 +199,7 @@ let
         if id == "chatgpt" then
           [
             "app"
-            "container"
             "shell"
-            "vm"
           ]
         else if id == "steam" then
           [

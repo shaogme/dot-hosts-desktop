@@ -13,6 +13,7 @@
     reasons.fileChooser = "向桌面文件选择器请求单项文档授权";
     repeatOpen.strategy = "independent";
     required.display = "x11";
+    optional.network = [ "host" ];
     optional.graphics = [ "render" ];
     optional.fonts = [ "system" ];
     optional.xdgOpen = [ "host" ];
@@ -35,6 +36,7 @@
       ];
     };
     reasons."display" = "X11 图形界面，共享显示有跨窗口风险";
+    reasons."network" = "连接远程服务或下载依赖";
     reasons."graphics" = "GPU 加速渲染";
     reasons."fonts" = "读取系统统一字体包以渲染 Windows 程序";
     reasons."xdgOpen" = "调用宿主机默认应用或其他桌面应用";

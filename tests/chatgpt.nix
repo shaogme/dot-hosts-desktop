@@ -16,8 +16,6 @@ let
         app.fonts = "system";
         app.grants.repo = grant;
         shell.grants.repo = grant;
-        container.enable = true;
-        vm.enable = true;
       };
     };
     system.stateVersion = "25.11";
@@ -34,8 +32,22 @@ in
     assert eval.config.fonts.fontconfig.defaultFonts.sansSerif == [ "DejaVu Serif" ];
     assert builtins.elem cfg.package eval.config.environment.systemPackages;
     assert cfg.package.plans.shell.run.grants == cfg.package.plans.app.run.grants;
-    assert cfg.package.plans.container.run.domain != cfg.package.plans.shell.run.domain;
-    assert cfg.package.plans.vm.run.permissions ? kvm;
+    assert cfg.package.plans.app.run.permissions ? kvm;
+    assert cfg.package.plans.app.run.permissions ? cgroup;
+    assert cfg.package.plans.app.run.permissions ? tun;
+    assert builtins.any (
+      mount: mount.kind == "device" && mount.target == "/dev/kvm"
+    ) cfg.package.plans.app.run.mounts;
+    assert builtins.any (
+      mount: mount.kind == "device" && mount.target == "/dev/net/tun"
+    ) cfg.package.plans.app.run.mounts;
+    assert builtins.any (
+      mount: mount.kind == "kernel" && mount.source == "cgroup" && mount.target == "/sys/fs/cgroup" && mount.access == "ro"
+    ) cfg.package.plans.app.run.mounts;
+    assert !(cfg.package.plans.shell.run.permissions ? kvm);
+    assert !(cfg.package.plans.shell.run.permissions ? cgroup);
+    assert !(cfg.package.plans.shell.run.permissions ? tun);
+    assert !(cfg.package.plans ? vm || cfg.package.plans ? container);
     assert cfg.package.plans.app.run.permissions.fonts == "system";
     assert !(cfg.package.plans.shell.run.permissions ? fonts);
     assert cfg.package.plans.shell.bootstrap.grants == {};
@@ -115,26 +127,6 @@ in
       sandbox("node --version; python3 --version; nix --version")
       machine.succeed("cp ${./chatgpt-runtime.sh} /home/alice/Projects/check.sh")
       sandbox("bash /grants/repo/check.sh shell")
-      machine.succeed("su - alice -c 'chatgpt-container -ec \"test -c /dev/net/tun && test ! -e /dev/kvm && test ! -e /grants/repo\"'")
-      machine.succeed("su - alice -c 'chatgpt-container -ec \"unshare -Urn ip tuntap add dev test0 mode tun\"'")
-      machine.succeed("su - alice -c 'chatgpt-container -s container' < ${./chatgpt-runtime.sh}")
-      if machine.execute("test -c /dev/kvm")[0] == 0:
-          kvm_probe = (
-              "test -c /dev/kvm && python3 -c "
-              + shlex.quote(
-                  "import fcntl, os; "
-                  "fd = os.open('/dev/kvm', os.O_RDWR); "
-                  "api_version = fcntl.ioctl(fd, 0xAE00, 0); "
-                  "assert api_version == 12, api_version; "
-                  "print('KVM API version:', api_version); "
-                  "os.close(fd)"
-              )
-              + " && test ! -e /dev/net/tun"
-          )
-          machine.succeed(
-              "su - alice -c "
-              + shlex.quote("chatgpt-vm -ec " + shlex.quote(kvm_probe))
-          )
       sandbox("cd /nix/store/*-chatgpt-unpacked-*/lib/chatgpt; /lib64/ld-linux-x86-64.so.2 --list ./ChatGPT; resources/node --version; resources/codex --version")
       sandbox("echo private > /tmp/test; nix store add /tmp/test > /grants/repo/store-path")
       machine.succeed('path=$(cat /home/alice/Projects/store-path); test ! -e "$path" && test -f "/home/alice/.sandboxes/chatgpt-nix$path"')

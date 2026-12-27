@@ -8,7 +8,7 @@
 
 | 模块 ID | 应用 | 启动别名 | 备注 |
 | --- | --- | --- | --- |
-| `chatgpt` | ChatGPT Desktop | — | 独立的私有 Nix Store、Shell、容器和 VM 入口；详见 [专用说明](./chatgpt/README.md)。 |
+| `chatgpt` | ChatGPT Desktop | — | 独立的私有 Nix Store 和开发 Shell；图形入口含 QEMU/KVM 与容器运行权限；详见 [专用说明](./chatgpt/README.md)。 |
 | `clash-verge` | Clash Verge Rev | — | WebKit 应用。 |
 | `firefox` | Firefox | — | 支持 `http`、`https`、`ftp` URI。 |
 | `firefox-developer-edition` | Firefox Developer Edition | `firefox-devedition` | 默认使用原生 Wayland text-input-v3 输入法前端；支持 `http`、`https` URI。 |
@@ -75,10 +75,8 @@
 
 | 模块 ID / 入口 | 默认必需权限 | 可选权限及文件用途 |
 | --- | --- | --- |
-| `chatgpt.app` | Wayland、宿主网络、嵌套用户命名空间、渲染设备、开发 seccomp | 默认选择 Portal、通知、StatusNotifier 托盘、Fcitx；`files.project`：目录，ro/rw；`files.shared`：只读目录 |
+| `chatgpt.app` | Wayland、宿主网络、嵌套用户命名空间、渲染设备、开发 seccomp、KVM、只读 cgroup、TUN | 默认选择 Portal、通知、StatusNotifier 托盘、Fcitx；`files.project`：目录，ro/rw；`files.shared`：只读目录 |
 | `chatgpt.shell` | 宿主网络、嵌套用户命名空间、开发 seccomp | `files.project`：目录，ro/rw；`files.shared`：只读目录；与 `app` 共用状态和完全相同的授权 |
-| `chatgpt.container`（opt-in） | 宿主网络、嵌套用户命名空间、开发 seccomp、只读 cgroup、TUN | 默认无文件用途 |
-| `chatgpt.vm`（opt-in） | 开发 seccomp、KVM | 默认无文件用途 |
 | `clash-verge.app` | Wayland、宿主网络 | 默认选择 StatusNotifier 托盘；GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
 | `firefox.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、GTK Fcitx 模块；`files.download`：rw 目录，`files.shared`：ro 目录 |
 | `firefox-developer-edition.app` | Wayland、宿主网络、Pulse 音频、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、Wayland text-input-v3；也可选 GTK Fcitx 模块；`files.download`：rw 目录，`files.shared`：ro 目录 |
@@ -90,9 +88,9 @@
 | `steam.steam-run`（opt-in） | 无 | 无 |
 | `telegram-desktop.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
 | `v2rayn.app` | X11、宿主网络 | 默认选择 StatusNotifier 托盘；GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
-| `vscode.app`、`vscode-insiders.app` | Wayland、嵌套用户命名空间 | 默认选择 GPU 渲染、Fcitx；宿主网络；`files.project`：ro/rw 目录 |
+| `vscode.app`、`vscode-insiders.app` | Wayland、嵌套用户命名空间 | 默认选择宿主网络、GPU 渲染、Fcitx；`files.project`：ro/rw 目录 |
 | `wechat.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Wayland text-input-v3 输入法；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
-| `wine.app` | X11 | 用户会话启动 XEmbed 到 StatusNotifier 桥接服务；渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
+| `wine.app` | X11 | 默认选择宿主网络；用户会话启动 XEmbed 到 StatusNotifier 桥接服务；渲染设备；`files.import`：只读文件；`files.download`、`files.games`：ro/rw 目录 |
 
 ### 重复打开策略
 
@@ -102,7 +100,7 @@
 | --- | --- |
 | `reuse-sandbox` | Firefox、Firefox Developer Edition、Edge、Edge Dev、VS Code、VS Code Insiders、QQ、微信、Steam GUI、ONLYOFFICE、PeaZip、Telegram Desktop |
 | `activate-window` | Clash Verge（`clash-verge`、`clash-verge-rev`）、ChatGPT（`chatgpt`）、v2rayN（`v2rayn`、`v2rayN`） |
-| `independent` | Wine、ChatGPT shell/container/vm、Steam `steam-run` |
+| `independent` | Wine、ChatGPT shell、Steam `steam-run` |
 
 `reuse-sandbox` 只复用同一运行计划身份的 runner 和沙箱。应用闭包、权限或挂载计划变化会产生新 key；桌面启动器和命令别名使用同一 key。后续 URI、文件和命令参数会发给同构建的沙箱处理。运行中的 runner 持有应用闭包、Nix runner 和启动 wrapper 的 GC roots；主实例退出后清理。系统包提供当前 entry 的 key，旧 wrapper 转发到旧构建时会在成功后向 stderr 提示。
 
@@ -110,9 +108,9 @@
 
 `independent` 每次调用都启动新沙箱。计划 schema 为 v9；v8 及更早版本 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
 
-启用应用时，`config/apps/default.nix` 会为图形 `app` 入口默认选择 `portal = "desktop"`、`graphics = "render"` 和 `fonts = "system"`；这些默认使用 `lib.mkDefault`，可由主机配置覆盖为 `null`。Portal 权限只加在图形 `app`，不会传给 ChatGPT 的 `shell`、`container`、`vm` 或 Steam 的 `steam-run`。Settings `Read` / `ReadAll` 和广播 `SettingChanged` 都由 Portal 权限单独控制；Portal 权限或 FileChooser 权限任一启用时才开放精确 Portal 对象上的 `Properties.Get`。客户端可通过这些方法读取 `org.freedesktop.appearance/color-scheme` 并接收配色变更。Portal 路由由宿主 Niri 会话配置；图形会话启动时会预启动 `xdg-desktop-portal`，服务环境设置 `XDG_CURRENT_DESKTOP=niri`，启用 darkman Settings 后端时门户服务排在 darkman 之后。
+启用应用时，`config/apps/default.nix` 会为图形 `app` 入口默认选择 `portal = "desktop"`、`graphics = "render"` 和 `fonts = "system"`；这些默认使用 `lib.mkDefault`，可由主机配置覆盖为 `null`。Portal 权限只加在图形 `app`，不会传给 ChatGPT 的 `shell` 或 Steam 的 `steam-run`。Settings `Read` / `ReadAll` 和广播 `SettingChanged` 都由 Portal 权限单独控制；Portal 权限或 FileChooser 权限任一启用时才开放精确 Portal 对象上的 `Properties.Get`。客户端可通过这些方法读取 `org.freedesktop.appearance/color-scheme` 并接收配色变更。Portal 路由由宿主 Niri 会话配置；图形会话启动时会预启动 `xdg-desktop-portal`，服务环境设置 `XDG_CURRENT_DESKTOP=niri`，启用 darkman Settings 后端时门户服务排在 darkman 之后。
 
-字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、Telegram Desktop、Firefox、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；QQ、Firefox Developer Edition 和微信默认使用原生 Wayland text-input-v3，避免向这些 Wayland 输入路径注入 GTK/X11 输入法模块。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限。托盘权限只在用户会话 D-Bus 代理上开放两个精确 watcher 名称，并允许 `org.kde.StatusNotifierItem` 与 `org.freedesktop.StatusNotifierItem` 的 PID-ID 形式；不开放整个 `org.kde.*` 或 `org.freedesktop.*` 名称空间。QQ clipboard bridge 优先使用 `ext-data-control-v1`，其次使用 wlr data-control；合成器未提供这两种协议时按原 X11 selection 路径回退。单次传输限制为 32 MiB；当前不支持 X11 INCR selection transfer。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。`opt-in` 入口要单独开启。ChatGPT 的 `shell` 随主应用提供；容器和 VM 默认关闭。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
+字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、Telegram Desktop、Firefox、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；QQ、Firefox Developer Edition 和微信默认使用原生 Wayland text-input-v3，避免向这些 Wayland 输入路径注入 GTK/X11 输入法模块。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限。托盘权限只在用户会话 D-Bus 代理上开放两个精确 watcher 名称，并允许 `org.kde.StatusNotifierItem` 与 `org.freedesktop.StatusNotifierItem` 的 PID-ID 形式；不开放整个 `org.kde.*` 或 `org.freedesktop.*` 名称空间。QQ clipboard bridge 优先使用 `ext-data-control-v1`，其次使用 wlr data-control；合成器未提供这两种协议时按原 X11 selection 路径回退。单次传输限制为 32 MiB；当前不支持 X11 INCR selection transfer。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。ChatGPT 的 `shell` 随主应用提供；QEMU/KVM 与 rootless 容器权限由图形入口统一提供。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
 
 图形 `app` 入口默认还选择独立的 `fileChooser = "desktop"` 能力。它允许精确 Portal 对象上的 `Properties.Get`（供客户端读取 FileChooser 版本；代理无法按请求参数限制属性名）、FileChooser `OpenFile` / `SaveFile`、Request `Close` 和发往当前应用的单播 Request `Response`，并把当前用户的 `${XDG_RUNTIME_DIR}/doc` 以读写方式挂入沙箱；实际文件访问仍由 Document Portal 按文档授权。Settings Portal 与 FileChooser 的 D-Bus 方法仍各自受自己的能力控制。GTK/GIO 会收到 `GTK_USE_PORTAL=1` 和 `GIO_USE_PORTALS=1`；这不会强制 Qt、Electron 或应用自带对话框改用 Portal。关闭某个入口的 `fileManager` 不会改变 `fileChooser`。
 
@@ -253,7 +251,7 @@ desktop.apps.steam.entries.app.gamepad = "joystick";
 
 ### 状态与隔离边界
 
-应用的持久 HOME 位于宿主用户的 `~/.sandboxes/<状态域>`，应用只看到自己的沙箱 HOME。各策略中的 `state.homeDirs` 会在入口启动时预建。不同应用默认使用不同状态域；ChatGPT 的 `app` 与 `shell` 共用 `chatgpt` 状态域，其他 ChatGPT 入口各有独立状态域。
+应用的持久 HOME 位于宿主用户的 `~/.sandboxes/<状态域>`，应用只看到自己的沙箱 HOME。各策略中的 `state.homeDirs` 会在入口启动时预建。不同应用默认使用不同状态域；ChatGPT 的 `app` 与 `shell` 共用 `chatgpt` 状态域。
 
 普通应用不直接看到宿主 HOME 或完整宿主 `/nix/store`；运行闭包以只读方式提供。沙箱会创建私有的 `/tmp`、`/run`、`/etc` 和 `/dev/shm`，使用独立进程、挂载等命名空间，并丢弃 Linux capabilities。未开放宿主网络时会隔离网络命名空间；未开放 `nested` 时会禁用沙箱中的用户命名空间。显示、音频、D-Bus 服务、设备和文件仅按入口策略挂载或代理。
 

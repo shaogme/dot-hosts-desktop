@@ -195,7 +195,7 @@ aliasCommands, packageEnvironment, instance, seccomp, conflictGrants, logging
 
 ### 私有 Store bootstrap
 
-bootstrap manifest 为每个状态域提供统一的 generation 和 store root 集合。ChatGPT `app` 与 `shell` 使用同一集合，入口专有的 runner、字体配置和程序闭包一并纳入；独立容器、VM 状态域各自生成。launcher 在 `.sandboxes/<domain>-nix` 的锁保护下读取不挂载给应用的 marker，并检查所有根对象。marker、generation 与 roots 命中时跳过 bootstrap；冷启动、generation 变更或根对象缺失时执行离线复制。
+bootstrap manifest 为每个状态域提供统一的 generation 和 store root 集合。ChatGPT `app` 与 `shell` 使用同一集合，入口专有的 runner、字体配置和程序闭包一并纳入。launcher 在 `.sandboxes/<domain>-nix` 的锁保护下读取不挂载给应用的 marker，并检查所有根对象。marker、generation 与 roots 命中时跳过 bootstrap；冷启动、generation 变更或根对象缺失时执行离线复制。
 
 bootstrap 成功后，launcher 在私有 Store 的 `nix/var/nix/gcroots` 中为 generation roots 建立受管 symlink，随后以临时文件、`fsync` 和原子 rename 更新 marker。旧 generation roots 保留，避免仍在运行的旧入口失去闭包；启动路径不会自动回收旧 roots。
 

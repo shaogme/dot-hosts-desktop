@@ -180,7 +180,10 @@ in
       "code-insiders"
       "vscode-insider"
       "code-insider"
-    ]) { grants.coding = codingGrant; };
+    ]) {
+      network = lib.mkDefault "host";
+      grants.coding = codingGrant;
+    };
     microsoft-edge = notificationImeApp (appEnabled "microsoft-edge" [
       "edge"
       "microsoft-edge-stable"
@@ -192,6 +195,7 @@ in
           "wine-box"
         ])
         {
+          network = lib.mkDefault "host";
           grants = {
             Downloads = downloadGrant "wine";
             Games = wineGamesGrant;
@@ -221,7 +225,6 @@ in
           };
         };
         steam-run = {
-          fileChooser = lib.mkIf config.desktop.apps."steam-run".enable (lib.mkDefault "desktop");
           fileManager = fileManagerDefault config.desktop.apps."steam-run".enable;
           fonts = systemFonts config.desktop.apps."steam-run".enable;
         };
@@ -251,10 +254,6 @@ in
             shared = sharedFilesGrant;
           };
         };
-        container.enable = lib.mkDefault true;
-        vm.enable = lib.mkDefault true;
-        container.fileManager = fileManagerDefault (config.desktop.apps.chatgpt.entries.container.enable == true);
-        vm.fileManager = fileManagerDefault (config.desktop.apps.chatgpt.entries.vm.enable == true);
       };
     };
 
@@ -281,6 +280,7 @@ in
       grants = downloadAndSharedGrants "microsoft-edge-dev";
     };
     vscode = appEntryDefaults (appEnabled "vscode" [ "code" ]) {
+      network = lib.mkDefault "host";
       inputMethod = lib.mkDefault "fcitx";
       grants.coding = codingGrant;
     };

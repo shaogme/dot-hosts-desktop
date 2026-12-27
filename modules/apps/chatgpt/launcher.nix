@@ -43,7 +43,7 @@ let
     export LANG=C.UTF-8
     # Bubblewrap maps a single host UID. VFS can unpack multi-owner layers
     # without delegating host subuid ranges or mounting host container storage.
-    if [[ $1 == container ]]; then
+    if [[ $1 == app ]]; then
     mkdir -p /var/tmp /etc/containers
     ln -s ${pkgs.skopeo.policy}/default-policy.json /etc/containers/policy.json
     cat > /etc/containers/storage.conf <<'EOF'
