@@ -34,7 +34,7 @@
 }
 ~~~
 
-别名作为命令和模块启用项提供。例如 `desktop.apps.code.enable = true;` 会安装 VS Code 的 `code` 启动命令。单独启用 `desktop.apps."steam-run".enable` 只安装隔离的命令入口，不会启用 Steam GUI、图形硬件集成或 Steam 本身的沙箱入口。基础配置默认启用 `steam-shell`，主机配置可覆盖关闭；它在同一个 `steam-run` managed sandbox 中运行 Bash，参数原样传给 Bash，不带参数且连接终端时进入交互式 Bash。Steam FHS 的 `steam` 命令可从 shell 中调用。它与 `steam-run` 共用状态域和 opt-in 权限策略，启用它不会启用 Steam GUI。
+别名作为命令和模块启用项提供。例如 `desktop.apps.code.enable = true;` 会安装 VS Code 的 `code` 启动命令。单独启用 `desktop.apps."steam-run".enable` 会安装 `steam-run` 命令，但不启用 Steam GUI 桌面入口；`steam-shell` 在同一个 `steam-run` managed sandbox 中运行 Bash，参数原样传给 Bash，不带参数且连接终端时进入交互式 Bash。Steam GUI 与 `steam-run` 使用相同的沙箱权限，状态域和重复打开策略仍各自独立；Steam FHS 的 `steam` 命令可从 shell 中调用。
 
 ## 沙箱权限策略
 
@@ -84,8 +84,7 @@
 | `onlyoffice.app` | X11 | 默认选择 GPU 渲染与 Fcitx XIM；`files.import`：只读文件；`files.work`：ro/rw 目录 |
 | `peazip.app` | X11 | GPU 渲染；可选 Fcitx、IBus 或 XIM 输入法；`files.import`：只读文件；`files.output`：rw 目录 |
 | `qq.app` | Wayland + XWayland、宿主网络、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Wayland text-input-v3；Pulse 音频；X11 `CLIPBOARD` 由应用专用 Rust preload bridge 接入 Wayland data-control；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
-| `steam.app`（opt-in） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 默认选择 StatusNotifier 托盘；游戏手柄；`files.library`：rw 目录 |
-| `steam.steam-run`（opt-in；`steam-shell` 也使用此计划） | 无 | 无 |
+| `steam.app`、`steam.steam-run`（`steam-run` opt-in；`steam-shell` 也使用此计划） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 默认选择 Portal、FileChooser、系统字体、宿主 URI 打开和 StatusNotifier 托盘；游戏手柄；`files.library`：rw 目录 |
 | `telegram-desktop.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
 | `v2rayn.app` | X11、宿主网络 | 默认选择 StatusNotifier 托盘；GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
 | `vscode.app`、`vscode-insiders.app` | Wayland、嵌套用户命名空间 | 默认选择宿主网络、GPU 渲染、Fcitx；`files.project`：ro/rw 目录 |
@@ -108,7 +107,7 @@
 
 `independent` 每次调用都启动新沙箱。计划 schema 为 v9；v8 及更早版本 manifest 和缺少 `repeatOpen` 的计划会被拒绝。
 
-启用应用时，`config/apps/default.nix` 会为图形 `app` 入口默认选择 `portal = "desktop"`、`graphics = "render"` 和 `fonts = "system"`；这些默认使用 `lib.mkDefault`，可由主机配置覆盖为 `null`。Portal 权限只加在图形 `app`，不会传给 ChatGPT 的 `shell` 或 Steam 的 `steam-run`。Settings `Read` / `ReadAll` 和广播 `SettingChanged` 都由 Portal 权限单独控制；Portal 权限或 FileChooser 权限任一启用时才开放精确 Portal 对象上的 `Properties.Get`。客户端可通过这些方法读取 `org.freedesktop.appearance/color-scheme` 并接收配色变更。Portal 路由由宿主 Niri 会话配置；图形会话启动时会预启动 `xdg-desktop-portal`，服务环境设置 `XDG_CURRENT_DESKTOP=niri`，启用 darkman Settings 后端时门户服务排在 darkman 之后。
+启用应用时，`config/apps/default.nix` 会为对应入口选择默认权限；这些默认使用 `lib.mkDefault`，可由主机配置覆盖为 `null`。Portal 权限由入口配置分别选择，不会从 ChatGPT 的 `app` 传给 `shell`；Steam 的 `steam-run` 与 Steam GUI 使用相同权限。Settings `Read` / `ReadAll` 和广播 `SettingChanged` 都由 Portal 权限单独控制；Portal 权限或 FileChooser 权限任一启用时才开放精确 Portal 对象上的 `Properties.Get`。客户端可通过这些方法读取 `org.freedesktop.appearance/color-scheme` 并接收配色变更。Portal 路由由宿主 Niri 会话配置；图形会话启动时会预启动 `xdg-desktop-portal`，服务环境设置 `XDG_CURRENT_DESKTOP=niri`，启用 darkman Settings 后端时门户服务排在 darkman 之后。
 
 字体以只读 Nix store 闭包提供，应用使用独立生成的 Fontconfig 配置，并加载 NixOS `fonts.fontconfig.confPackages` 中的渲染与字体规则；ONLYOFFICE 还会获得一份解引用后的字体树，适配其内部扫描器。配置不会把宿主字体目录或用户 HOME 字体目录挂进沙箱。ChatGPT、Telegram Desktop、Firefox、Microsoft Edge 和 Edge Dev 默认选择通知与 Fcitx 输入法权限；QQ、Firefox Developer Edition 和微信默认使用原生 Wayland text-input-v3，避免向这些 Wayland 输入路径注入 GTK/X11 输入法模块。ChatGPT、QQ、微信、Steam、Telegram Desktop、Clash Verge 和 v2rayN 默认选择 StatusNotifier 托盘权限。托盘权限只在用户会话 D-Bus 代理上开放两个精确 watcher 名称，并允许 `org.kde.StatusNotifierItem` 与 `org.freedesktop.StatusNotifierItem` 的 PID-ID 形式；不开放整个 `org.kde.*` 或 `org.freedesktop.*` 名称空间。QQ clipboard bridge 优先使用 `ext-data-control-v1`，其次使用 wlr data-control；合成器未提供这两种协议时按原 X11 selection 路径回退。单次传输限制为 32 MiB；当前不支持 X11 INCR selection transfer。Wine 使用旧式 XEmbed 托盘协议；启用 Wine 时，用户会话服务 `wine-sni-bridge` 在宿主 X11 显示上接收图标并注册为 StatusNotifierItem。Niri 自启动会把 X11 显示环境导入用户 systemd 管理器后启动该服务，并隐藏服务自身的辅助窗口。GPU 权限会挂载 `/dev/dri/renderD128`、`/run/opengl-driver`，并在私有 `/sys` 中只呈现该 DRM 节点对应 GPU 的只读设备树及 PCI 设备项；不会暴露其他 PCI 设备、整个宿主 `/sys` 或 `/dev/dri/card*`。ChatGPT 的 `shell` 随主应用提供；QEMU/KVM 与 rootless 容器权限由图形入口统一提供。Steam GUI 的策略可随 `desktop.apps.steam.enable` 开启，`steam-run` 仍是另一个 opt-in 入口。
 

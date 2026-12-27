@@ -74,7 +74,20 @@ let
     shared = sharedFilesGrant;
   };
   steamRunOrShellEnabled =
-    config.desktop.apps."steam-run".enable || config.desktop.apps."steam-shell".enable;
+    config.desktop.apps.steam.entries.steam-run.enable == true
+    || config.desktop.apps."steam-run".enable
+    || config.desktop.apps."steam-shell".enable;
+  steamEntryDefaults = enabled: {
+    xdgOpen = lib.mkIf enabled (lib.mkDefault "host");
+    fileChooser = lib.mkIf enabled (lib.mkDefault "desktop");
+    portal = lib.mkIf enabled (lib.mkDefault "desktop");
+    fileManager = fileManagerDefault enabled;
+    tray = lib.mkIf enabled (lib.mkDefault "status-notifier");
+    fonts = systemFonts enabled;
+    grants = lib.mkIf enabled {
+      library = steamGamesGrant;
+    };
+  };
 
   graphics = enabled: lib.mkIf enabled (lib.mkDefault "render");
   systemFonts = enabled: lib.mkIf enabled (lib.mkDefault "system");
@@ -216,25 +229,12 @@ in
     };
     peazip = defaultApp (appEnabled "peazip" [ "PeaZip" ]) { };
 
-    # Steam 和 ChatGPT 主入口已在各自策略中要求 graphics = "render"。
+    # Steam 的两个入口与 ChatGPT 主入口都在策略中要求 graphics = "render"。
     steam = {
       enable = lib.mkDefault true;
       entries = {
-        app = {
-          xdgOpen = lib.mkIf config.desktop.apps.steam.enable (lib.mkDefault "host");
-          fileChooser = lib.mkIf config.desktop.apps.steam.enable (lib.mkDefault "desktop");
-          portal = lib.mkIf config.desktop.apps.steam.enable (lib.mkDefault "desktop");
-          fileManager = fileManagerDefault config.desktop.apps.steam.enable;
-          tray = lib.mkDefault "status-notifier";
-          fonts = systemFonts config.desktop.apps.steam.enable;
-          grants = lib.mkIf config.desktop.apps.steam.enable {
-            library = steamGamesGrant;
-          };
-        };
-        steam-run = {
-          fileManager = fileManagerDefault steamRunOrShellEnabled;
-          fonts = systemFonts steamRunOrShellEnabled;
-        };
+        app = steamEntryDefaults config.desktop.apps.steam.enable;
+        steam-run = steamEntryDefaults steamRunOrShellEnabled;
       };
     };
     "steam-shell".enable = lib.mkDefault true;

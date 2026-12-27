@@ -121,4 +121,17 @@
       ];
     })
   ];
+
+  config = lib.mkIf (
+    config.desktop.apps.steam.entries.steam-run.enable == true
+    || config.desktop.apps."steam-run".enable
+    || config.desktop.apps."steam-shell".enable
+  ) {
+    hardware.graphics = {
+      enable = true;
+      enable32Bit = true;
+    };
+
+    services.pipewire.alsa.support32Bit = config.services.pipewire.alsa.enable or true;
+  };
 }

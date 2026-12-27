@@ -343,10 +343,9 @@ let
     desktop.apps.wine.enable = true;
     desktop.apps.onlyoffice.enable = true;
   };
-  steamRunChooserWithDisplay = evaluateWithDataDefaults {
+  steamRunChooser = evaluateWithDataDefaults {
     desktop.apps.steam.enable = true;
     desktop.apps."steam-run".enable = true;
-    desktop.apps.steam.entries.steam-run.display = "x11";
     desktop.apps.steam.entries.steam-run.fileChooser = "desktop";
   };
   proxyIds = [
@@ -570,14 +569,24 @@ assert lib.all conflictingProxyChooserRejected proxyIds;
 assert lib.all (proxyChooserEnabled configuredData) proxyIds;
 assert lib.all (proxyChooserEnabled bypassDisabledData) proxyIds;
 assert plans.steam.steam-run.run.domain != plans.steam.app.run.domain;
-assert plans.steam.steam-run.run.permissions == { };
+assert
+  configuredData.desktop.appPolicy.active.steam.app.permissions
+  == configuredData.desktop.appPolicy.active.steam."steam-run".permissions;
 assert configuredData.desktop.apps."steam-shell".enable;
 assert !(steamRunOnly.desktop.apps.steam.package.plans ? app);
 assert steamRunOnly.desktop.apps.steam.package.plans ? steam-run;
 assert
   !(builtins.elem steamRunOnly.desktop.apps.steam.package steamRunOnly.environment.systemPackages);
 assert lib.any (package: package.name == "steam-run-entry") steamRunOnly.environment.systemPackages;
-assert !(steamRunOnly.hardware.graphics.enable or false);
+assert steamRunOnly.hardware.graphics.enable;
+assert steamRunOnly.desktop.apps.steam.package.plans."steam-run".run.permissions == {
+  display = "x11";
+  network = "host";
+  audio = "pulse";
+  nested = "user";
+  graphics = "render";
+  drivers32 = "enabled";
+};
 assert !(steamShellOnly.desktop.apps.steam.package.plans ? app);
 assert steamShellOnly.desktop.apps.steam.package.plans ? steam-run;
 assert
@@ -587,13 +596,19 @@ assert steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.domain ==
 assert
   steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.repeatOpen.strategy
   == "independent";
-assert steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.permissions == { };
+assert steamShellOnly.hardware.graphics.enable;
+assert steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.permissions == {
+  display = "x11";
+  network = "host";
+  audio = "pulse";
+  nested = "user";
+  graphics = "render";
+  drivers32 = "enabled";
+};
 assert steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.grants == { };
-assert
-  !(lib.any (
-    mount: mount.target == "/dev/dri/renderD128"
-  ) steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.mounts);
-assert !(steamShellOnly.hardware.graphics.enable or false);
+assert lib.any (
+  mount: mount.target == "/dev/dri/renderD128"
+) steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.mounts;
 assert !(configuredSteamShellOnly.desktop.apps.steam.package.plans ? app);
 assert
   configuredSteamShellOnly.desktop.apps.steam.package.plans."steam-run".run.domain == "steam-run";
@@ -671,7 +686,7 @@ assert configuredChatGPTApp.selected.portal == "desktop";
 assert !(configuredChatGPTApp.required ? portal);
 assert !(configuredData.desktop.appPolicy.active.chatgpt.shell.permissions ? portal);
 assert configuredSteamPlan.permissions.portal == "desktop";
-assert !(configuredData.desktop.appPolicy.active.steam."steam-run".permissions ? portal);
+assert configuredData.desktop.appPolicy.active.steam."steam-run".permissions.portal == "desktop";
 assert
   portalOnlyPlan.busProxy.policy.start_services == [
     {
@@ -706,16 +721,16 @@ assert
 assert noPortalCapabilitiesPlan.busProxy == null;
 assert deniedPortalDefaultsRejected;
 assert configuredData.desktop.appPolicy.active.firefox.app.permissions.fileChooser == "desktop";
-assert !(configuredData.desktop.appPolicy.active.steam."steam-run".permissions ? fileChooser);
+assert configuredData.desktop.appPolicy.active.steam."steam-run".permissions.fileChooser == "desktop";
+assert builtins.hasAttr "managed-app-filechooser-steam-steam-run"
+  configuredData.desktop.fileChooser.managedEntries;
 assert
-  !(builtins.hasAttr "managed-app-filechooser-steam-steam-run" configuredData.desktop.fileChooser.managedEntries);
+  steamRunChooser.desktop.appPolicy.active.steam."steam-run".permissions.display == "x11";
 assert
-  steamRunChooserWithDisplay.desktop.appPolicy.active.steam."steam-run".permissions.display == "x11";
-assert
-  steamRunChooserWithDisplay.desktop.appPolicy.active.steam."steam-run".permissions.fileChooser
+  steamRunChooser.desktop.appPolicy.active.steam."steam-run".permissions.fileChooser
   == "desktop";
 assert builtins.hasAttr "managed-app-filechooser-steam-steam-run"
-  steamRunChooserWithDisplay.desktop.fileChooser.managedEntries;
+  steamRunChooser.desktop.fileChooser.managedEntries;
 assert !(configuredData.desktop.appPolicy.active.chatgpt.shell.permissions ? fileChooser);
 assert configuredData.desktop.fileChooser.managedBackend == "yazi";
 assert configuredData.desktop.fileChooser.managedConfig != null;
