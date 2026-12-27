@@ -17,7 +17,7 @@
 | `onlyoffice` | ONLYOFFICE Desktop Editors | `onlyoffice-desktopeditors`、`desktopeditors` | Qt 5 应用。 |
 | `peazip` | PeaZip | `PeaZip` | Qt 6 应用；可配置 7-Zip 引擎。 |
 | `qq` | Linux QQ | `linuxqq` | 支持 x86_64 与 aarch64 安装包。 |
-| `steam` | Steam | `steam-run` | Steam 与 `steam-run` 是独立沙箱入口；游戏入口默认关闭。 |
+| `steam` | Steam | `steam-run`、`steam-shell` | Steam GUI 与 `steam-run` 是独立沙箱入口；`steam-shell` 复用 `steam-run` 计划；游戏入口默认关闭。 |
 | `telegram-desktop` | Telegram Desktop | `telegram` | 支持 `tg` URI。 |
 | `v2rayn` | v2rayN | — | .NET 桌面应用。 |
 | `vscode` | Visual Studio Code | `code` | Electron 应用。 |
@@ -34,7 +34,7 @@
 }
 ~~~
 
-别名作为命令和模块启用项提供。例如 `desktop.apps.code.enable = true;` 会安装 VS Code 的 `code` 启动命令。`steam-run` 是特例：单独启用 `desktop.apps."steam-run".enable` 只安装隔离的命令入口，不会启用 Steam GUI、图形硬件集成或 Steam 本身的沙箱入口。
+别名作为命令和模块启用项提供。例如 `desktop.apps.code.enable = true;` 会安装 VS Code 的 `code` 启动命令。单独启用 `desktop.apps."steam-run".enable` 只安装隔离的命令入口，不会启用 Steam GUI、图形硬件集成或 Steam 本身的沙箱入口。基础配置默认启用 `steam-shell`，主机配置可覆盖关闭；它在同一个 `steam-run` managed sandbox 中运行 Bash，参数原样传给 Bash，不带参数且连接终端时进入交互式 Bash。Steam FHS 的 `steam` 命令可从 shell 中调用。它与 `steam-run` 共用状态域和 opt-in 权限策略，启用它不会启用 Steam GUI。
 
 ## 沙箱权限策略
 
@@ -85,7 +85,7 @@
 | `peazip.app` | X11 | GPU 渲染；可选 Fcitx、IBus 或 XIM 输入法；`files.import`：只读文件；`files.output`：rw 目录 |
 | `qq.app` | Wayland + XWayland、宿主网络、嵌套用户命名空间 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Wayland text-input-v3；Pulse 音频；X11 `CLIPBOARD` 由应用专用 Rust preload bridge 接入 Wayland data-control；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
 | `steam.app`（opt-in） | X11、宿主网络、Pulse 音频、嵌套用户命名空间、渲染设备、32 位驱动 | 默认选择 StatusNotifier 托盘；游戏手柄；`files.library`：rw 目录 |
-| `steam.steam-run`（opt-in） | 无 | 无 |
+| `steam.steam-run`（opt-in；`steam-shell` 也使用此计划） | 无 | 无 |
 | `telegram-desktop.app` | Wayland、宿主网络 | 默认选择 GPU 渲染、通知、StatusNotifier 托盘、Fcitx；Pulse 音频；`files.import`：只读文件；`files.export`：rw 目录；`files.download`：rw 目录；`files.shared`：ro 目录 |
 | `v2rayn.app` | X11、宿主网络 | 默认选择 StatusNotifier 托盘；GPU 渲染；`route = "bypass"`；`files.import`：只读文件 |
 | `vscode.app`、`vscode-insiders.app` | Wayland、嵌套用户命名空间 | 默认选择宿主网络、GPU 渲染、Fcitx；`files.project`：ro/rw 目录 |
@@ -100,7 +100,7 @@
 | --- | --- |
 | `reuse-sandbox` | Firefox、Firefox Developer Edition、Edge、Edge Dev、VS Code、VS Code Insiders、QQ、微信、Steam GUI、ONLYOFFICE、PeaZip、Telegram Desktop |
 | `activate-window` | Clash Verge（`clash-verge`、`clash-verge-rev`）、ChatGPT（`chatgpt`）、v2rayN（`v2rayn`、`v2rayN`） |
-| `independent` | Wine、ChatGPT shell、Steam `steam-run` |
+| `independent` | Wine、ChatGPT shell、Steam `steam-run`（包括 `steam-shell`） |
 
 `reuse-sandbox` 只复用同一运行计划身份的 runner 和沙箱。应用闭包、权限或挂载计划变化会产生新 key；桌面启动器和命令别名使用同一 key。后续 URI、文件和命令参数会发给同构建的沙箱处理。运行中的 runner 持有应用闭包、Nix runner 和启动 wrapper 的 GC roots；主实例退出后清理。系统包提供当前 entry 的 key，旧 wrapper 转发到旧构建时会在成功后向 stderr 提示。
 

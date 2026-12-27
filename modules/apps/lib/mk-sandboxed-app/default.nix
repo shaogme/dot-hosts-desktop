@@ -39,6 +39,7 @@ let
       icons ? null,
       desktop ? { },
       aliases ? [ ],
+      entryCommands ? { },
       windowRules ? [ ],
       multiArch ? false,
       multiPkgs ? null,
@@ -54,10 +55,20 @@ let
         else
           true;
       _checkQtMajor =
-        if !(builtins.elem _expectedQtMajor [ null 5 6 ]) then
+        if
+          !(builtins.elem _expectedQtMajor [
+            null
+            5
+            6
+          ])
+        then
           throw "mkSandboxedApp: Qt 主版本必须为 null、5 或 6"
         else if baseQtMajor != _expectedQtMajor then
-          throw "mkSandboxedApp: '${pname}' expects Qt ${if _expectedQtMajor == null then "none" else toString _expectedQtMajor}, but FHS base '${fhsBase.label}' has Qt ${if baseQtMajor == null then "none" else toString baseQtMajor}"
+          throw "mkSandboxedApp: '${pname}' expects Qt ${
+            if _expectedQtMajor == null then "none" else toString _expectedQtMajor
+          }, but FHS base '${fhsBase.label}' has Qt ${
+            if baseQtMajor == null then "none" else toString baseQtMajor
+          }"
         else
           true;
 
@@ -72,9 +83,11 @@ let
       };
 
       normalizedPreloadLibraries = typesLib.normalizePreloadLibraries { inherit preloadLibraries; };
-      staticEnv = typesLib.normalizeEnv { inherit env; } // lib.optionalAttrs (normalizedPreloadLibraries != [ ]) {
-        LD_PRELOAD = lib.concatStringsSep ":" normalizedPreloadLibraries;
-      };
+      staticEnv =
+        typesLib.normalizeEnv { inherit env; }
+        // lib.optionalAttrs (normalizedPreloadLibraries != [ ]) {
+          LD_PRELOAD = lib.concatStringsSep ":" normalizedPreloadLibraries;
+        };
 
       launcher =
         if isWine then
@@ -112,7 +125,9 @@ let
             inherit runInDirectory;
           };
 
-      extraBuildCommands = typesLib.resolveExtraBuildCommands { inherit fhsExtraCommands; };
+      extraBuildCommands = builtins.replaceStrings [ "@UNPACKED@" ] [ (toString unpacked) ] (
+        typesLib.resolveExtraBuildCommands { inherit fhsExtraCommands; }
+      );
 
       appFhsBase =
         if extraPkgs == null then
@@ -138,7 +153,9 @@ let
           appFhsBase;
       effectiveFhsBase =
         if lib.attrByPath [ "entries" "app" "inputMethod" ] null settings == "fcitx" then
-          fhsBasesLib.extend appFhsBaseWithFonts (p: [ p.fcitx5-gtk ]
+          fhsBasesLib.extend appFhsBaseWithFonts (
+            p:
+            [ p.fcitx5-gtk ]
             ++ (if _expectedQtMajor == 5 then [ p.libsForQt5.fcitx5-qt ] else [ ])
             ++ (if _expectedQtMajor == 6 then [ p.qt6Packages.fcitx5-qt ] else [ ])
           )
@@ -188,17 +205,7 @@ let
         env = staticEnv;
         id = pname;
         qtMajor = _expectedQtMajor;
-        command =
-          entry:
-          if entry == "steam-run" then
-            [
-              "${pkgs.bash}/bin/bash"
-              "-ec"
-              ''test "$#" -gt 0 && exec "$@"''
-              "steam-run"
-            ]
-          else
-            [ (toString init) ] ++ lib.optional isWine "wine";
+        command = entry: entryCommands.${entry} or ([ (toString init) ] ++ lib.optional isWine "wine");
         desktopCommand =
           if desktopInit == null then null else [ (toString desktopInit) ] ++ lib.optional isWine "wine";
         wineAliases = lib.optionals isWine aliases;
@@ -286,6 +293,7 @@ let
         preloadLibraries = (defaults.preloadLibraries or [ ]) ++ (args.preloadLibraries or [ ]);
         extraPkgs = mergeExtraPkgs (defaults.extraPkgs or null) (args.extraPkgs or null);
         fhsExtraCommands = (defaults.fhsExtraCommands or [ ]) ++ (args.fhsExtraCommands or [ ]);
+        entryCommands = (defaults.entryCommands or { }) // (args.entryCommands or { });
         preRunHooks = (defaults.preRunHooks or [ ]) ++ (args.preRunHooks or [ ]);
         postUnpackHooks = (defaults.postUnpackHooks or [ ]) ++ (args.postUnpackHooks or [ ]);
         postBuildHooks = (defaults.postBuildHooks or [ ]) ++ (args.postBuildHooks or [ ]);

@@ -49,10 +49,15 @@
     ];
   };
   entries.steam-run = {
+    domain = "steam-run";
     launcherName = "steam-run";
     repeatOpen.strategy = "independent";
     optIn = true;
-    optional.display = [ "wayland" "wayland-x11" "x11" ];
+    optional.display = [
+      "wayland"
+      "wayland-x11"
+      "x11"
+    ];
     reasons.display = "运行需要图形界面的 Steam 兼容程序，并显示应用内文件选择器";
     optional.fileChooser = [ "desktop" ];
     reasons.fileChooser = "向桌面文件选择器请求单项文档授权";

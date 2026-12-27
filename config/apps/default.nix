@@ -73,6 +73,8 @@ let
     downloads = downloadGrant app;
     shared = sharedFilesGrant;
   };
+  steamRunOrShellEnabled =
+    config.desktop.apps."steam-run".enable || config.desktop.apps."steam-shell".enable;
 
   graphics = enabled: lib.mkIf enabled (lib.mkDefault "render");
   systemFonts = enabled: lib.mkIf enabled (lib.mkDefault "system");
@@ -90,7 +92,8 @@ let
       fileManager = fileManagerDefault enabled;
       graphics = graphics enabled;
       fonts = systemFonts enabled;
-    } // lib.optionalAttrs enabled appEntries;
+    }
+    // lib.optionalAttrs enabled appEntries;
   };
 
   defaultApp =
@@ -100,7 +103,8 @@ let
       enable = lib.mkDefault true;
     };
 
-  proxyApp = name:
+  proxyApp =
+    name:
     defaultApp config.desktop.apps.${name}.enable {
       tray = lib.mkDefault "status-notifier";
       route = lib.mkIf config.services.socks-tun.enable (lib.mkDefault "bypass");
@@ -176,14 +180,17 @@ in
       tray = lib.mkDefault "status-notifier";
       grants = downloadAndSharedGrants "qq";
     };
-    vscode-insiders = inputMethodApp (appEnabled "vscode-insiders" [
-      "code-insiders"
-      "vscode-insider"
-      "code-insider"
-    ]) {
-      network = lib.mkDefault "host";
-      grants.coding = codingGrant;
-    };
+    vscode-insiders =
+      inputMethodApp
+        (appEnabled "vscode-insiders" [
+          "code-insiders"
+          "vscode-insider"
+          "code-insider"
+        ])
+        {
+          network = lib.mkDefault "host";
+          grants.coding = codingGrant;
+        };
     microsoft-edge = notificationImeApp (appEnabled "microsoft-edge" [
       "edge"
       "microsoft-edge-stable"
@@ -225,11 +232,12 @@ in
           };
         };
         steam-run = {
-          fileManager = fileManagerDefault config.desktop.apps."steam-run".enable;
-          fonts = systemFonts config.desktop.apps."steam-run".enable;
+          fileManager = fileManagerDefault steamRunOrShellEnabled;
+          fonts = systemFonts steamRunOrShellEnabled;
         };
       };
     };
+    "steam-shell".enable = lib.mkDefault true;
     chatgpt = {
       enable = lib.mkDefault true;
       entries = {

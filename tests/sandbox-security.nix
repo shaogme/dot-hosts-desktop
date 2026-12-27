@@ -12,7 +12,10 @@ let
   hasPkg = expected: packages: lib.any (package: toString package == toString expected) packages;
   mixedQtBasesRejected =
     !(builtins.tryEval (
-      builtins.deepSeq (fhsBasesLib.combine [ fhsBasesLib.fhsBases.qt5 fhsBasesLib.fhsBases.qt6 ]) true
+      builtins.deepSeq (fhsBasesLib.combine [
+        fhsBasesLib.fhsBases.qt5
+        fhsBasesLib.fhsBases.qt6
+      ]) true
     )).success;
   extendedQt5Base = fhsBasesLib.extend fhsBasesLib.fhsBases.qt5 (_: [ ]);
   multiQt5Base = fhsBasesLib.mkMultiFhsBase {
@@ -220,6 +223,12 @@ let
     reason = "开发";
   };
   steamRunOnly = evaluate { desktop.apps."steam-run".enable = true; };
+  steamShellOnly = evaluate { desktop.apps."steam-shell".enable = true; };
+  configuredSteamShellOnly = evaluateWithDataDefaults {
+    desktop.apps.steam.enable = false;
+    desktop.apps.steam.entries.app.tray = lib.mkForce null;
+    desktop.apps."steam-shell".enable = true;
+  };
   crossDomain = evaluate {
     desktop.appPolicy.roots = {
       data = "/data/dev";
@@ -340,7 +349,10 @@ let
     desktop.apps.steam.entries.steam-run.display = "x11";
     desktop.apps.steam.entries.steam-run.fileChooser = "desktop";
   };
-  proxyIds = [ "v2rayn" "clash-verge" ];
+  proxyIds = [
+    "v2rayn"
+    "clash-verge"
+  ];
   bypassData = evaluateWithDataDefaults {
     services.socks-tun.enable = true;
   };
@@ -350,7 +362,8 @@ let
       entries.app.route = lib.mkForce null;
     });
   };
-  conflictingProxyChooserRejected = id:
+  conflictingProxyChooserRejected =
+    id:
     let
       data = evaluateWithDataDefaults {
         services.socks-tun.enable = true;
@@ -358,7 +371,8 @@ let
       };
     in
     !(builtins.tryEval (builtins.deepSeq data.desktop.apps.${id}.package.passthru.plans true)).success;
-  proxyChooserEnabled = data: id:
+  proxyChooserEnabled =
+    data: id:
     let
       package = data.desktop.apps.${id}.package;
       run = package.passthru.plans.app.run;
@@ -368,7 +382,8 @@ let
     && (run.environment.GTK_USE_PORTAL or null) == "1"
     && lib.any (mount: mount.kind == "document-portal") run.mounts
     && lib.any (mount: mount.target == "/run/yazi") run.mounts;
-  proxyBypassWithoutChooser = id:
+  proxyBypassWithoutChooser =
+    id:
     let
       package = bypassData.desktop.apps.${id}.package;
       run = package.passthru.plans.app.run;
@@ -383,7 +398,9 @@ let
     && !(run.permissions ? fileChooser)
     && !(run.environment ? GTK_USE_PORTAL)
     && !(lib.any (mount: mount.kind == "document-portal") run.mounts)
-    && !(lib.any (rule: rule.interface == "org.freedesktop.portal.FileChooser") run.busProxy.policy.calls)
+    && !(lib.any (
+      rule: rule.interface == "org.freedesktop.portal.FileChooser"
+    ) run.busProxy.policy.calls)
     && !(lib.any (mount: mount.target == "/run/app-filechooser") run.mounts)
     && !(bypassData.desktop.fileChooser.managedEntries ? "managed-app-filechooser-${id}-app");
   disabledFileManagerData = evaluateWithDataDefaults {
@@ -397,7 +414,8 @@ let
         desktop.apps.firefox.entries.app.fileManager = "missing-backend";
       };
     in
-    !(builtins.tryEval (builtins.deepSeq data.desktop.apps.firefox.package.passthru.plans true)).success;
+    !(builtins.tryEval (builtins.deepSeq data.desktop.apps.firefox.package.passthru.plans true))
+    .success;
   unknownFileChooserRejected =
     let
       data = evaluateWithDataDefaults {
@@ -407,15 +425,16 @@ let
       };
     in
     !(builtins.tryEval (
-      builtins.deepSeq (
-        map (mount: mount.target) data.desktop.apps.firefox.package.passthru.plans.app.run.mounts
-      ) true
+      builtins.deepSeq (map (
+        mount: mount.target
+      ) data.desktop.apps.firefox.package.passthru.plans.app.run.mounts) true
     )).success;
   configuredFirefoxPlan = configuredData.desktop.apps.firefox.package.passthru.plans.app.run;
   configuredFirefoxFileManagerPlan =
     configuredData.desktop.apps.firefox.package.passthru.fileManagerPlans.app.run;
   configuredFirefoxDefaultOpenData =
-    (lib.findFirst (mount: mount.target == "/run/app-defaults") { } configuredFirefoxPlan.mounts).source;
+    (lib.findFirst (mount: mount.target == "/run/app-defaults") { } configuredFirefoxPlan.mounts)
+    .source;
   configuredFirefoxDeveloperPlan =
     configuredData.desktop.apps.firefox-developer-edition.package.passthru.plans.app.run;
   configuredTelegramPlan =
@@ -433,12 +452,9 @@ let
     configuredData.desktop.apps.chatgpt.package.passthru.fileManagerPlans;
   configuredChatGPTShellFileManagerPlan = configuredChatGPTFileManagerPlans.shell.run;
   configuredFirefoxYaziConfig =
-    (lib.findFirst (mount: mount.target == "/run/yazi") { } configuredFirefoxPlan.mounts)
-    .source;
+    (lib.findFirst (mount: mount.target == "/run/yazi") { } configuredFirefoxPlan.mounts).source;
   configuredChatGPTShellYaziConfig =
-    (lib.findFirst (
-      mount: mount.target == "/run/yazi"
-    ) { } configuredChatGPTShell.mounts).source;
+    (lib.findFirst (mount: mount.target == "/run/yazi") { } configuredChatGPTShell.mounts).source;
   disabledFileManagerPackage = disabledFileManagerData.desktop.apps.firefox.package;
   customNoMetadataPlan =
     (evaluateWithDataDefaults {
@@ -449,27 +465,33 @@ let
         executableName = "custom-opener";
       };
     }).desktop.apps.firefox.package.passthru.plans.app.run;
-  onlyofficeHybridPackage = (evaluate {
+  onlyofficeHybridPackage =
+    (evaluate {
       desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-ibus";
     }).desktop.apps.onlyoffice.package;
   onlyofficeHybrid = onlyofficeHybridPackage.passthru.plans.app.run;
-  onlyofficeIbusPackage = (evaluate {
-    desktop.apps.onlyoffice.entries.app.inputMethod = "ibus";
-  }).desktop.apps.onlyoffice.package;
+  onlyofficeIbusPackage =
+    (evaluate {
+      desktop.apps.onlyoffice.entries.app.inputMethod = "ibus";
+    }).desktop.apps.onlyoffice.package;
   onlyofficeIbus = onlyofficeIbusPackage.passthru.plans.app.run;
-  onlyofficeXimPackage = (evaluate {
+  onlyofficeXimPackage =
+    (evaluate {
       desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx-xim";
     }).desktop.apps.onlyoffice.package;
   onlyofficeXim = onlyofficeXimPackage.passthru.plans.app.run;
-  onlyofficeFcitxPackage = (evaluate {
-    desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx";
-  }).desktop.apps.onlyoffice.package;
-  peazipFcitxPackage = (evaluate {
-    desktop.apps.peazip.entries.app.inputMethod = "fcitx";
-  }).desktop.apps.peazip.package;
-  firefoxFcitxPackage = (evaluate {
-    desktop.apps.firefox.entries.app.inputMethod = "fcitx";
-  }).desktop.apps.firefox.package;
+  onlyofficeFcitxPackage =
+    (evaluate {
+      desktop.apps.onlyoffice.entries.app.inputMethod = "fcitx";
+    }).desktop.apps.onlyoffice.package;
+  peazipFcitxPackage =
+    (evaluate {
+      desktop.apps.peazip.entries.app.inputMethod = "fcitx";
+    }).desktop.apps.peazip.package;
+  firefoxFcitxPackage =
+    (evaluate {
+      desktop.apps.firefox.entries.app.inputMethod = "fcitx";
+    }).desktop.apps.firefox.package;
   onlyofficeFcitx = onlyofficeFcitxPackage.passthru.plans.app.run;
   peazipFcitx = peazipFcitxPackage.passthru.plans.app.run;
   firefoxFcitx = firefoxFcitxPackage.passthru.plans.app.run;
@@ -477,31 +499,34 @@ let
     (evaluate {
       desktop.apps.onlyoffice.entries.app.fonts = "system";
     }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
-  portalOnlyPlan = (evaluateWithDataDefaults {
-    desktop.apps.clash-verge.enable = true;
-    desktop.apps.clash-verge.entries.app = {
-      fileChooser = lib.mkForce null;
-      xdgOpen = lib.mkForce null;
-      tray = lib.mkForce null;
-    };
-  }).desktop.apps.clash-verge.package.passthru.plans.app.run;
-  fileChooserOnlyPlan = (evaluateWithDataDefaults {
-    desktop.apps.clash-verge.enable = true;
-    desktop.apps.clash-verge.entries.app = {
-      portal = lib.mkForce null;
-      xdgOpen = lib.mkForce null;
-      tray = lib.mkForce null;
-    };
-  }).desktop.apps.clash-verge.package.passthru.plans.app.run;
-  noPortalCapabilitiesPlan = (evaluateWithDataDefaults {
-    desktop.apps.clash-verge.enable = true;
-    desktop.apps.clash-verge.entries.app = {
-      portal = lib.mkForce null;
-      fileChooser = lib.mkForce null;
-      xdgOpen = lib.mkForce null;
-      tray = lib.mkForce null;
-    };
-  }).desktop.apps.clash-verge.package.passthru.plans.app.run;
+  portalOnlyPlan =
+    (evaluateWithDataDefaults {
+      desktop.apps.clash-verge.enable = true;
+      desktop.apps.clash-verge.entries.app = {
+        fileChooser = lib.mkForce null;
+        xdgOpen = lib.mkForce null;
+        tray = lib.mkForce null;
+      };
+    }).desktop.apps.clash-verge.package.passthru.plans.app.run;
+  fileChooserOnlyPlan =
+    (evaluateWithDataDefaults {
+      desktop.apps.clash-verge.enable = true;
+      desktop.apps.clash-verge.entries.app = {
+        portal = lib.mkForce null;
+        xdgOpen = lib.mkForce null;
+        tray = lib.mkForce null;
+      };
+    }).desktop.apps.clash-verge.package.passthru.plans.app.run;
+  noPortalCapabilitiesPlan =
+    (evaluateWithDataDefaults {
+      desktop.apps.clash-verge.enable = true;
+      desktop.apps.clash-verge.entries.app = {
+        portal = lib.mkForce null;
+        fileChooser = lib.mkForce null;
+        xdgOpen = lib.mkForce null;
+        tray = lib.mkForce null;
+      };
+    }).desktop.apps.clash-verge.package.passthru.plans.app.run;
   deniedPortalDefaultsRejected =
     let
       data = evaluateWithDataDefaults {
@@ -509,7 +534,8 @@ let
         desktop.appPolicy.deny = [ "portal" ];
       };
     in
-    !(builtins.tryEval (builtins.deepSeq data.desktop.apps.firefox.package.passthru.plans true)).success;
+    !(builtins.tryEval (builtins.deepSeq data.desktop.apps.firefox.package.passthru.plans true))
+    .success;
   portalRule = interface: member: {
     name = {
       kind = "exact";
@@ -530,7 +556,11 @@ assert fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt5.qtMajor == 5;
 assert fhsBasesLib.fhsBases.desktop-gui-electron-media-xcb-qt6.qtMajor == 6;
 assert !(fhsBasesLib.fhsBases ? qt);
 assert !(fhsBasesLib.fhsBases ? desktop-gui-electron-media-xcb-qt);
-assert lib.all (appName: !(lib.hasInfix appName managedSource)) [ "firefox" "chatgpt" "steam-run" ];
+assert lib.all (appName: !(lib.hasInfix appName managedSource)) [
+  "firefox"
+  "chatgpt"
+  "steam-run"
+];
 assert !(lib.hasInfix "rio" managedSource);
 assert builtins.length (builtins.attrNames plans) == 16;
 assert builtins.deepSeq plans (lib.all lib.id (lib.mapAttrsToList inspect plans));
@@ -541,12 +571,35 @@ assert lib.all (proxyChooserEnabled configuredData) proxyIds;
 assert lib.all (proxyChooserEnabled bypassDisabledData) proxyIds;
 assert plans.steam.steam-run.run.domain != plans.steam.app.run.domain;
 assert plans.steam.steam-run.run.permissions == { };
+assert configuredData.desktop.apps."steam-shell".enable;
 assert !(steamRunOnly.desktop.apps.steam.package.plans ? app);
 assert steamRunOnly.desktop.apps.steam.package.plans ? steam-run;
 assert
   !(builtins.elem steamRunOnly.desktop.apps.steam.package steamRunOnly.environment.systemPackages);
 assert lib.any (package: package.name == "steam-run-entry") steamRunOnly.environment.systemPackages;
 assert !(steamRunOnly.hardware.graphics.enable or false);
+assert !(steamShellOnly.desktop.apps.steam.package.plans ? app);
+assert steamShellOnly.desktop.apps.steam.package.plans ? steam-run;
+assert
+  !(builtins.elem steamShellOnly.desktop.apps.steam.package steamShellOnly.environment.systemPackages);
+assert lib.any (package: package.name == "steam-shell") steamShellOnly.environment.systemPackages;
+assert steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.domain == "steam-run";
+assert
+  steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.repeatOpen.strategy
+  == "independent";
+assert steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.permissions == { };
+assert steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.grants == { };
+assert
+  !(lib.any (
+    mount: mount.target == "/dev/dri/renderD128"
+  ) steamShellOnly.desktop.apps.steam.package.plans."steam-run".run.mounts);
+assert !(steamShellOnly.hardware.graphics.enable or false);
+assert !(configuredSteamShellOnly.desktop.apps.steam.package.plans ? app);
+assert
+  configuredSteamShellOnly.desktop.apps.steam.package.plans."steam-run".run.domain == "steam-run";
+assert configuredSteamShellOnly.desktop.appPolicy.active.steam."steam-run".fileManager == "yazi";
+assert
+  configuredSteamShellOnly.desktop.appPolicy.active.steam."steam-run".permissions.fonts == "system";
 assert lib.any (grant: lib.elem "vscode-insiders.app.repo" grant.ids) crossPlan.conflictGrants;
 assert lib.any (
   grant: lib.elem "syntheticOne.app.repo" grant.ids && lib.elem "syntheticTwo.app.repo" grant.ids
@@ -594,78 +647,99 @@ assert configuredData.desktop.appPolicy.active.steam.app.fileManager == "yazi";
 assert configuredData.desktop.appPolicy.active.steam."steam-run".fileManager == "yazi";
 assert configuredData.desktop.appPolicy.active.chatgpt.app.fileManager == "yazi";
 assert configuredData.desktop.appPolicy.active.chatgpt.shell.fileManager == "yazi";
-assert lib.all (
-  id: configuredData.desktop.appPolicy.active.${id}.app.permissions.portal == "desktop"
-) [
-  "chatgpt"
-  "clash-verge"
-  "firefox"
-  "firefox-developer-edition"
-  "microsoft-edge"
-  "microsoft-edge-dev"
-  "onlyoffice"
-  "peazip"
-  "qq"
-  "steam"
-  "telegram-desktop"
-  "v2rayn"
-  "vscode"
-  "vscode-insiders"
-  "wechat"
-  "wine"
-];
+assert lib.all
+  (id: configuredData.desktop.appPolicy.active.${id}.app.permissions.portal == "desktop")
+  [
+    "chatgpt"
+    "clash-verge"
+    "firefox"
+    "firefox-developer-edition"
+    "microsoft-edge"
+    "microsoft-edge-dev"
+    "onlyoffice"
+    "peazip"
+    "qq"
+    "steam"
+    "telegram-desktop"
+    "v2rayn"
+    "vscode"
+    "vscode-insiders"
+    "wechat"
+    "wine"
+  ];
 assert configuredChatGPTApp.selected.portal == "desktop";
 assert !(configuredChatGPTApp.required ? portal);
 assert !(configuredData.desktop.appPolicy.active.chatgpt.shell.permissions ? portal);
 assert configuredSteamPlan.permissions.portal == "desktop";
 assert !(configuredData.desktop.appPolicy.active.steam."steam-run".permissions ? portal);
-assert portalOnlyPlan.busProxy.policy.start_services == [
-  { kind = "exact"; base = "org.freedesktop.portal.Desktop"; }
-];
-assert lib.all (
-  member:
-  lib.elem (portalRule "org.freedesktop.portal.Settings" member) portalOnlyPlan.busProxy.policy.calls
-) [ "Read" "ReadAll" ];
-assert lib.elem
-  (portalRule "org.freedesktop.DBus.Properties" "Get")
+assert
+  portalOnlyPlan.busProxy.policy.start_services == [
+    {
+      kind = "exact";
+      base = "org.freedesktop.portal.Desktop";
+    }
+  ];
+assert lib.all
+  (
+    member:
+    lib.elem (portalRule "org.freedesktop.portal.Settings" member) portalOnlyPlan.busProxy.policy.calls
+  )
+  [
+    "Read"
+    "ReadAll"
+  ];
+assert lib.elem (portalRule "org.freedesktop.DBus.Properties" "Get")
   portalOnlyPlan.busProxy.policy.calls;
-assert lib.elem
-  (portalRule "org.freedesktop.portal.Settings" "SettingChanged")
+assert lib.elem (portalRule "org.freedesktop.portal.Settings" "SettingChanged")
   portalOnlyPlan.busProxy.policy.broadcasts;
-assert !(lib.any (
-  rule: rule.interface == "org.freedesktop.portal.Settings"
-) fileChooserOnlyPlan.busProxy.policy.calls);
-assert lib.elem
-  (portalRule "org.freedesktop.DBus.Properties" "Get")
+assert
+  !(lib.any (
+    rule: rule.interface == "org.freedesktop.portal.Settings"
+  ) fileChooserOnlyPlan.busProxy.policy.calls);
+assert lib.elem (portalRule "org.freedesktop.DBus.Properties" "Get")
   fileChooserOnlyPlan.busProxy.policy.calls;
 assert fileChooserOnlyPlan.busProxy.policy.broadcasts == [ ];
-assert !(lib.any (
-  rule: rule.interface == "org.freedesktop.portal.Settings"
-) fileChooserOnlyPlan.busProxy.policy.calls);
+assert
+  !(lib.any (
+    rule: rule.interface == "org.freedesktop.portal.Settings"
+  ) fileChooserOnlyPlan.busProxy.policy.calls);
 assert noPortalCapabilitiesPlan.busProxy == null;
 assert deniedPortalDefaultsRejected;
 assert configuredData.desktop.appPolicy.active.firefox.app.permissions.fileChooser == "desktop";
 assert !(configuredData.desktop.appPolicy.active.steam."steam-run".permissions ? fileChooser);
-assert !(builtins.hasAttr "managed-app-filechooser-steam-steam-run" configuredData.desktop.fileChooser.managedEntries);
-assert steamRunChooserWithDisplay.desktop.appPolicy.active.steam."steam-run".permissions.display == "x11";
-assert steamRunChooserWithDisplay.desktop.appPolicy.active.steam."steam-run".permissions.fileChooser == "desktop";
-assert builtins.hasAttr "managed-app-filechooser-steam-steam-run" steamRunChooserWithDisplay.desktop.fileChooser.managedEntries;
+assert
+  !(builtins.hasAttr "managed-app-filechooser-steam-steam-run" configuredData.desktop.fileChooser.managedEntries);
+assert
+  steamRunChooserWithDisplay.desktop.appPolicy.active.steam."steam-run".permissions.display == "x11";
+assert
+  steamRunChooserWithDisplay.desktop.appPolicy.active.steam."steam-run".permissions.fileChooser
+  == "desktop";
+assert builtins.hasAttr "managed-app-filechooser-steam-steam-run"
+  steamRunChooserWithDisplay.desktop.fileChooser.managedEntries;
 assert !(configuredData.desktop.appPolicy.active.chatgpt.shell.permissions ? fileChooser);
 assert configuredData.desktop.fileChooser.managedBackend == "yazi";
 assert configuredData.desktop.fileChooser.managedConfig != null;
-assert configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app".appId
+assert
+  configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app".appId
   == "firefox";
-assert configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app".entry
+assert
+  configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app".entry
   == "app";
-assert !(configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app" ? launcher);
+assert
+  !(
+    configuredData.desktop.fileChooser.managedEntries."managed-app-filechooser-firefox-app" ? launcher
+  );
 assert lib.any (
   mount: mount.kind == "executable" && mount.target == "/run/app-bin/yazi"
 ) configuredFirefoxPlan.mounts;
-assert lib.any (mount: mount.kind == "link" && mount.target == "/run/yazi") configuredFirefoxPlan.mounts;
-assert !(lib.any (mount: lib.hasPrefix "/run/filechooser-" mount.target) configuredFirefoxPlan.mounts);
-assert lib.all (
-  entry: lib.any (mount: mount.target == "/run/app-bin/yazi") entry.run.mounts
-) (builtins.attrValues configuredData.desktop.apps.chatgpt.package.passthru.plans);
+assert lib.any (
+  mount: mount.kind == "link" && mount.target == "/run/yazi"
+) configuredFirefoxPlan.mounts;
+assert
+  !(lib.any (mount: lib.hasPrefix "/run/filechooser-" mount.target) configuredFirefoxPlan.mounts);
+assert lib.all (entry: lib.any (mount: mount.target == "/run/app-bin/yazi") entry.run.mounts) (
+  builtins.attrValues configuredData.desktop.apps.chatgpt.package.passthru.plans
+);
 assert unknownFileManagerRejected;
 assert unknownFileChooserRejected;
 assert !(configuredFirefoxPlan ? fileManager);
@@ -713,7 +787,8 @@ assert lib.any (
   && rule.path.kind == "namespace"
   && rule.path.value == "/org/freedesktop/portal/desktop/request"
 ) configuredFirefoxPlan.busProxy.policy.calls;
-assert !(lib.any (rule: rule.member == "OpenDirectory") configuredFirefoxPlan.busProxy.policy.calls);
+assert
+  !(lib.any (rule: rule.member == "OpenDirectory") configuredFirefoxPlan.busProxy.policy.calls);
 assert lib.any (
   rule:
   rule.sender == {
@@ -738,12 +813,14 @@ assert lib.any (
 assert lib.any (
   rule: rule.interface == "org.freedesktop.portal.OpenURI" && rule.member == "OpenURI"
 ) configuredFirefoxPlan.busProxy.policy.calls;
-assert !(lib.any (
-  rule: rule.interface == "org.freedesktop.portal.OpenURI" && rule.member == "OpenFile"
-) configuredFirefoxPlan.busProxy.policy.calls);
-assert !(lib.any (
-  mount: mount.kind == "executable" && mount.target == "/run/app-bin/yazi-default-open"
-) disabledFileManagerPackage.passthru.plans.app.run.mounts);
+assert
+  !(lib.any (
+    rule: rule.interface == "org.freedesktop.portal.OpenURI" && rule.member == "OpenFile"
+  ) configuredFirefoxPlan.busProxy.policy.calls);
+assert
+  !(lib.any (
+    mount: mount.kind == "executable" && mount.target == "/run/app-bin/yazi-default-open"
+  ) disabledFileManagerPackage.passthru.plans.app.run.mounts);
 assert customNoMetadataPlan.environment.GIO_USE_PORTALS == "1";
 assert lib.any (
   rule: rule.interface == "org.freedesktop.portal.OpenURI" && rule.member == "OpenFile"
@@ -759,14 +836,12 @@ assert
   configuredChatGPTFileManagerPlans.shell.bootstrap.roots
   == configuredData.desktop.apps.chatgpt.package.passthru.plans.shell.bootstrap.roots;
 assert disabledFileManagerPackage.passthru.fileManagerPlans == { };
-assert
-  lib.any (
-    mount: mount.target == "/run/app-bin/yazi"
-  ) disabledFileManagerPackage.passthru.plans.app.run.mounts;
-assert
-  lib.any (
-    mount: mount.target == "/run/yazi"
-  ) disabledFileManagerPackage.passthru.plans.app.run.mounts;
+assert lib.any (
+  mount: mount.target == "/run/app-bin/yazi"
+) disabledFileManagerPackage.passthru.plans.app.run.mounts;
+assert lib.any (
+  mount: mount.target == "/run/yazi"
+) disabledFileManagerPackage.passthru.plans.app.run.mounts;
 assert builtins.hasAttr "/data/downloads/firefox" configuredData.desktop.storage.paths;
 assert
   (lib.findFirst (
@@ -789,18 +864,29 @@ assert lib.any (
     kind = "namespace";
     base = "org.mozilla.firefox";
   }
-  && rule.path == {
-    kind = "exact";
-    value = "/org/mozilla/firefox/Remote";
-  }
+  &&
+    rule.path == {
+      kind = "exact";
+      value = "/org/mozilla/firefox/Remote";
+    }
   && rule.interface == "org.mozilla.firefox"
   && rule.member == "OpenURL"
 ) configuredFirefoxPlan.busProxy.policy.calls;
-assert configuredFirefoxPlan.busProxy.policy.start_services == [
-  { kind = "exact"; base = "org.mozilla.firefox"; }
-  { kind = "namespace"; base = "org.mozilla.firefox"; }
-  { kind = "exact"; base = "org.freedesktop.portal.Desktop"; }
-];
+assert
+  configuredFirefoxPlan.busProxy.policy.start_services == [
+    {
+      kind = "exact";
+      base = "org.mozilla.firefox";
+    }
+    {
+      kind = "namespace";
+      base = "org.mozilla.firefox";
+    }
+    {
+      kind = "exact";
+      base = "org.freedesktop.portal.Desktop";
+    }
+  ];
 assert lib.any (
   rule:
   rule.name == {
@@ -855,13 +941,29 @@ assert
       base = "org.mozilla.firefox";
     }
   ];
-assert configuredFirefoxDeveloperPlan.busProxy.policy.start_services == [
-  { kind = "exact"; base = "org.mozilla.firefox_dev"; }
-  { kind = "namespace"; base = "org.mozilla.firefox_dev"; }
-  { kind = "exact"; base = "org.mozilla.firefox"; }
-  { kind = "namespace"; base = "org.mozilla.firefox"; }
-  { kind = "exact"; base = "org.freedesktop.portal.Desktop"; }
-];
+assert
+  configuredFirefoxDeveloperPlan.busProxy.policy.start_services == [
+    {
+      kind = "exact";
+      base = "org.mozilla.firefox_dev";
+    }
+    {
+      kind = "namespace";
+      base = "org.mozilla.firefox_dev";
+    }
+    {
+      kind = "exact";
+      base = "org.mozilla.firefox";
+    }
+    {
+      kind = "namespace";
+      base = "org.mozilla.firefox";
+    }
+    {
+      kind = "exact";
+      base = "org.freedesktop.portal.Desktop";
+    }
+  ];
 assert lib.all
   (
     name:
@@ -871,15 +973,19 @@ assert lib.all
         kind = "namespace";
         base = name;
       }
-      && rule.path == {
-        kind = "exact";
-        value = "/org/mozilla/firefox/Remote";
-      }
+      &&
+        rule.path == {
+          kind = "exact";
+          value = "/org/mozilla/firefox/Remote";
+        }
       && rule.interface == "org.mozilla.firefox"
       && rule.member == "OpenURL"
     ) configuredFirefoxDeveloperPlan.busProxy.policy.calls
   )
-  [ "org.mozilla.firefox_dev" "org.mozilla.firefox" ];
+  [
+    "org.mozilla.firefox_dev"
+    "org.mozilla.firefox"
+  ];
 assert lib.all
   (
     name:
@@ -1079,7 +1185,8 @@ assert onlyofficeHybridPackage.passthru.qtMajor == 5;
 assert hasPkg pkgs.fcitx5-gtk (onlyofficeHybridPackage.passthru.fhsBase.pkgsList pkgs);
 assert hasPkg pkgs.ibus (onlyofficeHybridPackage.passthru.fhsBase.pkgsList pkgs);
 assert !(hasPkg pkgs.libsForQt5.fcitx5-qt (onlyofficeHybridPackage.passthru.fhsBase.pkgsList pkgs));
-assert !(hasPkg pkgs.qt6Packages.fcitx5-qt (onlyofficeHybridPackage.passthru.fhsBase.pkgsList pkgs));
+assert
+  !(hasPkg pkgs.qt6Packages.fcitx5-qt (onlyofficeHybridPackage.passthru.fhsBase.pkgsList pkgs));
 assert onlyofficeHybrid.environment.QT_IM_MODULE == "ibus";
 assert onlyofficeHybrid.environment.GTK_IM_MODULE == "fcitx";
 assert onlyofficeHybrid.environment.XMODIFIERS == "@im=fcitx";

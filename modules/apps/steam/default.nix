@@ -10,22 +10,46 @@
     (import ../lib/mk-app-module.nix {
       name = "steam";
       description = "Steam 游戏分发平台与 Proton 兼容运行环境（Bubblewrap 沙箱与 FHS 隔离）";
-      package = args:
+      package =
+        args:
         let
           settings = args.settings // {
             entries = args.settings.entries // {
-              app = (args.settings.entries.app or { }) // { enable = config.desktop.apps.steam.enable; };
+              app = (args.settings.entries.app or { }) // {
+                enable = config.desktop.apps.steam.enable;
+              };
+              steam-run = (args.settings.entries.steam-run or { }) // {
+                enable =
+                  (args.settings.entries.steam-run.enable or false) || config.desktop.apps."steam-shell".enable;
+              };
             };
           };
-        in import ./package.nix (args // {
-          inherit settings;
-          inherit (config.desktop.apps.steam) extraCompatPackages;
-        });
-      aliases = [ "steam-run" ];
-      aliasPackages.steam-run = { pkgs, package, ... }:
+        in
+        import ./package.nix (
+          args
+          // {
+            inherit settings;
+            inherit (config.desktop.apps.steam) extraCompatPackages;
+          }
+        );
+      aliases = [
+        "steam-run"
+        "steam-shell"
+      ];
+      policyAliasTargets = {
+        steam-shell = "steam-run";
+      };
+      removedOptions = [ "extraGameDirs" ];
+      aliasPackages.steam-run =
+        { pkgs, package, ... }:
         pkgs.runCommand "steam-run-entry" { } ''
           mkdir -p "$out/bin"
           ln -s "${package}/bin/steam-run" "$out/bin/steam-run"
+        '';
+      aliasPackages.steam-shell =
+        { pkgs, package, ... }:
+        pkgs.writeShellScriptBin "steam-shell" ''
+          exec "${package}/bin/steam-run" bash "$@"
         '';
       extraOptions = {
         extraCompatPackages = lib.mkOption {

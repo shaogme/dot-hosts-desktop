@@ -5,6 +5,7 @@
       name = "chatgpt";
       description = "ChatGPT Desktop";
       package = ./package.nix;
+      removedOptions = [ "workspaceDirs" ];
     })
   ];
 }

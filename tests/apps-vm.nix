@@ -69,15 +69,22 @@ let
             test "''${GTK_IM_MODULE-}" = fcitx
             test -f "$GTK_IM_MODULE_FILE"
             grep -F 'im-fcitx5.so' "$GTK_IM_MODULE_FILE"
-            ${if id == "onlyoffice" then ''
-              test "$QT_PLUGIN_PATH" = "/usr/${pkgs.qt5.qtbase.qtPluginPrefix}"
-              test -f "$QT_PLUGIN_PATH/platforminputcontexts/libfcitx5platforminputcontextplugin.so"
-            '' else if id == "peazip" then ''
-              test "$QT_PLUGIN_PATH" = "/usr/${pkgs.qt6.qtbase.qtPluginPrefix}"
-              test -f "$QT_PLUGIN_PATH/platforminputcontexts/libfcitx5platforminputcontextplugin.so"
-            '' else ''
-              test -z "''${QT_PLUGIN_PATH-}"
-            ''}
+            ${
+              if id == "onlyoffice" then
+                ''
+                  test "$QT_PLUGIN_PATH" = "/usr/${pkgs.qt5.qtbase.qtPluginPrefix}"
+                  test -f "$QT_PLUGIN_PATH/platforminputcontexts/libfcitx5platforminputcontextplugin.so"
+                ''
+              else if id == "peazip" then
+                ''
+                  test "$QT_PLUGIN_PATH" = "/usr/${pkgs.qt6.qtbase.qtPluginPrefix}"
+                  test -f "$QT_PLUGIN_PATH/platforminputcontexts/libfcitx5platforminputcontextplugin.so"
+                ''
+              else
+                ''
+                  test -z "''${QT_PLUGIN_PATH-}"
+                ''
+            }
             printf '%s\n' '${id}: fcitx runtime paths are correct'
             exit 0
           fi
@@ -539,7 +546,10 @@ let
       };
       launcher = fileChooserLauncher;
       terminalExecutable = "${chooserTerminalProbe}/bin/terminal";
-      rootPaths = [ chooserTerminalProbe rioProbeConfig ];
+      rootPaths = [
+        chooserTerminalProbe
+        rioProbeConfig
+      ];
       configMounts = [
         {
           source = rioProbeConfig;
@@ -550,7 +560,10 @@ let
     fileManagers.probe = {
       command = [ "${chooserYaziProbe}/bin/yazi" ];
       executableName = "yazi";
-      runtimePackages = [ pkgs.coreutils pkgs.yazi ];
+      runtimePackages = [
+        pkgs.coreutils
+        pkgs.yazi
+      ];
       configMountsFor = _: [
         {
           source = yaziProbeConfig;
@@ -564,9 +577,9 @@ let
     };
   };
   fileChooserProbe = probe "clash-verge" fileChooserProbeSettings fileChooserProbeBackend;
-  fileChooserNoLogProbe = probe "clash-verge"
-    (lib.recursiveUpdate fileChooserProbeSettings { app.logging.enable = false; })
-    fileChooserProbeBackend;
+  fileChooserNoLogProbe = probe "clash-verge" (lib.recursiveUpdate fileChooserProbeSettings {
+    app.logging.enable = false;
+  }) fileChooserProbeBackend;
   fileChooserNamespaceProbeSettings = {
     app.fileManager = null;
     app.fileChooser = "desktop";
@@ -599,74 +612,87 @@ let
     version = "0.1.0";
     src = ../rust;
     cargoLock.lockFile = ../rust/Cargo.lock;
-    cargoBuildFlags = [ "-p" "managed-filechooser" "--bin" "managed-filechooser-dispatcher" ];
+    cargoBuildFlags = [
+      "-p"
+      "managed-filechooser"
+      "--bin"
+      "managed-filechooser-dispatcher"
+    ];
     doCheck = false;
     installPhase = ''
       install -Dm755 target/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/release/managed-filechooser-dispatcher "$out/bin/managed-filechooser"
     '';
   };
-  fileChooserDispatcherConfig = pkgs.writeText "apps-vm-managed-filechooser.json" (builtins.toJSON {
-    version = 4;
-    resultPathNamespace = "caller-sandbox";
-    fallbackCommand = [ "${fallbackChooser}/bin/filechooser-fallback-probe" "--configured-option" "option-value" ];
-    capabilities = {
-      multiple = true;
-      directory = true;
-      save = true;
-      initialDirectory = true;
-    };
-    registry = {
-      "managed-app-filechooser-clash-verge-app" = {
-        appId = "clash-verge";
-        entry = "app";
-        domain = "clash-verge";
-        home = "/home/app";
-        grants = [
-          {
-            internal = "/grants/input";
-            base = "HOME";
-            path = "Chooser input.txt";
-            mode = "ro";
-            kind = "file";
-          }
-        ];
+  fileChooserDispatcherConfig = pkgs.writeText "apps-vm-managed-filechooser.json" (
+    builtins.toJSON {
+      version = 4;
+      resultPathNamespace = "caller-sandbox";
+      fallbackCommand = [
+        "${fallbackChooser}/bin/filechooser-fallback-probe"
+        "--configured-option"
+        "option-value"
+      ];
+      capabilities = {
+        multiple = true;
+        directory = true;
+        save = true;
+        initialDirectory = true;
       };
-      "managed-app-filechooser-peazip-app" = {
-        appId = "peazip";
-        entry = "app";
-        domain = "peazip";
-        home = "/home/app";
-        grants = [
-          {
-            internal = "/grants/coding";
-            base = "/data";
-            path = "coding";
-            mode = "rw";
-            kind = "directory";
-          }
-          {
-            internal = "/home/app/Chooser target";
-            base = "HOME";
-            path = "Chooser target";
-            mode = "rw";
-            kind = "directory";
-          }
-        ];
+      registry = {
+        "managed-app-filechooser-clash-verge-app" = {
+          appId = "clash-verge";
+          entry = "app";
+          domain = "clash-verge";
+          home = "/home/app";
+          grants = [
+            {
+              internal = "/grants/input";
+              base = "HOME";
+              path = "Chooser input.txt";
+              mode = "ro";
+              kind = "file";
+            }
+          ];
+        };
+        "managed-app-filechooser-peazip-app" = {
+          appId = "peazip";
+          entry = "app";
+          domain = "peazip";
+          home = "/home/app";
+          grants = [
+            {
+              internal = "/grants/coding";
+              base = "/data";
+              path = "coding";
+              mode = "rw";
+              kind = "directory";
+            }
+            {
+              internal = "/home/app/Chooser target";
+              base = "HOME";
+              path = "Chooser target";
+              mode = "rw";
+              kind = "directory";
+            }
+          ];
+        };
       };
-    };
-  });
-  fileChooserCapabilityConfig = pkgs.writeText "apps-vm-managed-filechooser-capabilities.json" (builtins.toJSON {
-    version = 4;
-    resultPathNamespace = "caller-sandbox";
-    fallbackCommand = null;
-    capabilities = {
-      multiple = false;
-      directory = false;
-      save = false;
-      initialDirectory = false;
-    };
-    registry = { };
-  });
+    }
+  );
+  fileChooserCapabilityConfig = pkgs.writeText "apps-vm-managed-filechooser-capabilities.json" (
+    builtins.toJSON {
+      version = 4;
+      resultPathNamespace = "caller-sandbox";
+      fallbackCommand = null;
+      capabilities = {
+        multiple = false;
+        directory = false;
+        save = false;
+        initialDirectory = false;
+      };
+      registry = { };
+    }
+  );
   fileChooserDispatcher = pkgs.writeShellScriptBin "apps-vm-managed-filechooser" ''
     exec ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- "$@"
   '';
@@ -812,620 +838,621 @@ let
         };
       };
   check = pkgs.writeShellScript "test-managed-apps" ''
-        set -eux
-        grep -F '/bin/app-launcher' "$(readlink -f ${v}/bin/v2rayn)"
-        cd "$HOME"
-        mkdir -p "$HOME/.config"
-        mkdir -p 'File manager input'
-        echo fixture >'File manager input/document.txt'
-        export DISPLAY=:88 XAUTHORITY=$XDG_RUNTIME_DIR/auth WAYLAND_DISPLAY=wayland-0
-        export SSH_AUTH_SOCK=/secret HTTP_PROXY=http://127.0.0.1:1
-        xauth add :88 . "$(od -An -N16 -tx1 /dev/urandom|tr -d ' \n')"
-        Xvfb :88 -auth "$XAUTHORITY" -screen 0 1280x900x24 >x.log 2>&1 &
-        printf '%s\n' 'xwayland enable' 'input * {' '  xkb_layout us' '}' >sway.conf
-        rm -f "$XDG_RUNTIME_DIR/wayland-0" "$XDG_RUNTIME_DIR/wayland-0.lock"
-        SWAY_RUNTIME_DIR="$XDG_RUNTIME_DIR" WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 \
-          WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway --unsupported-gpu -c sway.conf >sway.log 2>&1 &
-        for i in {1..100}; do
-          if find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print -quit | grep -q . && test -S /tmp/.X11-unix/X88; then break; fi
-          sleep .2
-        done
-        wayland_socket="$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print -quit)"
-        test -n "$wayland_socket" || { cat sway.log; ps -u "$(id -u)" -o pid,args; exit 1; }
-        export WAYLAND_DISPLAY="''${wayland_socket##*/}"
-        ${wechatWayland}/bin/wechat wayland
-        ${qqWaylandX11}/bin/qq wayland-x11
-        ${loggingDisabledProbe}/bin/clash-verge log-probe >log-disabled.stdout 2>log-disabled.stderr
-        grep -Fx 'managed-app stdout probe' log-disabled.stdout
-        grep -Fx 'managed-app stderr probe' log-disabled.stderr
-        test ! -e "$HOME/.local/state/managed-apps/clash-verge/app.log"
-        ${v}/bin/v2rayn log-probe >log-probe.stdout 2>log-probe.stderr
-        grep -Fx 'managed-app stdout probe' log-probe.stdout
-        grep -Fx 'managed-app stderr probe' log-probe.stderr
-        for i in {1..50}; do
-          if test -f "$HOME/.local/state/managed-apps/v2rayn/app.log"; then break; fi
-          sleep .1
-        done
-        grep -F 'managed-app stdout probe' "$HOME/.local/state/managed-apps/v2rayn/app.log"
-        grep -F 'managed-app stderr probe' "$HOME/.local/state/managed-apps/v2rayn/app.log"
-        grep -F '"schemaVersion":1' "$HOME/.local/state/managed-apps/v2rayn/app.log"
-        grep -F '"component":"launcher"' "$HOME/.local/state/managed-apps/v2rayn/app.log"
-        grep -F '"message":"launcher startup"' "$HOME/.local/state/managed-apps/v2rayn/app.log"
-        test "$(stat -c '%a' "$HOME/.local/state/managed-apps/v2rayn/app.log")" = 600
-        ${textLoggingProbe}/bin/clash-verge log-probe >log-text.stdout 2>log-text.stderr
-        grep -F 'managed-app stdout probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"
-        grep -F 'component=launcher' "$HOME/.local/state/managed-apps/clash-verge/app.log"
-        grep -F 'message=building bubblewrap arguments' "$HOME/.local/state/managed-apps/clash-verge/app.log"
-        mkdir Downloads 下载 Work Output Overlap
-        mkdir -p "$XDG_RUNTIME_DIR/app-host-chooser" "$HOME/Exports" \
-          "$HOME/.sandboxes/telegram-desktop/Export source"
-        printf '%s\n' "$HOME/Downloads/marker" >"$XDG_RUNTIME_DIR/app-host-chooser/file"
-        printf '%s\n' "$HOME/Exports" >"$XDG_RUNTIME_DIR/app-host-chooser/directory"
-        printf '%s\n' yes >"$XDG_RUNTIME_DIR/app-host-chooser/confirm"
-        printf '%s\n' 'export fixture' > \
-          "$HOME/.sandboxes/telegram-desktop/Export source/Quarterly report.pdf"
-        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-        systemctl --user import-environment XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY XAUTHORITY
-        if ! script -q -e -c '${fileManagerProbe}/bin/clash-verge-file-manager "$HOME/File manager input/document.txt"' /dev/null >file-manager-launch.log 2>&1; then
-          cat file-manager-launch.log
-          exit 1
-        fi
-        grep -Fx 'tty-stdin' .sandboxes/clash-verge/file-manager-result
-        grep -Fx 'tty-stdout' .sandboxes/clash-verge/file-manager-result
-        grep -Fx 'tty-stderr' .sandboxes/clash-verge/file-manager-result
-        grep -Fx 'portal=no' .sandboxes/clash-verge/file-manager-result
-        grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
-        grep -F 'managed-app tty stdout probe' file-manager-launch.log
-        grep -F 'managed-app tty stderr probe' file-manager-launch.log
-        if grep -aF 'managed-app tty stdout probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
-        if grep -aF 'managed-app tty stderr probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
-        if ! script -q -e -c '${portalFileManagerProbe}/bin/clash-verge-file-manager "$HOME/File manager input/document.txt"' /dev/null >file-manager-portal-launch.log 2>&1; then
-          cat file-manager-portal-launch.log
-          exit 1
-        fi
-        grep -Fx 'portal=yes' .sandboxes/clash-verge/file-manager-result
-        grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
-        mkdir -p "$HOME/.sandboxes/clash-verge"
-        echo 'private app file' >"$HOME/.sandboxes/clash-verge/portal-source"
-        ln -s portal-source "$HOME/.sandboxes/clash-verge/portal-symlink"
-        echo 'chooser grant file' >"$HOME/Chooser input.txt"
-        mkdir "$HOME/.sandboxes/clash-verge/portal-directory"
-        mkdir -p "$HOME/.sandboxes/clash-verge/yazi-keys" "$HOME/.sandboxes/clash-verge/yazi-mouse"
-        printf '%s\n' 'first navigation item' >"$HOME/.sandboxes/clash-verge/yazi-keys/a-navigation.txt"
-        printf '%s\n' 'keyboard-target' >"$HOME/.sandboxes/clash-verge/yazi-keys/z-keyboard-target.txt"
-        printf '%s\n' 'mouse-target' >"$HOME/.sandboxes/clash-verge/yazi-mouse/mouse-target.txt"
-        terminal_report="$HOME/.sandboxes/clash-verge/apps-vm-terminal-report"
-        rm -f "$terminal_report"
-        ${portalSettingsProbe}/bin/clash-verge portal-settings
-        test -e portal.log.ready || { cat portal-mock.log; exit 1; }
-        fallback_log="$XDG_RUNTIME_DIR/filechooser-fallback.log"
-        FILECHOOSER_FALLBACK_LOG="$fallback_log" env -u TERMCMD \
-          ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
-          1 0 0 /home/app /tmp/unused-output 0 ordinary-probe
-        printf '%s\n' \
-          '--configured-option' \
-          'option-value' \
-          '1' '0' '0' '/home/app' '/tmp/unused-output' '0' 'ordinary-probe' \
-          >"$XDG_RUNTIME_DIR/filechooser-fallback-expected"
-        diff -u "$XDG_RUNTIME_DIR/filechooser-fallback-expected" "$fallback_log"
-        if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
-          2 0 0 /home/app /tmp/unused-output 0 ordinary-probe; then
-          exit 1
-        fi
-        if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
-          1 1 0 /home/app /tmp/unused-output 0 ordinary-probe; then
-          exit 1
-        fi
-        if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserCapabilityConfig} -- \
-          1 0 0 /home/app /tmp/unused-output 0 ordinary-probe; then
-          exit 1
-        fi
-        if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
-          0 0 0 /home/app /tmp/unused-output 0 managed-app-filechooser-unregistered; then
-          exit 1
-        fi
-        if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
-          0 0 0 /home/app /tmp/unused-output 0 managed-app-filechooser-clash-verge-app-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; then
-          exit 1
-        fi
-        ${vTray}/bin/v2rayn bus-activation-denied
-        ${portalApp}/bin/clash-verge portal-help >portal-help.log
-        grep -Fx 'Usage: xdg-open [--local-handler PATH] URI|FILE [URI|FILE ...]' portal-help.log
-        if ${portalApp}/bin/clash-verge portal-empty >portal-empty.log 2>&1; then exit 1; fi
-        grep -F 'xdg-open: expected at least one URI or file path' portal-empty.log
-        if ${portalApp}/bin/clash-verge portal-separator-empty >portal-separator-empty.log 2>&1; then exit 1; fi
-        grep -F 'xdg-open: expected at least one URI or file path' portal-separator-empty.log
-        : >"$HOME/.sandboxes/clash-verge/default-open.log"
-        ${localDefaultOpenProbe}/bin/clash-verge default-open-path </dev/null >default-open-path.log 2>&1
-        grep -Fx 'terminal-launch' "$HOME/.sandboxes/clash-verge/default-open.log"
-        grep -Fx 'terminal-arg=-e' "$HOME/.sandboxes/clash-verge/default-open.log"
-        grep -Fx 'terminal-arg=/home/app/portal-source' "$HOME/.sandboxes/clash-verge/default-open.log"
-        ${localDefaultOpenProbe}/bin/clash-verge default-open-directory </dev/null >default-open-directory.log 2>&1
-        grep -Fx 'terminal-arg=/home/app/portal-directory' "$HOME/.sandboxes/clash-verge/default-open.log"
-        ${localDefaultOpenProbe}/bin/clash-verge default-open-file-uri </dev/null >default-open-file-uri.log 2>&1
-        grep -Fx 'terminal-arg=/home/app/portal-source' "$HOME/.sandboxes/clash-verge/default-open.log"
-        ${localDefaultOpenProbe}/bin/clash-verge default-open-mixed </dev/null >default-open-mixed.log 2>&1
-        grep -Fx 'URI mailto:local-default-probe@example.invalid' portal.log
-        if grep -F 'FILE file:///run/user/1234/doc/xdg-open-test/received.txt' portal.log; then exit 1; fi
-        if ${localDefaultOpenProbe}/bin/clash-verge default-open-invalid </dev/null >default-open-invalid.log 2>&1; then exit 1; fi
-        mkfifo "$HOME/.sandboxes/clash-verge/portal-fifo"
-        if ${localDefaultOpenProbe}/bin/clash-verge default-open-fifo </dev/null >default-open-fifo.log 2>&1; then exit 1; fi
-        if ! script -q -e -c '${localDefaultOpenProbe}/bin/clash-verge default-open-tty' /dev/null >default-open-tty.log 2>&1; then
-          cat default-open-tty.log
-          exit 1
-        fi
-        grep -Fx 'tty-stdin' .sandboxes/clash-verge/file-manager-result
-        grep -Fx 'tty-stdout' .sandboxes/clash-verge/file-manager-result
-        grep -Fx 'tty-stderr' .sandboxes/clash-verge/file-manager-result
-        grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
-        ${portalApp}/bin/clash-verge portal-uri
-        grep -Fx 'URI mailto:portal-probe@example.invalid' portal.log
-        ${portalApp}/bin/clash-verge portal-file
-        grep -Fx 'FILE file:///run/user/1234/doc/xdg-open-test/received.txt' portal.log
-        test "$(cat "$HOME/.sandboxes/telegram-desktop/portal-received")" = 'private app file'
-        mkdir -p "$XDG_RUNTIME_DIR/doc/unselected"
-        printf '%s\n' 'unselected document' >"$XDG_RUNTIME_DIR/doc/unselected/secret.txt"
-        chmod 000 "$XDG_RUNTIME_DIR/doc/unselected"
-        if ! ${fileChooserProbe}/bin/clash-verge filechooser >filechooser.log 2>&1; then
-          cat filechooser.log
-          cat portal.log.filechooser || true
-          cat "$HOME/.local/state/managed-apps/clash-verge/app.log" || true
-          cat "$terminal_report" || true
-          exit 1
-        fi
-        grep -Fx 'Selected portal document: private app file' filechooser.log
-        if ! ${fileChooserNamespaceProbe}/bin/peazip filechooser-namespace-contract >filechooser-namespace.log 2>&1; then
-          cat filechooser-namespace.log
-          cat portal.log.filechooser || true
-          cat "$HOME/.local/state/managed-apps/peazip/app.log" || true
-          exit 1
-        fi
-        grep -Fx 'Managed FileChooser returned usable caller namespace paths' filechooser-namespace.log
-        grep -F '/bin/app-launcher-scope' ${fileChooserProbe}/bin/clash-verge
-        if grep -F '/bin/app-launcher-scope' ${portalApp}/bin/clash-verge; then exit 1; fi
-        test "$(cat "$HOME/Chooser target/saved.txt")" = 'saved through HOME target grant'
-        grep -F ' /run/app-bin/yazi ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
-        grep -Fx 'tools=1 config=1' "$HOME/.sandboxes/clash-verge/filechooser-runtime-report"
-        grep -F ' /run/app-bin/managed-filechooser-launcher ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
-        grep -F ' /run/app-bin/terminal ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
-        grep -F 'terminal app-id=termfilechooser title=termfilechooser config=1' "$terminal_report"
-        grep -F ' /run/app-filechooser ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
-        ${pkgs.python3}/bin/python3 - "$HOME/.sandboxes/clash-verge/filechooser-app-namespaces" \
-          "$HOME/.sandboxes/clash-verge/filechooser-rio-namespaces" \
-          "$HOME/.sandboxes/clash-verge/filechooser-yazi-namespaces" portal.log.filechooser <<'PY'
-import re
-import sys
-from pathlib import Path
-
-app_namespaces = Path(sys.argv[1]).read_text(encoding="utf-8").strip()
-yazi_namespaces = Path(sys.argv[3]).read_text(encoding="utf-8").splitlines()
-rio_namespaces = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
-assert yazi_namespaces and all(line == app_namespaces for line in yazi_namespaces), (
-    "Yazi and the requesting app used different namespaces"
-)
-assert rio_namespaces and all(line == app_namespaces for line in rio_namespaces), (
-    "Rio and the requesting app used different namespaces"
-)
-assert len(rio_namespaces) == len(yazi_namespaces), "each Rio chooser must launch one Yazi process"
-expected = {
-    "OpenFile single": 0,
-    "OpenFile multiple": 0,
-    "OpenFile directory": 0,
-    "SaveFile save": 0,
-    "OpenFile outside": 1,
-    "SaveFile readonly-save": 1,
-    "OpenFile symlink": 1,
-    "OpenFile replace-result": 1,
-    "OpenFile oversize-result": 1,
-    "OpenFile unsafe-result-mode": 1,
-    "OpenFile cancel": 1,
-    "OpenFile keys": 0,
-    "OpenFile mouse": 0,
-    "OpenFile resize": 0,
-    "OpenFile interrupt": 1,
-    "OpenFile yazi-cancel": 1,
-}
-sessions = set()
-lines = Path(sys.argv[4]).read_text(encoding="utf-8").splitlines()
-for prefix, status in expected.items():
-    pattern = re.compile(
-        rf"^{re.escape(prefix)} status={status} "
-        r"app=managed-app-filechooser-clash-verge-app-([0-9a-f]{32})$"
-    )
-    matches = [pattern.fullmatch(line) for line in lines]
-    if not any(matches):
-        raise AssertionError(f"missing session-bound chooser log: {prefix} status={status}")
-    sessions.update(match.group(1) for match in matches if match)
-assert len(sessions) == 1, f"one sandbox run used multiple session IDs: {sessions}"
-Path(sys.argv[1]).parent.joinpath("filechooser-primary-session").write_text(
-    next(iter(sessions)), encoding="utf-8"
-)
-PY
-        ${pkgs.python3}/bin/python3 - portal.log.filechooser <<'PY'
-import re
-import sys
-from pathlib import Path
-
-lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
-callers = [line for line in lines if line.startswith("CALLER ")]
-assert callers, "FileChooser Portal mock did not inspect any caller unit"
-for line in callers:
-    match = re.fullmatch(
-        r"CALLER pid=\d+ session_present=True "
-        r"unit=app-dotbase-(managed-app-filechooser-[A-Za-z0-9._-]+-[0-9a-f]{32})"
-        r"-u[0-9a-f]{16}\.scope desktop=(.+)",
-        line,
-    )
-    assert match, line
-    app_id, desktop_path = match.groups()
-    assert Path(desktop_path).name == f"{app_id}.desktop", line
-    assert "/applications/" in desktop_path, line
-PY
-        ${pkgs.python3}/bin/python3 - portal.log.filechooser <<'PY'
-import re
-import sys
-from pathlib import Path
-
-expected = {
-    "OpenFile coding-grant": 0,
-    "OpenFile coding-directory": 0,
-    "OpenFile home-target": 0,
-    "OpenFile coding-multiple": 0,
-    "SaveFile home-target-save": 0,
-}
-lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
-sessions = set()
-for prefix, status in expected.items():
-    pattern = re.compile(
-        rf"^{re.escape(prefix)} status={status} "
-        r"app=managed-app-filechooser-peazip-app-([0-9a-f]{32})$"
-    )
-    matches = [pattern.fullmatch(line) for line in lines]
-    if not any(matches):
-        raise AssertionError(f"missing caller namespace chooser log: {prefix}")
-    sessions.update(match.group(1) for match in matches if match)
-assert len(sessions) == 1, f"one PeaZip sandbox run used multiple session IDs: {sessions}"
-PY
-        grep -F 'ctty=ok session=' "$HOME/.sandboxes/clash-verge/filechooser-tty-report"
-        if grep -aF 'managed chooser tty-probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
-        grep -aF '"component":"launcher"' "$HOME/.local/state/managed-apps/clash-verge/app.log"
-        grep -F 'path=/home/app/filechooser-resize raw=1 restored=1 resized=1 interrupted=0' "$terminal_report" || {
-          cat "$terminal_report"
-          exit 1
-        }
-        grep -F 'path=/home/app/filechooser-interrupt raw=1 restored=1 resized=0 interrupted=1' "$terminal_report" || {
-          cat "$terminal_report"
-          exit 1
-        }
-        ${fileChooserProbe}/bin/clash-verge filechooser-concurrent
-        ${pkgs.python3}/bin/python3 - "$HOME/.sandboxes/clash-verge/filechooser-primary-session" portal.log.filechooser <<'PY'
-import re
-import sys
-from pathlib import Path
-
-primary_session = Path(sys.argv[1]).read_text(encoding="utf-8")
-lines = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
-pattern = re.compile(
-    r"^OpenFile concurrent-(?:one|two) status=0 "
-    r"app=managed-app-filechooser-clash-verge-app-([0-9a-f]{32})$"
-)
-sessions = [match.group(1) for line in lines if (match := pattern.fullmatch(line))]
-assert len(sessions) == 2 and len(set(sessions)) == 1, sessions
-assert sessions[0] != primary_session, "independent app launches reused a chooser session"
-PY
-        log_bytes_before="$(stat -c '%s' "$HOME/.local/state/managed-apps/clash-verge/app.log")"
-        ${fileChooserNoLogProbe}/bin/clash-verge filechooser-no-log
-        test "$(stat -c '%s' "$HOME/.local/state/managed-apps/clash-verge/app.log")" = "$log_bytes_before"
-        grep -F 'path=/home/app/yazi-keys raw=1 restored=1 resized=0 interrupted=0' "$terminal_report"
-        if ! ${fileChooserProbe}/bin/clash-verge filechooser-latency-under-cap; then
-          cat "$terminal_report"
-          exit 1
-        fi
-        grep -F 'latency=under-cap' "$terminal_report"
-        if grep -aF 'PTY_LATENCY_FLOOD' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
-        chmod 700 "$XDG_RUNTIME_DIR/doc/unselected"
-        ${portalApp}/bin/clash-verge portal-localhost
-        ${portalApp}/bin/clash-verge portal-directory
-        grep -Fx 'DIRECTORY' portal.log
-        if ${portalApp}/bin/clash-verge portal-stop >portal-stop.log 2>&1; then exit 1; fi
-        grep -Fx 'URI mailto:first-error-probe@example.invalid' portal.log
-        if grep -F 'URI mailto:should-not-open@example.invalid' portal.log; then exit 1; fi
-        ${trayProbePython}/bin/python3 \
-          ${./status-notifier-watcher.py} >watcher.log 2>&1 &
-        watcher_pid=$!
-        trap 'kill "$watcher_pid" 2>/dev/null || true; wait "$watcher_pid" 2>/dev/null || true' EXIT
-        for i in {1..100}; do
-          if test -e watcher.ready; then break; fi
-          sleep .1
-        done
-        test -e watcher.ready || { cat watcher.log; exit 1; }
-        systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
-        systemctl --user start wine-sni-bridge.service
-        systemctl --user is-active wine-sni-bridge.service
-        for i in {1..50}; do
-          if journalctl --user -u wine-sni-bridge.service --no-pager | grep -q 'watcher_ready'; then break; fi
-          sleep .1
-        done
-        journalctl --user -u wine-sni-bridge.service --no-pager | grep 'watcher_ready'
-        ${wineTrayProbePython}/bin/python3 ${./status-notifier-xembed-probe.py}
-        for i in {1..50}; do
-          if test -f watcher.registered && grep -Eq '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered; then break; fi
-          sleep .1
-        done
-        grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
-        systemctl --user stop wine-sni-bridge.service
-        ${pkgs.bash}/bin/bash -x ${vTray}/bin/v2rayn tray
-        for i in {1..50}; do
-          if test -e watcher.registered; then break; fi
-          sleep .1
-        done
-        grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
-        kill "$watcher_pid"
-        wait "$watcher_pid" || true
-        trap - EXIT
-        ${archive}/bin/peazip archive
-        grep compressed Output/sample
-        ${onlyofficeFcitx}/bin/onlyoffice fcitx-runtime
-        ${peazipFcitx}/bin/peazip fcitx-runtime
-        ${vscodeFcitx}/bin/vscode fcitx-runtime
-        ${office}/bin/onlyoffice office
-        grep saved Work/document
-        for ns in user mnt pid ipc uts net; do readlink /proc/self/ns/$ns; done > host-ns
-        printf '%s\n' '[{"id":7,"app_id":"clash-verge","is_focused":false,"focus_timestamp":{"secs":2,"nanos":3}},{"id":8,"app_id":"clash-verge-rev","is_focused":false,"focus_timestamp":{"secs":4,"nanos":1}}]' >/tmp/niri-windows.json
-        : >/tmp/niri-focus.log
-        ${activation}/bin/clash-verge
-        test "$(cat /tmp/niri-focus.log)" = 8
-        ${activation}/bin/clash-verge repeat-open-argument preserved
-        test "$(cat /tmp/niri-focus.log)" = 8
-        test "$(cat .sandboxes/clash-verge/repeat-open-argument)" = preserved
-        echo fixture >Downloads/marker
-        touch 下载/marker
-        exec 9<Downloads/marker
-        for bin in ${v}/bin/v2rayn ${c}/bin/clash-verge; do
-          "$bin" first $(sed 's/:/%3A/g' host-ns)
-          "$bin" again
-          "$bin" forward >core.log 2>&1 &
-          pid=$!
-          ${pkgs.python3}/bin/python3 -c '
-    import socket, time
-    for _ in range(100):
-        try:
-            with socket.create_connection(("127.0.0.1", 18080), 0.1):
-                break
-        except OSError:
-            time.sleep(0.1)
-    else:
-        raise SystemExit("local proxy did not listen")
-    '
-          for attempt in {1..30}; do
-            if curl --silent --show-error --noproxy "" -x http://127.0.0.1:18080 --max-time 2 http://192.0.2.44:18081/subscription | grep -q fixture; then
-              break
-            fi
-            if [ "$attempt" = 30 ]; then cat core.log; exit 1; fi
-            sleep .2
-          done
-          if [ "$bin" = "${c}/bin/clash-verge" ]; then
-            echo 'forwarded import' >instance-import-source
-            rm -f .sandboxes/clash-verge/portal-received
-            "$bin" "$PWD/instance-import-source"
+            set -eux
+            grep -F '/bin/app-launcher' "$(readlink -f ${v}/bin/v2rayn)"
+            cd "$HOME"
+            mkdir -p "$HOME/.config"
+            mkdir -p 'File manager input'
+            echo fixture >'File manager input/document.txt'
+            export DISPLAY=:88 XAUTHORITY=$XDG_RUNTIME_DIR/auth WAYLAND_DISPLAY=wayland-0
+            export SSH_AUTH_SOCK=/secret HTTP_PROXY=http://127.0.0.1:1
+            xauth add :88 . "$(od -An -N16 -tx1 /dev/urandom|tr -d ' \n')"
+            Xvfb :88 -auth "$XAUTHORITY" -screen 0 1280x900x24 >x.log 2>&1 &
+            printf '%s\n' 'xwayland enable' 'input * {' '  xkb_layout us' '}' >sway.conf
+            rm -f "$XDG_RUNTIME_DIR/wayland-0" "$XDG_RUNTIME_DIR/wayland-0.lock"
+            SWAY_RUNTIME_DIR="$XDG_RUNTIME_DIR" WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 \
+              WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway --unsupported-gpu -c sway.conf >sway.log 2>&1 &
+            for i in {1..100}; do
+              if find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print -quit | grep -q . && test -S /tmp/.X11-unix/X88; then break; fi
+              sleep .2
+            done
+            wayland_socket="$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-*' -print -quit)"
+            test -n "$wayland_socket" || { cat sway.log; ps -u "$(id -u)" -o pid,args; exit 1; }
+            export WAYLAND_DISPLAY="''${wayland_socket##*/}"
+            ${wechatWayland}/bin/wechat wayland
+            ${qqWaylandX11}/bin/qq wayland-x11
+            ${loggingDisabledProbe}/bin/clash-verge log-probe >log-disabled.stdout 2>log-disabled.stderr
+            grep -Fx 'managed-app stdout probe' log-disabled.stdout
+            grep -Fx 'managed-app stderr probe' log-disabled.stderr
+            test ! -e "$HOME/.local/state/managed-apps/clash-verge/app.log"
+            ${v}/bin/v2rayn log-probe >log-probe.stdout 2>log-probe.stderr
+            grep -Fx 'managed-app stdout probe' log-probe.stdout
+            grep -Fx 'managed-app stderr probe' log-probe.stderr
             for i in {1..50}; do
-              if test "$(cat .sandboxes/clash-verge/portal-received 2>/dev/null || true)" = 'forwarded import'; then break; fi
+              if test -f "$HOME/.local/state/managed-apps/v2rayn/app.log"; then break; fi
               sleep .1
             done
-            test "$(cat .sandboxes/clash-verge/portal-received)" = 'forwarded import'
-          fi
-          kill "$pid"
-          wait "$pid" || true
-        done
-        reject() { if "$@"; then exit 1; fi; }
-        reject ${disk}/bin/vscode write
-        test ! -e /mnt/disk/dev/written
-        reject ${file}/bin/clash-verge read
-        test ! -e "单个 文件"
-        ln -s Downloads/marker "单个 文件"
-        reject ${file}/bin/clash-verge read
-        rm "单个 文件"
-        mkdir "单个 文件"
-        reject ${file}/bin/clash-verge read
-        rmdir "单个 文件"
-        echo fixture >"单个 文件"
-        WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ${file}/bin/clash-verge read "file://$HOME/单个%20文件"
-        reject ${file}/bin/clash-verge read "file://remote$HOME/单个%20文件"
-        ${file}/bin/clash-verge import "$HOME/Downloads/marker"
-        ${file}/bin/clash-verge --app-import
-        test "$(cat .sandboxes/clash-verge/portal-received)" = fixture
-        printf '%s\n' "$HOME/.sandboxes/telegram-desktop/Export source/Quarterly report.pdf" \
-          >"$XDG_RUNTIME_DIR/app-host-chooser/file"
-        ${downloads}/bin/telegram-desktop --app-export
-        test "$(cat "$HOME/Exports/Quarterly report.pdf")" = 'export fixture'
-        test "$(<"$XDG_RUNTIME_DIR/app-host-chooser/confirmed-destination")" = \
-          "$HOME/Exports/Quarterly report.pdf"
-        echo fixture >Overlap/first
-        ln Overlap/first Overlap/second
-        reject ${overlapping}/bin/clash-verge read 2>overlap.log
-        grep 'overlapping grants after resolution' overlap.log
-        mkdir "开发 工作"
-        ln -s "开发 工作" "开发 链接"
-        mkfifo "开发 工作/fifo"
-        reject ${editor}/bin/vscode write
-        rm "开发 工作/fifo"
-        ${editor}/bin/vscode write "$HOME/开发 工作"
-        test -f "开发 工作/written"
-        ${downloads}/bin/telegram-desktop downloads
-        test "$(cat /data/downloads/telegram-desktop/created-by-app)" = saved
-        test ! -e .sandboxes/steam-run/.steam
-        ${
-          (import ../modules/apps/steam/package.nix { inherit pkgs; })
-        }/bin/steam-run bash -ec 'test -s /usr/lib32/libc.so.6 && test -s /usr/lib64/libc.so.6 && test ! -d /grants && test ! -c /dev/dri/renderD128'
-        wine --version >wine.log 2>&1 || { cat wine.log; exit 1; }
-        test "$(readlink .sandboxes/wine/wineprefix/dosdevices/d:)" = /home/app/Downloads
-        test "$(readlink .sandboxes/wine/wineprefix/dosdevices/e:)" = /home/app/Games
-        test "$(readlink .sandboxes/wine/wineprefix/dosdevices/f:)" = /home/app/Wines
-        test "$(readlink .sandboxes/wine/wineprefix/dosdevices/z:)" = /
-        test ! -e .sandboxes/wine/.sandboxes
-        for i in 1 2; do
-          v2rayn >v.log 2>&1 &
-          vp=$!
-          clash-verge >c.log 2>&1 &
-          cp=$!
-          for j in {1..90}; do
-            if xwininfo -root -tree | grep -q v2rayN && grep -q '新窗口创建成功' c.log; then break; fi
-            sleep 1
+            grep -F 'managed-app stdout probe' "$HOME/.local/state/managed-apps/v2rayn/app.log"
+            grep -F 'managed-app stderr probe' "$HOME/.local/state/managed-apps/v2rayn/app.log"
+            grep -F '"schemaVersion":1' "$HOME/.local/state/managed-apps/v2rayn/app.log"
+            grep -F '"component":"launcher"' "$HOME/.local/state/managed-apps/v2rayn/app.log"
+            grep -F '"message":"launcher startup"' "$HOME/.local/state/managed-apps/v2rayn/app.log"
+            test "$(stat -c '%a' "$HOME/.local/state/managed-apps/v2rayn/app.log")" = 600
+            ${textLoggingProbe}/bin/clash-verge log-probe >log-text.stdout 2>log-text.stderr
+            grep -F 'managed-app stdout probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"
+            grep -F 'component=launcher' "$HOME/.local/state/managed-apps/clash-verge/app.log"
+            grep -F 'message=building bubblewrap arguments' "$HOME/.local/state/managed-apps/clash-verge/app.log"
+            mkdir Downloads 下载 Work Output Overlap
+            mkdir -p "$XDG_RUNTIME_DIR/app-host-chooser" "$HOME/Exports" \
+              "$HOME/.sandboxes/telegram-desktop/Export source"
+            printf '%s\n' "$HOME/Downloads/marker" >"$XDG_RUNTIME_DIR/app-host-chooser/file"
+            printf '%s\n' "$HOME/Exports" >"$XDG_RUNTIME_DIR/app-host-chooser/directory"
+            printf '%s\n' yes >"$XDG_RUNTIME_DIR/app-host-chooser/confirm"
+            printf '%s\n' 'export fixture' > \
+              "$HOME/.sandboxes/telegram-desktop/Export source/Quarterly report.pdf"
+            export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+            systemctl --user import-environment XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY XAUTHORITY
+            if ! script -q -e -c '${fileManagerProbe}/bin/clash-verge-file-manager "$HOME/File manager input/document.txt"' /dev/null >file-manager-launch.log 2>&1; then
+              cat file-manager-launch.log
+              exit 1
+            fi
+            grep -Fx 'tty-stdin' .sandboxes/clash-verge/file-manager-result
+            grep -Fx 'tty-stdout' .sandboxes/clash-verge/file-manager-result
+            grep -Fx 'tty-stderr' .sandboxes/clash-verge/file-manager-result
+            grep -Fx 'portal=no' .sandboxes/clash-verge/file-manager-result
+            grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
+            grep -F 'managed-app tty stdout probe' file-manager-launch.log
+            grep -F 'managed-app tty stderr probe' file-manager-launch.log
+            if grep -aF 'managed-app tty stdout probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
+            if grep -aF 'managed-app tty stderr probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
+            if ! script -q -e -c '${portalFileManagerProbe}/bin/clash-verge-file-manager "$HOME/File manager input/document.txt"' /dev/null >file-manager-portal-launch.log 2>&1; then
+              cat file-manager-portal-launch.log
+              exit 1
+            fi
+            grep -Fx 'portal=yes' .sandboxes/clash-verge/file-manager-result
+            grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
+            mkdir -p "$HOME/.sandboxes/clash-verge"
+            echo 'private app file' >"$HOME/.sandboxes/clash-verge/portal-source"
+            ln -s portal-source "$HOME/.sandboxes/clash-verge/portal-symlink"
+            echo 'chooser grant file' >"$HOME/Chooser input.txt"
+            mkdir "$HOME/.sandboxes/clash-verge/portal-directory"
+            mkdir -p "$HOME/.sandboxes/clash-verge/yazi-keys" "$HOME/.sandboxes/clash-verge/yazi-mouse"
+            printf '%s\n' 'first navigation item' >"$HOME/.sandboxes/clash-verge/yazi-keys/a-navigation.txt"
+            printf '%s\n' 'keyboard-target' >"$HOME/.sandboxes/clash-verge/yazi-keys/z-keyboard-target.txt"
+            printf '%s\n' 'mouse-target' >"$HOME/.sandboxes/clash-verge/yazi-mouse/mouse-target.txt"
+            terminal_report="$HOME/.sandboxes/clash-verge/apps-vm-terminal-report"
+            rm -f "$terminal_report"
+            ${portalSettingsProbe}/bin/clash-verge portal-settings
+            test -e portal.log.ready || { cat portal-mock.log; exit 1; }
+            fallback_log="$XDG_RUNTIME_DIR/filechooser-fallback.log"
+            FILECHOOSER_FALLBACK_LOG="$fallback_log" env -u TERMCMD \
+              ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
+              1 0 0 /home/app /tmp/unused-output 0 ordinary-probe
+            printf '%s\n' \
+              '--configured-option' \
+              'option-value' \
+              '1' '0' '0' '/home/app' '/tmp/unused-output' '0' 'ordinary-probe' \
+              >"$XDG_RUNTIME_DIR/filechooser-fallback-expected"
+            diff -u "$XDG_RUNTIME_DIR/filechooser-fallback-expected" "$fallback_log"
+            if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
+              2 0 0 /home/app /tmp/unused-output 0 ordinary-probe; then
+              exit 1
+            fi
+            if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
+              1 1 0 /home/app /tmp/unused-output 0 ordinary-probe; then
+              exit 1
+            fi
+            if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserCapabilityConfig} -- \
+              1 0 0 /home/app /tmp/unused-output 0 ordinary-probe; then
+              exit 1
+            fi
+            if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
+              0 0 0 /home/app /tmp/unused-output 0 managed-app-filechooser-unregistered; then
+              exit 1
+            fi
+            if ${managedChooserCli}/bin/managed-filechooser --config ${fileChooserDispatcherConfig} -- \
+              0 0 0 /home/app /tmp/unused-output 0 managed-app-filechooser-clash-verge-app-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; then
+              exit 1
+            fi
+            ${vTray}/bin/v2rayn bus-activation-denied
+            ${portalApp}/bin/clash-verge portal-help >portal-help.log
+            grep -Fx 'Usage: xdg-open [--local-handler PATH] URI|FILE [URI|FILE ...]' portal-help.log
+            if ${portalApp}/bin/clash-verge portal-empty >portal-empty.log 2>&1; then exit 1; fi
+            grep -F 'xdg-open: expected at least one URI or file path' portal-empty.log
+            if ${portalApp}/bin/clash-verge portal-separator-empty >portal-separator-empty.log 2>&1; then exit 1; fi
+            grep -F 'xdg-open: expected at least one URI or file path' portal-separator-empty.log
+            : >"$HOME/.sandboxes/clash-verge/default-open.log"
+            ${localDefaultOpenProbe}/bin/clash-verge default-open-path </dev/null >default-open-path.log 2>&1
+            grep -Fx 'terminal-launch' "$HOME/.sandboxes/clash-verge/default-open.log"
+            grep -Fx 'terminal-arg=-e' "$HOME/.sandboxes/clash-verge/default-open.log"
+            grep -Fx 'terminal-arg=/home/app/portal-source' "$HOME/.sandboxes/clash-verge/default-open.log"
+            ${localDefaultOpenProbe}/bin/clash-verge default-open-directory </dev/null >default-open-directory.log 2>&1
+            grep -Fx 'terminal-arg=/home/app/portal-directory' "$HOME/.sandboxes/clash-verge/default-open.log"
+            ${localDefaultOpenProbe}/bin/clash-verge default-open-file-uri </dev/null >default-open-file-uri.log 2>&1
+            grep -Fx 'terminal-arg=/home/app/portal-source' "$HOME/.sandboxes/clash-verge/default-open.log"
+            ${localDefaultOpenProbe}/bin/clash-verge default-open-mixed </dev/null >default-open-mixed.log 2>&1
+            grep -Fx 'URI mailto:local-default-probe@example.invalid' portal.log
+            if grep -F 'FILE file:///run/user/1234/doc/xdg-open-test/received.txt' portal.log; then exit 1; fi
+            if ${localDefaultOpenProbe}/bin/clash-verge default-open-invalid </dev/null >default-open-invalid.log 2>&1; then exit 1; fi
+            mkfifo "$HOME/.sandboxes/clash-verge/portal-fifo"
+            if ${localDefaultOpenProbe}/bin/clash-verge default-open-fifo </dev/null >default-open-fifo.log 2>&1; then exit 1; fi
+            if ! script -q -e -c '${localDefaultOpenProbe}/bin/clash-verge default-open-tty' /dev/null >default-open-tty.log 2>&1; then
+              cat default-open-tty.log
+              exit 1
+            fi
+            grep -Fx 'tty-stdin' .sandboxes/clash-verge/file-manager-result
+            grep -Fx 'tty-stdout' .sandboxes/clash-verge/file-manager-result
+            grep -Fx 'tty-stderr' .sandboxes/clash-verge/file-manager-result
+            grep -Fx 'arg=/grants/input' .sandboxes/clash-verge/file-manager-result
+            ${portalApp}/bin/clash-verge portal-uri
+            grep -Fx 'URI mailto:portal-probe@example.invalid' portal.log
+            ${portalApp}/bin/clash-verge portal-file
+            grep -Fx 'FILE file:///run/user/1234/doc/xdg-open-test/received.txt' portal.log
+            test "$(cat "$HOME/.sandboxes/telegram-desktop/portal-received")" = 'private app file'
+            mkdir -p "$XDG_RUNTIME_DIR/doc/unselected"
+            printf '%s\n' 'unselected document' >"$XDG_RUNTIME_DIR/doc/unselected/secret.txt"
+            chmod 000 "$XDG_RUNTIME_DIR/doc/unselected"
+            if ! ${fileChooserProbe}/bin/clash-verge filechooser >filechooser.log 2>&1; then
+              cat filechooser.log
+              cat portal.log.filechooser || true
+              cat "$HOME/.local/state/managed-apps/clash-verge/app.log" || true
+              cat "$terminal_report" || true
+              exit 1
+            fi
+            grep -Fx 'Selected portal document: private app file' filechooser.log
+            if ! ${fileChooserNamespaceProbe}/bin/peazip filechooser-namespace-contract >filechooser-namespace.log 2>&1; then
+              cat filechooser-namespace.log
+              cat portal.log.filechooser || true
+              cat "$HOME/.local/state/managed-apps/peazip/app.log" || true
+              exit 1
+            fi
+            grep -Fx 'Managed FileChooser returned usable caller namespace paths' filechooser-namespace.log
+            grep -F '/bin/app-launcher-scope' ${fileChooserProbe}/bin/clash-verge
+            if grep -F '/bin/app-launcher-scope' ${portalApp}/bin/clash-verge; then exit 1; fi
+            test "$(cat "$HOME/Chooser target/saved.txt")" = 'saved through HOME target grant'
+            grep -F ' /run/app-bin/yazi ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
+            grep -Fx 'tools=1 config=1' "$HOME/.sandboxes/clash-verge/filechooser-runtime-report"
+            grep -F ' /run/app-bin/managed-filechooser-launcher ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
+            grep -F ' /run/app-bin/terminal ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
+            grep -F 'terminal app-id=termfilechooser title=termfilechooser config=1' "$terminal_report"
+            grep -F ' /run/app-filechooser ' "$HOME/.sandboxes/clash-verge/filechooser-mountinfo"
+            ${pkgs.python3}/bin/python3 - "$HOME/.sandboxes/clash-verge/filechooser-app-namespaces" \
+              "$HOME/.sandboxes/clash-verge/filechooser-rio-namespaces" \
+              "$HOME/.sandboxes/clash-verge/filechooser-yazi-namespaces" portal.log.filechooser <<'PY'
+    import re
+    import sys
+    from pathlib import Path
+
+    app_namespaces = Path(sys.argv[1]).read_text(encoding="utf-8").strip()
+    yazi_namespaces = Path(sys.argv[3]).read_text(encoding="utf-8").splitlines()
+    rio_namespaces = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
+    assert yazi_namespaces and all(line == app_namespaces for line in yazi_namespaces), (
+        "Yazi and the requesting app used different namespaces"
+    )
+    assert rio_namespaces and all(line == app_namespaces for line in rio_namespaces), (
+        "Rio and the requesting app used different namespaces"
+    )
+    assert len(rio_namespaces) == len(yazi_namespaces), "each Rio chooser must launch one Yazi process"
+    expected = {
+        "OpenFile single": 0,
+        "OpenFile multiple": 0,
+        "OpenFile directory": 0,
+        "SaveFile save": 0,
+        "OpenFile outside": 1,
+        "SaveFile readonly-save": 1,
+        "OpenFile symlink": 1,
+        "OpenFile replace-result": 1,
+        "OpenFile oversize-result": 1,
+        "OpenFile unsafe-result-mode": 1,
+        "OpenFile cancel": 1,
+        "OpenFile keys": 0,
+        "OpenFile mouse": 0,
+        "OpenFile resize": 0,
+        "OpenFile interrupt": 1,
+        "OpenFile yazi-cancel": 1,
+    }
+    sessions = set()
+    lines = Path(sys.argv[4]).read_text(encoding="utf-8").splitlines()
+    for prefix, status in expected.items():
+        pattern = re.compile(
+            rf"^{re.escape(prefix)} status={status} "
+            r"app=managed-app-filechooser-clash-verge-app-([0-9a-f]{32})$"
+        )
+        matches = [pattern.fullmatch(line) for line in lines]
+        if not any(matches):
+            raise AssertionError(f"missing session-bound chooser log: {prefix} status={status}")
+        sessions.update(match.group(1) for match in matches if match)
+    assert len(sessions) == 1, f"one sandbox run used multiple session IDs: {sessions}"
+    Path(sys.argv[1]).parent.joinpath("filechooser-primary-session").write_text(
+        next(iter(sessions)), encoding="utf-8"
+    )
+    PY
+            ${pkgs.python3}/bin/python3 - portal.log.filechooser <<'PY'
+    import re
+    import sys
+    from pathlib import Path
+
+    lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+    callers = [line for line in lines if line.startswith("CALLER ")]
+    assert callers, "FileChooser Portal mock did not inspect any caller unit"
+    for line in callers:
+        match = re.fullmatch(
+            r"CALLER pid=\d+ session_present=True "
+            r"unit=app-dotbase-(managed-app-filechooser-[A-Za-z0-9._-]+-[0-9a-f]{32})"
+            r"-u[0-9a-f]{16}\.scope desktop=(.+)",
+            line,
+        )
+        assert match, line
+        app_id, desktop_path = match.groups()
+        assert Path(desktop_path).name == f"{app_id}.desktop", line
+        assert "/applications/" in desktop_path, line
+    PY
+            ${pkgs.python3}/bin/python3 - portal.log.filechooser <<'PY'
+    import re
+    import sys
+    from pathlib import Path
+
+    expected = {
+        "OpenFile coding-grant": 0,
+        "OpenFile coding-directory": 0,
+        "OpenFile home-target": 0,
+        "OpenFile coding-multiple": 0,
+        "SaveFile home-target-save": 0,
+    }
+    lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+    sessions = set()
+    for prefix, status in expected.items():
+        pattern = re.compile(
+            rf"^{re.escape(prefix)} status={status} "
+            r"app=managed-app-filechooser-peazip-app-([0-9a-f]{32})$"
+        )
+        matches = [pattern.fullmatch(line) for line in lines]
+        if not any(matches):
+            raise AssertionError(f"missing caller namespace chooser log: {prefix}")
+        sessions.update(match.group(1) for match in matches if match)
+    assert len(sessions) == 1, f"one PeaZip sandbox run used multiple session IDs: {sessions}"
+    PY
+            grep -F 'ctty=ok session=' "$HOME/.sandboxes/clash-verge/filechooser-tty-report"
+            if grep -aF 'managed chooser tty-probe' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
+            grep -aF '"component":"launcher"' "$HOME/.local/state/managed-apps/clash-verge/app.log"
+            grep -F 'path=/home/app/filechooser-resize raw=1 restored=1 resized=1 interrupted=0' "$terminal_report" || {
+              cat "$terminal_report"
+              exit 1
+            }
+            grep -F 'path=/home/app/filechooser-interrupt raw=1 restored=1 resized=0 interrupted=1' "$terminal_report" || {
+              cat "$terminal_report"
+              exit 1
+            }
+            ${fileChooserProbe}/bin/clash-verge filechooser-concurrent
+            ${pkgs.python3}/bin/python3 - "$HOME/.sandboxes/clash-verge/filechooser-primary-session" portal.log.filechooser <<'PY'
+    import re
+    import sys
+    from pathlib import Path
+
+    primary_session = Path(sys.argv[1]).read_text(encoding="utf-8")
+    lines = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
+    pattern = re.compile(
+        r"^OpenFile concurrent-(?:one|two) status=0 "
+        r"app=managed-app-filechooser-clash-verge-app-([0-9a-f]{32})$"
+    )
+    sessions = [match.group(1) for line in lines if (match := pattern.fullmatch(line))]
+    assert len(sessions) == 2 and len(set(sessions)) == 1, sessions
+    assert sessions[0] != primary_session, "independent app launches reused a chooser session"
+    PY
+            log_bytes_before="$(stat -c '%s' "$HOME/.local/state/managed-apps/clash-verge/app.log")"
+            ${fileChooserNoLogProbe}/bin/clash-verge filechooser-no-log
+            test "$(stat -c '%s' "$HOME/.local/state/managed-apps/clash-verge/app.log")" = "$log_bytes_before"
+            grep -F 'path=/home/app/yazi-keys raw=1 restored=1 resized=0 interrupted=0' "$terminal_report"
+            if ! ${fileChooserProbe}/bin/clash-verge filechooser-latency-under-cap; then
+              cat "$terminal_report"
+              exit 1
+            fi
+            grep -F 'latency=under-cap' "$terminal_report"
+            if grep -aF 'PTY_LATENCY_FLOOD' "$HOME/.local/state/managed-apps/clash-verge/app.log"; then exit 1; fi
+            chmod 700 "$XDG_RUNTIME_DIR/doc/unselected"
+            ${portalApp}/bin/clash-verge portal-localhost
+            ${portalApp}/bin/clash-verge portal-directory
+            grep -Fx 'DIRECTORY' portal.log
+            if ${portalApp}/bin/clash-verge portal-stop >portal-stop.log 2>&1; then exit 1; fi
+            grep -Fx 'URI mailto:first-error-probe@example.invalid' portal.log
+            if grep -F 'URI mailto:should-not-open@example.invalid' portal.log; then exit 1; fi
+            ${trayProbePython}/bin/python3 \
+              ${./status-notifier-watcher.py} >watcher.log 2>&1 &
+            watcher_pid=$!
+            trap 'kill "$watcher_pid" 2>/dev/null || true; wait "$watcher_pid" 2>/dev/null || true' EXIT
+            for i in {1..100}; do
+              if test -e watcher.ready; then break; fi
+              sleep .1
+            done
+            test -e watcher.ready || { cat watcher.log; exit 1; }
+            systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
+            systemctl --user start wine-sni-bridge.service
+            systemctl --user is-active wine-sni-bridge.service
+            for i in {1..50}; do
+              if journalctl --user -u wine-sni-bridge.service --no-pager | grep -q 'watcher_ready'; then break; fi
+              sleep .1
+            done
+            journalctl --user -u wine-sni-bridge.service --no-pager | grep 'watcher_ready'
+            ${wineTrayProbePython}/bin/python3 ${./status-notifier-xembed-probe.py}
+            for i in {1..50}; do
+              if test -f watcher.registered && grep -Eq '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered; then break; fi
+              sleep .1
+            done
+            grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
+            systemctl --user stop wine-sni-bridge.service
+            ${pkgs.bash}/bin/bash -x ${vTray}/bin/v2rayn tray
+            for i in {1..50}; do
+              if test -e watcher.registered; then break; fi
+              sleep .1
+            done
+            grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
+            kill "$watcher_pid"
+            wait "$watcher_pid" || true
+            trap - EXIT
+            ${archive}/bin/peazip archive
+            grep compressed Output/sample
+            ${onlyofficeFcitx}/bin/onlyoffice fcitx-runtime
+            ${peazipFcitx}/bin/peazip fcitx-runtime
+            ${vscodeFcitx}/bin/vscode fcitx-runtime
+            ${office}/bin/onlyoffice office
+            grep saved Work/document
+            for ns in user mnt pid ipc uts net; do readlink /proc/self/ns/$ns; done > host-ns
+            printf '%s\n' '[{"id":7,"app_id":"clash-verge","is_focused":false,"focus_timestamp":{"secs":2,"nanos":3}},{"id":8,"app_id":"clash-verge-rev","is_focused":false,"focus_timestamp":{"secs":4,"nanos":1}}]' >/tmp/niri-windows.json
+            : >/tmp/niri-focus.log
+            ${activation}/bin/clash-verge
+            test "$(cat /tmp/niri-focus.log)" = 8
+            ${activation}/bin/clash-verge repeat-open-argument preserved
+            test "$(cat /tmp/niri-focus.log)" = 8
+            test "$(cat .sandboxes/clash-verge/repeat-open-argument)" = preserved
+            echo fixture >Downloads/marker
+            touch 下载/marker
+            exec 9<Downloads/marker
+            for bin in ${v}/bin/v2rayn ${c}/bin/clash-verge; do
+              "$bin" first $(sed 's/:/%3A/g' host-ns)
+              "$bin" again
+              "$bin" forward >core.log 2>&1 &
+              pid=$!
+              ${pkgs.python3}/bin/python3 -c '
+        import socket, time
+        for _ in range(100):
+            try:
+                with socket.create_connection(("127.0.0.1", 18080), 0.1):
+                    break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise SystemExit("local proxy did not listen")
+        '
+              for attempt in {1..30}; do
+                if curl --silent --show-error --noproxy "" -x http://127.0.0.1:18080 --max-time 2 http://192.0.2.44:18081/subscription | grep -q fixture; then
+                  break
+                fi
+                if [ "$attempt" = 30 ]; then cat core.log; exit 1; fi
+                sleep .2
+              done
+              if [ "$bin" = "${c}/bin/clash-verge" ]; then
+                echo 'forwarded import' >instance-import-source
+                rm -f .sandboxes/clash-verge/portal-received
+                "$bin" "$PWD/instance-import-source"
+                for i in {1..50}; do
+                  if test "$(cat .sandboxes/clash-verge/portal-received 2>/dev/null || true)" = 'forwarded import'; then break; fi
+                  sleep .1
+                done
+                test "$(cat .sandboxes/clash-verge/portal-received)" = 'forwarded import'
+              fi
+              kill "$pid"
+              wait "$pid" || true
+            done
+            reject() { if "$@"; then exit 1; fi; }
+            reject ${disk}/bin/vscode write
+            test ! -e /mnt/disk/dev/written
+            reject ${file}/bin/clash-verge read
+            test ! -e "单个 文件"
+            ln -s Downloads/marker "单个 文件"
+            reject ${file}/bin/clash-verge read
+            rm "单个 文件"
+            mkdir "单个 文件"
+            reject ${file}/bin/clash-verge read
+            rmdir "单个 文件"
+            echo fixture >"单个 文件"
+            WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ${file}/bin/clash-verge read "file://$HOME/单个%20文件"
+            reject ${file}/bin/clash-verge read "file://remote$HOME/单个%20文件"
+            ${file}/bin/clash-verge import "$HOME/Downloads/marker"
+            ${file}/bin/clash-verge --app-import
+            test "$(cat .sandboxes/clash-verge/portal-received)" = fixture
+            printf '%s\n' "$HOME/.sandboxes/telegram-desktop/Export source/Quarterly report.pdf" \
+              >"$XDG_RUNTIME_DIR/app-host-chooser/file"
+            ${downloads}/bin/telegram-desktop --app-export
+            test "$(cat "$HOME/Exports/Quarterly report.pdf")" = 'export fixture'
+            test "$(<"$XDG_RUNTIME_DIR/app-host-chooser/confirmed-destination")" = \
+              "$HOME/Exports/Quarterly report.pdf"
+            echo fixture >Overlap/first
+            ln Overlap/first Overlap/second
+            reject ${overlapping}/bin/clash-verge read 2>overlap.log
+            grep 'overlapping grants after resolution' overlap.log
+            mkdir "开发 工作"
+            ln -s "开发 工作" "开发 链接"
+            mkfifo "开发 工作/fifo"
+            reject ${editor}/bin/vscode write
+            rm "开发 工作/fifo"
+            ${editor}/bin/vscode write "$HOME/开发 工作"
+            test -f "开发 工作/written"
+            ${downloads}/bin/telegram-desktop downloads
+            test "$(cat /data/downloads/telegram-desktop/created-by-app)" = saved
+            test ! -e .sandboxes/steam-run/.steam
+            steam-shell -c 'test -s /usr/lib32/libc.so.6 && test -s /usr/lib64/libc.so.6 && test -x "$(command -v steam)" && test ! -d /grants && test ! -e /dev/dri/renderD128 && test "$1" = first && test "$2" = "second word"' steam-shell-probe first 'second word'
+            printf '%s\n' 'command -v steam >/dev/null && echo STEAM_SHELL_INTERACTIVE_OK' 'exit' \
+              | script -q -e -c steam-shell /dev/null >steam-shell-tty.log 2>&1
+            grep -F STEAM_SHELL_INTERACTIVE_OK steam-shell-tty.log
+            wine --version >wine.log 2>&1 || { cat wine.log; exit 1; }
+            test "$(readlink .sandboxes/wine/wineprefix/dosdevices/d:)" = /home/app/Downloads
+            test "$(readlink .sandboxes/wine/wineprefix/dosdevices/e:)" = /home/app/Games
+            test "$(readlink .sandboxes/wine/wineprefix/dosdevices/f:)" = /home/app/Wines
+            test "$(readlink .sandboxes/wine/wineprefix/dosdevices/z:)" = /
+            test ! -e .sandboxes/wine/.sandboxes
+            for i in 1 2; do
+              v2rayn >v.log 2>&1 &
+              vp=$!
+              clash-verge >c.log 2>&1 &
+              cp=$!
+              for j in {1..90}; do
+                if xwininfo -root -tree | grep -q v2rayN && grep -q '新窗口创建成功' c.log; then break; fi
+                sleep 1
+              done
+              xwininfo -root -tree | grep v2rayN || { cat v.log; exit 1; }
+              grep '新窗口创建成功' c.log || { cat c.log; exit 1; }
+              test -s .sandboxes/v2rayn/.local/share/v2rayN/guiConfigs/guiNDB.db
+              test -s .sandboxes/clash-verge/.local/share/io.github.*/verge.yaml
+              kill "$vp" "$cp"
+              wait "$vp" "$cp" || true
+              sleep 2
+            done
+          mkdir -p "$XDG_RUNTIME_DIR/pulse"
+          socat UNIX-LISTEN:"$XDG_RUNTIME_DIR/pulse/native",fork /dev/null >/dev/null 2>&1 &
+          pulse_pid=$!
+          for i in {1..100}; do
+            if test -S "$XDG_RUNTIME_DIR/pulse/native"; then break; fi
+            sleep .1
           done
-          xwininfo -root -tree | grep v2rayN || { cat v.log; exit 1; }
-          grep '新窗口创建成功' c.log || { cat c.log; exit 1; }
-          test -s .sandboxes/v2rayn/.local/share/v2rayN/guiConfigs/guiNDB.db
-          test -s .sandboxes/clash-verge/.local/share/io.github.*/verge.yaml
-          kill "$vp" "$cp"
-          wait "$vp" "$cp" || true
-          sleep 2
-        done
-      mkdir -p "$XDG_RUNTIME_DIR/pulse"
-      socat UNIX-LISTEN:"$XDG_RUNTIME_DIR/pulse/native",fork /dev/null >/dev/null 2>&1 &
-      pulse_pid=$!
-      for i in {1..100}; do
-        if test -S "$XDG_RUNTIME_DIR/pulse/native"; then break; fi
-        sleep .1
-      done
-      test -S "$XDG_RUNTIME_DIR/pulse/native"
-      firefox_log="$HOME/.local/state/managed-apps/firefox/app.log"
-      ${firefoxLogProbe}/bin/firefox hold >firefox-primary.stdout 2>firefox-primary.stderr &
-      firefox_primary_pid=$!
-      for i in {1..100}; do
-        if test -e "$HOME/.sandboxes/firefox/log-probe-ready"; then break; fi
-        sleep .1
-      done
-      test -e "$HOME/.sandboxes/firefox/log-probe-ready" || {
-        cat firefox-primary.stdout firefox-primary.stderr
-        exit 1
-      }
-      ${firefoxLogProbe}/bin/firefox log-probe >firefox-forward.stdout 2>firefox-forward.stderr
-      grep -Fx 'managed-app stdout probe' firefox-forward.stdout
-      grep -Fx 'managed-app stderr probe' firefox-forward.stderr
-      for i in {1..100}; do
-        if grep -Fq 'managed-app stderr probe' "$firefox_log"; then break; fi
-        sleep .1
-      done
-      grep -F 'managed-app stdout probe' "$firefox_log"
-      grep -F 'managed-app stderr probe' "$firefox_log"
-      touch "$HOME/.sandboxes/firefox/log-probe-release"
-      wait "$firefox_primary_pid"
-      grep -F 'managed-app primary hold probe' "$firefox_log"
-      test_real_firefox_open() {
-        app_id="$1"
-        label="$2"
-        instance_key="$(cat "/run/current-system/sw/share/managed-apps/$app_id/app.key")"
-        test "''${#instance_key}" -eq 24
-        firefox_lock="$XDG_RUNTIME_DIR/managed-apps/$instance_key/lock"
-        ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/http
-        ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/https
-        ${pkgs.xdg-utils}/bin/xdg-mime query default x-scheme-handler/https | grep -Fx "$app_id.desktop"
-        ${pkgs.xdg-utils}/bin/xdg-open \
-          "http://192.0.2.44:18081/$label-first" >"$label-first-open.log" 2>&1 &
-        first_open_pid=$!
-        for i in {1..100}; do
-          if test -f "$firefox_lock" && ! ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then break; fi
-          sleep .1
-        done
-        test -f "$firefox_lock"
-        gc_root_dir="$XDG_RUNTIME_DIR/managed-apps/$instance_key/gc-roots"
-        for i in {1..50}; do
-          if test -L "$gc_root_dir/root-0000"; then break; fi
-          sleep .1
-        done
-        test -L "$gc_root_dir/root-0000"
-        for i in {1..600}; do
-          if grep -Fxq "/$label-first" /tmp/apps-vm-http-requests; then break; fi
-          sleep .1
-        done
-        grep -Fxq "/$label-first" /tmp/apps-vm-http-requests || {
-          cat "$label-first-open.log" sway.log "$firefox_log"
-          ${pkgs.procps}/bin/pgrep -a firefox || true
-          ${pkgs.iproute2}/bin/ip route get 192.0.2.44 || true
-          cat /tmp/apps-vm-http-requests
-          exit 1
-        }
-        if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
-          cat "$label-first-open.log"
-          exit 1
-        fi
-        ${pkgs.xdg-utils}/bin/xdg-open \
-          "http://192.0.2.44:18081/$label-second" >"$label-second-open.log" 2>&1 &
-        for i in {1..600}; do
-          if grep -Fxq "/$label-second" /tmp/apps-vm-http-requests; then break; fi
-          sleep .1
-        done
-        grep -Fxq "/$label-second" /tmp/apps-vm-http-requests || {
-          cat "$label-second-open.log" sway.log "$firefox_log"
-          ${pkgs.procps}/bin/pgrep -a firefox || true
-          ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true && echo "Firefox instance lock was released unexpectedly"
-          cat /tmp/apps-vm-http-requests
-          exit 1
-        }
-        if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
-          cat "$label-second-open.log"
-          echo "Firefox instance lock was released after the second URL"
-          exit 1
-        fi
-      }
-      test_reused_sandbox_forwarding() {
-        app_id="$1"
-        label="$2"
-        probe="$3"
-        instance_key="$(cat "$probe/share/managed-apps/$app_id/app.key")"
-        test "''${#instance_key}" -eq 24
-        firefox_lock="$XDG_RUNTIME_DIR/managed-apps/$instance_key/lock"
-        probe_home="$HOME/.sandboxes/$app_id"
-        rm -f "$probe_home/log-probe-ready" "$probe_home/log-probe-release"
-        "$probe/bin/$app_id" hold >"$label-primary.log" 2>&1 &
-        primary_pid=$!
-        for i in {1..100}; do
-          if test -e "$probe_home/log-probe-ready"; then break; fi
-          sleep .1
-        done
-        test -e "$probe_home/log-probe-ready"
-        test -f "$firefox_lock"
-        if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
-          cat "$label-primary.log"
-          exit 1
-        fi
-        gc_root_dir="$XDG_RUNTIME_DIR/managed-apps/$instance_key/gc-roots"
-        for i in {1..50}; do
-          if test -L "$gc_root_dir/root-0000"; then break; fi
-          sleep .1
-        done
-        test -L "$gc_root_dir/root-0000"
-        rm -f "$probe_home/forwarded-$label-first" "$probe_home/forwarded-$label-second"
-        APP_LAUNCHER_TIMING=1 "$probe/bin/$app_id" forward-probe \
-          "$label-first" >"$label-first-open.log" 2>&1
-        grep -F '"outcome":"forwarded"' "$label-first-open.log" >/dev/null
-        grep -F '"tree_scans":0' "$label-first-open.log" >/dev/null
-        for i in {1..50}; do
-          if test -f "$probe_home/forwarded-$label-first"; then break; fi
-          sleep .1
-        done
-        test "$(cat "$probe_home/forwarded-$label-first")" = accepted
-        APP_LAUNCHER_TIMING=1 "$probe/bin/$app_id" forward-probe \
-          "$label-second" >"$label-second-open.log" 2>&1
-        grep -F '"outcome":"forwarded"' "$label-second-open.log" >/dev/null
-        grep -F '"tree_scans":0' "$label-second-open.log" >/dev/null
-        for i in {1..50}; do
-          if test -f "$probe_home/forwarded-$label-second"; then break; fi
-          sleep .1
-        done
-        test "$(cat "$probe_home/forwarded-$label-second")" = accepted
-        if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
-          cat "$label-second-open.log"
-          exit 1
-        fi
-        touch "$probe_home/log-probe-release"
-        wait "$primary_pid"
-      }
-      test_real_firefox_open firefox firefox
-      test_reused_sandbox_forwarding firefox firefox ${firefoxLogProbe}
-      test_reused_sandbox_forwarding firefox-developer-edition firefox-developer-edition ${firefoxDeveloperLogProbe}
-      kill "$pulse_pid"
-      wait "$pulse_pid" || true
+          test -S "$XDG_RUNTIME_DIR/pulse/native"
+          firefox_log="$HOME/.local/state/managed-apps/firefox/app.log"
+          ${firefoxLogProbe}/bin/firefox hold >firefox-primary.stdout 2>firefox-primary.stderr &
+          firefox_primary_pid=$!
+          for i in {1..100}; do
+            if test -e "$HOME/.sandboxes/firefox/log-probe-ready"; then break; fi
+            sleep .1
+          done
+          test -e "$HOME/.sandboxes/firefox/log-probe-ready" || {
+            cat firefox-primary.stdout firefox-primary.stderr
+            exit 1
+          }
+          ${firefoxLogProbe}/bin/firefox log-probe >firefox-forward.stdout 2>firefox-forward.stderr
+          grep -Fx 'managed-app stdout probe' firefox-forward.stdout
+          grep -Fx 'managed-app stderr probe' firefox-forward.stderr
+          for i in {1..100}; do
+            if grep -Fq 'managed-app stderr probe' "$firefox_log"; then break; fi
+            sleep .1
+          done
+          grep -F 'managed-app stdout probe' "$firefox_log"
+          grep -F 'managed-app stderr probe' "$firefox_log"
+          touch "$HOME/.sandboxes/firefox/log-probe-release"
+          wait "$firefox_primary_pid"
+          grep -F 'managed-app primary hold probe' "$firefox_log"
+          test_real_firefox_open() {
+            app_id="$1"
+            label="$2"
+            instance_key="$(cat "/run/current-system/sw/share/managed-apps/$app_id/app.key")"
+            test "''${#instance_key}" -eq 24
+            firefox_lock="$XDG_RUNTIME_DIR/managed-apps/$instance_key/lock"
+            ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/http
+            ${pkgs.xdg-utils}/bin/xdg-mime default "$app_id.desktop" x-scheme-handler/https
+            ${pkgs.xdg-utils}/bin/xdg-mime query default x-scheme-handler/https | grep -Fx "$app_id.desktop"
+            ${pkgs.xdg-utils}/bin/xdg-open \
+              "http://192.0.2.44:18081/$label-first" >"$label-first-open.log" 2>&1 &
+            first_open_pid=$!
+            for i in {1..100}; do
+              if test -f "$firefox_lock" && ! ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then break; fi
+              sleep .1
+            done
+            test -f "$firefox_lock"
+            gc_root_dir="$XDG_RUNTIME_DIR/managed-apps/$instance_key/gc-roots"
+            for i in {1..50}; do
+              if test -L "$gc_root_dir/root-0000"; then break; fi
+              sleep .1
+            done
+            test -L "$gc_root_dir/root-0000"
+            for i in {1..600}; do
+              if grep -Fxq "/$label-first" /tmp/apps-vm-http-requests; then break; fi
+              sleep .1
+            done
+            grep -Fxq "/$label-first" /tmp/apps-vm-http-requests || {
+              cat "$label-first-open.log" sway.log "$firefox_log"
+              ${pkgs.procps}/bin/pgrep -a firefox || true
+              ${pkgs.iproute2}/bin/ip route get 192.0.2.44 || true
+              cat /tmp/apps-vm-http-requests
+              exit 1
+            }
+            if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+              cat "$label-first-open.log"
+              exit 1
+            fi
+            ${pkgs.xdg-utils}/bin/xdg-open \
+              "http://192.0.2.44:18081/$label-second" >"$label-second-open.log" 2>&1 &
+            for i in {1..600}; do
+              if grep -Fxq "/$label-second" /tmp/apps-vm-http-requests; then break; fi
+              sleep .1
+            done
+            grep -Fxq "/$label-second" /tmp/apps-vm-http-requests || {
+              cat "$label-second-open.log" sway.log "$firefox_log"
+              ${pkgs.procps}/bin/pgrep -a firefox || true
+              ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true && echo "Firefox instance lock was released unexpectedly"
+              cat /tmp/apps-vm-http-requests
+              exit 1
+            }
+            if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+              cat "$label-second-open.log"
+              echo "Firefox instance lock was released after the second URL"
+              exit 1
+            fi
+          }
+          test_reused_sandbox_forwarding() {
+            app_id="$1"
+            label="$2"
+            probe="$3"
+            instance_key="$(cat "$probe/share/managed-apps/$app_id/app.key")"
+            test "''${#instance_key}" -eq 24
+            firefox_lock="$XDG_RUNTIME_DIR/managed-apps/$instance_key/lock"
+            probe_home="$HOME/.sandboxes/$app_id"
+            rm -f "$probe_home/log-probe-ready" "$probe_home/log-probe-release"
+            "$probe/bin/$app_id" hold >"$label-primary.log" 2>&1 &
+            primary_pid=$!
+            for i in {1..100}; do
+              if test -e "$probe_home/log-probe-ready"; then break; fi
+              sleep .1
+            done
+            test -e "$probe_home/log-probe-ready"
+            test -f "$firefox_lock"
+            if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+              cat "$label-primary.log"
+              exit 1
+            fi
+            gc_root_dir="$XDG_RUNTIME_DIR/managed-apps/$instance_key/gc-roots"
+            for i in {1..50}; do
+              if test -L "$gc_root_dir/root-0000"; then break; fi
+              sleep .1
+            done
+            test -L "$gc_root_dir/root-0000"
+            rm -f "$probe_home/forwarded-$label-first" "$probe_home/forwarded-$label-second"
+            APP_LAUNCHER_TIMING=1 "$probe/bin/$app_id" forward-probe \
+              "$label-first" >"$label-first-open.log" 2>&1
+            grep -F '"outcome":"forwarded"' "$label-first-open.log" >/dev/null
+            grep -F '"tree_scans":0' "$label-first-open.log" >/dev/null
+            for i in {1..50}; do
+              if test -f "$probe_home/forwarded-$label-first"; then break; fi
+              sleep .1
+            done
+            test "$(cat "$probe_home/forwarded-$label-first")" = accepted
+            APP_LAUNCHER_TIMING=1 "$probe/bin/$app_id" forward-probe \
+              "$label-second" >"$label-second-open.log" 2>&1
+            grep -F '"outcome":"forwarded"' "$label-second-open.log" >/dev/null
+            grep -F '"tree_scans":0' "$label-second-open.log" >/dev/null
+            for i in {1..50}; do
+              if test -f "$probe_home/forwarded-$label-second"; then break; fi
+              sleep .1
+            done
+            test "$(cat "$probe_home/forwarded-$label-second")" = accepted
+            if ${pkgs.util-linux}/bin/flock -n "$firefox_lock" -c true; then
+              cat "$label-second-open.log"
+              exit 1
+            fi
+            touch "$probe_home/log-probe-release"
+            wait "$primary_pid"
+          }
+          test_real_firefox_open firefox firefox
+          test_reused_sandbox_forwarding firefox firefox ${firefoxLogProbe}
+          test_reused_sandbox_forwarding firefox-developer-edition firefox-developer-edition ${firefoxDeveloperLogProbe}
+          kill "$pulse_pid"
+          wait "$pulse_pid" || true
   '';
 in
 pkgs.testers.nixosTest {
@@ -1454,6 +1481,7 @@ pkgs.testers.nixosTest {
       })
       // {
         wine.enable = true;
+        "steam-shell".enable = true;
         firefox = {
           enable = true;
           entries.app.xdgOpen = "host";

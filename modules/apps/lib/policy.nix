@@ -121,8 +121,18 @@ let
     };
   };
   maxLogBytes = types.addCheck types.int (value: value >= 4096 && value <= 1073741824);
-  logLevel = types.enum [ "trace" "debug" "info" "warn" "error" "off" ];
-  logFormat = types.enum [ "json" "text" ];
+  logLevel = types.enum [
+    "trace"
+    "debug"
+    "info"
+    "warn"
+    "error"
+    "off"
+  ];
+  logFormat = types.enum [
+    "json"
+    "text"
+  ];
   logging = types.submodule {
     options = {
       enable = default types.bool true;
@@ -150,6 +160,7 @@ let
     options = {
       optIn = default types.bool false;
       bus = default (types.attrsOf types.anything) { };
+      domain = nullable (types.addCheck types.str safeName);
       launcherName = nullable (types.addCheck types.str safeName);
       repeatOpen = option repeatOpen;
       schemes = default (types.listOf name) [ ];
@@ -194,21 +205,6 @@ let
         }).config;
     in
     assert p.id == id && p.entries ? app && all safeName (attrNames p.entries);
-    assert
-      attrNames p.entries == (
-        if id == "chatgpt" then
-          [
-            "app"
-            "shell"
-          ]
-        else if id == "steam" then
-          [
-            "app"
-            "steam-run"
-          ]
-        else
-          [ "app" ]
-      );
     assert all (
       spec:
       let
@@ -238,10 +234,10 @@ let
           permissions = required // selected;
           reasons = spec.reasons;
           domain =
-            if key == "app" || key == "shell" then
+            if spec.domain != null then
+              spec.domain
+            else if key == "app" || key == "shell" then
               id
-            else if key == "steam-run" then
-              key
             else
               "${id}-${key}";
           resolveFile =

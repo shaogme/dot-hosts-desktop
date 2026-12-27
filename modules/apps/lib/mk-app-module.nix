@@ -3,6 +3,8 @@
   description,
   package,
   aliases ? [ ],
+  policyAliasTargets ? { },
+  removedOptions ? [ ],
   windowRules ? [ ],
   extraOptions ? { },
   extraConfig ? (cfg: { }),
@@ -22,17 +24,21 @@ let
   fileManagerSettings = optionalAttrs (hasAttrByPath [ "desktop" "fileManager" "backends" ] options) {
     fileManagers = config.desktop.fileManager.backends;
   };
-  fileChooserSettings = optionalAttrs (
-    hasAttrByPath [ "desktop" "fileChooser" "managedBackends" ] options
-  ) {
-    managedFileChooserBackends = config.desktop.fileChooser.managedBackends;
-    managedFileChooserBackend = config.desktop.fileChooser.managedBackend;
-    hostChooser =
-      if config.desktop.fileChooser.managedBackend != null
-        && builtins.hasAttr config.desktop.fileChooser.managedBackend config.desktop.fileChooser.managedBackends
-      then config.desktop.fileChooser.managedBackends.${config.desktop.fileChooser.managedBackend}.hostChooser or null
-      else null;
-  };
+  fileChooserSettings =
+    optionalAttrs (hasAttrByPath [ "desktop" "fileChooser" "managedBackends" ] options)
+      {
+        managedFileChooserBackends = config.desktop.fileChooser.managedBackends;
+        managedFileChooserBackend = config.desktop.fileChooser.managedBackend;
+        hostChooser =
+          if
+            config.desktop.fileChooser.managedBackend != null
+            && builtins.hasAttr config.desktop.fileChooser.managedBackend config.desktop.fileChooser.managedBackends
+          then
+            config.desktop.fileChooser.managedBackends.${config.desktop.fileChooser.managedBackend}.hostChooser
+              or null
+          else
+            null;
+      };
   settings = {
     inherit (cfg) entries;
     niriPackage =
@@ -58,12 +64,19 @@ let
   }
   // fileManagerSettings
   // fileChooserSettings;
-  policyAliases = filter (alias: hasAttr alias (policy.load name).entries) aliases;
+  policyAliasFor = alias: policyAliasTargets.${alias} or alias;
+  policyAliases = unique (
+    filter (entry: hasAttr entry (policy.load name).entries) (map policyAliasFor aliases)
+  );
+  policyAliasEnabled =
+    policyEntry:
+    any (alias: policyAliasFor alias == policyEntry && config.desktop.apps.${alias}.enable) aliases;
   packageEntrySettings = settings // {
     entries =
       settings.entries
       // genAttrs policyAliases (
-        alias: (settings.entries.${alias} or { }) // { enable = config.desktop.apps.${alias}.enable; }
+        policyEntry:
+        (settings.entries.${policyEntry} or { }) // { enable = policyAliasEnabled policyEntry; }
       );
   };
   activeSettings = packageEntrySettings // {
@@ -107,8 +120,7 @@ in
     (removed "sandbox")
     (removed "isolatedHome")
   ]
-  ++ optional (name == "chatgpt") (removed "workspaceDirs")
-  ++ optional (name == "steam") (removed "extraGameDirs")
+  ++ map removed removedOptions
   ++ map (
     alias:
     mkRemovedOptionModule [
@@ -142,36 +154,40 @@ in
       desktop.appPolicy.active.${name} = policy.compile name activeSettings;
       environment.pathsToLink = [ "/share/managed-apps" ];
     })
-    (if hasAttrByPath [ "desktop" "fileChooser" "managedEntries" ] options then
-      (mkIf enabled {
-        desktop.fileChooser.managedEntries =
-          let
-            active = config.desktop.appPolicy.active.${name} or { };
-            plans = resolved.passthru.plans or resolved.plans or { };
-            entries = filterAttrs (
-              entry: entryPolicy:
-              builtins.hasAttr entry plans
-              && (entryPolicy.permissions.fileChooser or null) == "desktop"
-            ) active;
-          in
-          mapAttrs' (
-            entry: policy:
-            nameValuePair "managed-app-filechooser-${name}-${entry}" {
-              appId = name;
-              inherit entry;
-              inherit (plans.${entry}.run) domain;
-              home = plans.${entry}.run.environment.HOME;
-              grants = mapAttrsToList (
-                grantName: grant: {
-                  internal = if grant.target.home == null then "/grants/${grantName}" else "${plans.${entry}.run.environment.HOME}/${grant.target.home}";
+    (
+      if hasAttrByPath [ "desktop" "fileChooser" "managedEntries" ] options then
+        (mkIf enabled {
+          desktop.fileChooser.managedEntries =
+            let
+              active = config.desktop.appPolicy.active.${name} or { };
+              plans = resolved.passthru.plans or resolved.plans or { };
+              entries = filterAttrs (
+                entry: entryPolicy:
+                builtins.hasAttr entry plans && (entryPolicy.permissions.fileChooser or null) == "desktop"
+              ) active;
+            in
+            mapAttrs' (
+              entry: policy:
+              nameValuePair "managed-app-filechooser-${name}-${entry}" {
+                appId = name;
+                inherit entry;
+                inherit (plans.${entry}.run) domain;
+                home = plans.${entry}.run.environment.HOME;
+                grants = mapAttrsToList (grantName: grant: {
+                  internal =
+                    if grant.target.home == null then
+                      "/grants/${grantName}"
+                    else
+                      "${plans.${entry}.run.environment.HOME}/${grant.target.home}";
                   inherit (grant) mode kind;
                   inherit (grant) base path;
-                }
-              ) plans.${entry}.run.grants;
-            }
-          ) entries;
-      })
-    else { })
+                }) plans.${entry}.run.grants;
+              }
+            ) entries;
+        })
+      else
+        { }
+    )
     (mkIf cfg.enable (mkMerge [
       {
         environment.systemPackages = [ cfg.package ];

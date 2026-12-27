@@ -1,8 +1,12 @@
-{ pkgs
-, lib ? pkgs.lib
-, settings ? { entries.app.enable = true; entries.steam-run.enable = true; }
-, mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; }
-, extraCompatPackages ? [ ]
+{
+  pkgs,
+  lib ? pkgs.lib,
+  settings ? {
+    entries.app.enable = true;
+    entries.steam-run.enable = true;
+  },
+  mkSandboxedApp ? import ../lib/mk-sandboxed-app { inherit pkgs lib settings; },
+  extraCompatPackages ? [ ],
 
 }:
 
@@ -13,8 +17,10 @@ let
     let
       match = builtins.match ".*/steam-launcher_([0-9.]+)_.*" sources.steam.url;
     in
-    if match != null then builtins.head match
-    else throw "steam: Could not parse version from URL: ${sources.steam.url}";
+    if match != null then
+      builtins.head match
+    else
+      throw "steam: Could not parse version from URL: ${sources.steam.url}";
 
   compatPaths = lib.makeSearchPathOutput "steamcompattool" "" extraCompatPackages;
   compatEnv = lib.optionalAttrs (extraCompatPackages != [ ]) {
@@ -146,6 +152,7 @@ let
   # Steam 期望 /sbin/ldconfig 存在；如果在嵌套容器中使用软链接会导致循环软链接错误，故复制实体二进制文件
   steamExtraCommands = [
     "cp -f $out/usr/{bin,sbin}/ldconfig"
+    "ln -s @UNPACKED@/bin/steam $out/usr/bin/steam"
   ];
 
   # Steam 专用 profile 环境准备
@@ -162,7 +169,9 @@ mkSandboxedApp.base {
   pname = "steam";
   inherit version;
   includeClosures = true;
-  src = { deb = mkSandboxedApp.fetchWithRetry sources.steam; };
+  src = {
+    deb = mkSandboxedApp.fetchWithRetry sources.steam;
+  };
   execPath = "bin/steam";
 
   postUnpackHooks = [
@@ -180,19 +189,24 @@ mkSandboxedApp.base {
     multiPkgsList = steamMultiPkgs;
   };
 
-
   fhsExtraCommands = steamExtraCommands;
+  entryCommands.steam-run = [
+    "${pkgs.bash}/bin/bash"
+    "-ec"
+    ''test "$#" -gt 0 && exec "$@"''
+    "steam-run"
+  ];
   preRunHooks = [ steamProfile ];
   env = compatEnv;
-
-
-
 
   desktop = {
     desktopName = "Steam";
     genericName = "游戏分发平台";
     comment = "在 Bubblewrap 沙箱隔离容器中运行 Steam 游戏与 Proton Windows 兼容环境";
-    categories = [ "Network" "Game" ];
+    categories = [
+      "Network"
+      "Game"
+    ];
     icon = "steam";
     mimeTypes = [
       "x-scheme-handler/steam"
