@@ -3,6 +3,17 @@
   presets = {
     "default" = { };
 
+    # 保留 Yazi 原生的明暗分支。语义色由终端提供，选中行反转前景和背景。
+    "adaptive" = {
+      mgr.cwd = { fg = "cyan"; bold = true; };
+      mgr.find_keyword = { fg = "yellow"; bold = true; underline = true; };
+      indicator.current = { reversed = true; bold = true; };
+      indicator.preview = { underline = true; };
+      tabs.active = { fg = "blue"; reversed = true; bold = true; };
+      tabs.inactive = { fg = "blue"; };
+      status.perm_exec = { fg = "green"; };
+    };
+
     "catppuccin-mocha" = {
       mgr = {
         cwd = { fg = "#94e2d5"; };

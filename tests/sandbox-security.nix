@@ -671,6 +671,7 @@ assert lib.all
   )
   [
     "Read"
+    "ReadOne"
     "ReadAll"
   ];
 assert lib.elem (portalRule "org.freedesktop.DBus.Properties" "Get")

@@ -82,7 +82,7 @@ let
     ${fallbackCss}
     /* 动态覆盖：由 desktop.theme 在 $XDG_RUNTIME_DIR/desktop-theme/colors.css 及 $XDG_CONFIG_HOME/swaync/colors.css 生成，swaync-client --reload-css 生效 */
     /* 若 colors.css 存在则覆盖上方 fallback；缺失则静默回退 */
-    @import "colors.css";
+    ${optionalString (config.desktop.theme.enable or false) ''@import "colors.css";''}
 
     * {
       all: unset;
@@ -123,7 +123,7 @@ let
 
     .floating-notifications.background .notification-row .notification-background .notification.critical {
       border-left: 4px solid @critical;
-      background: rgba(243, 139, 168, 0.06);
+      background: alpha(@critical, 0.06);
     }
 
     .floating-notifications.background .notification-row .notification-background .notification .notification-content {
@@ -131,7 +131,7 @@ let
     }
 
     .floating-notifications.background .notification-row .notification-background .notification .notification-content .summary {
-      color: #ffffff;
+      color: @foreground;
       font-weight: 700;
       font-size: 13px;
     }
@@ -161,7 +161,7 @@ let
 
     .notification-action-buttons button,
     .notification-action-buttons .notification-action {
-      background: rgba(255, 255, 255, 0.06);
+      background: @hover-bg;
       border: 1px solid @border-color;
       border-radius: 8px;
       color: @foreground;
@@ -174,7 +174,7 @@ let
     .notification-action-buttons button:hover,
     .notification-action-buttons .notification-action:hover {
       background: @hover-bg-light;
-      color: #ffffff;
+      color: @foreground;
       border-color: @accent;
     }
 
@@ -187,7 +187,7 @@ let
     }
 
     .close-button:hover {
-      background: rgba(243, 139, 168, 0.2);
+      background: alpha(@critical, 0.2);
       color: @critical;
     }
 
@@ -207,12 +207,12 @@ let
 
     .notification-inline-reply-entry:focus {
       border-color: @accent;
-      box-shadow: 0 0 8px rgba(137, 180, 250, 0.3);
+      box-shadow: 0 0 8px @glow-color;
     }
 
     .notification-inline-reply-button {
       background: @accent;
-      color: #1e1e2e;
+      color: @on-accent;
       font-weight: bold;
       border-radius: 8px;
       padding: 4px 10px;
@@ -243,8 +243,8 @@ let
     }
 
     .control-center .notification-row .notification-background:hover {
-      border-color: rgba(255, 255, 255, 0.15);
-      background: rgba(35, 35, 50, 0.92);
+      border-color: @active-border;
+      background: @selected-bg;
     }
 
     .control-center .notification-row .notification-background .notification {
@@ -257,7 +257,7 @@ let
     }
 
     .control-center .notification-row .notification-background .notification .notification-content .summary {
-      color: #ffffff;
+      color: @foreground;
       font-weight: 700;
       font-size: 13px;
     }
@@ -282,7 +282,7 @@ let
     }
 
     .control-center .widget-title > button {
-      background: rgba(255, 255, 255, 0.06);
+      background: @hover-bg;
       border: 1px solid @border-color;
       border-radius: 8px;
       padding: 4px 10px;
@@ -292,7 +292,7 @@ let
     }
 
     .control-center .widget-title > button:hover {
-      background: rgba(243, 139, 168, 0.18);
+      background: alpha(@critical, 0.18);
       border-color: @critical;
       color: @critical;
     }
@@ -307,7 +307,7 @@ let
     }
 
     .widget-inhibitors > button {
-      background: rgba(255, 255, 255, 0.06);
+      background: @hover-bg;
       border: 1px solid @border-color;
       border-radius: 8px;
       padding: 4px 10px;
@@ -316,7 +316,7 @@ let
     }
 
     .widget-inhibitors > button:hover {
-      background: rgba(243, 139, 168, 0.18);
+      background: alpha(@critical, 0.18);
       border-color: @critical;
       color: @critical;
     }
@@ -334,7 +334,7 @@ let
     }
 
     .control-center .widget-dnd > switch {
-      background: rgba(255, 255, 255, 0.1);
+      background: @hover-bg;
       border: 1px solid @border-color;
       border-radius: 12px;
       min-width: 44px;
@@ -376,7 +376,7 @@ let
     .widget-mpris-title {
       font-weight: 700;
       font-size: 13px;
-      color: #ffffff;
+      color: @foreground;
     }
 
     .widget-mpris-subtitle {
@@ -386,7 +386,7 @@ let
 
     .widget-mpris button,
     .widget-mpris-button {
-      background: rgba(255, 255, 255, 0.06);
+      background: @hover-bg;
       border: 1px solid @border-color;
       border-radius: 8px;
       color: @foreground;
@@ -416,13 +416,13 @@ let
     }
 
     scrollbar slider {
-      background: rgba(255, 255, 255, 0.1);
+      background: @hover-bg;
       border-radius: 6px;
       min-width: 4px;
     }
 
     scrollbar slider:hover {
-      background: rgba(255, 255, 255, 0.2);
+      background: @hover-bg-light;
     }
   '';
 
@@ -551,13 +551,15 @@ in
         pkgs.procps
         pkgs.systemd
       ];
+      desktop.theme.hookFragmentsSeedSafe = mkIf (config.desktop.theme.enable or false) [''
+        ln -sfnT /etc/xdg/swaync/style.css "$THEME_DIR/swaync.css"
+      ''];
+
       desktop.theme.hookFragmentsReload = mkIf (config.desktop.theme.enable or false) [''
         # --- SwayNC 主题联动 reload（由 modules/notification/swaync 注入，需 swaync 守护进程，seed 跳过） ---
-        if systemctl --user is-active swaync.service >/dev/null 2>&1 || pgrep -x swaync >/dev/null 2>&1 || pgrep -x swaync-client >/dev/null 2>&1; then
-          if command -v swaync-client >/dev/null 2>&1; then
-            if ! swaync-client --reload-css; then echo "[theme-switch] warn: swaync reload failed" >&2; fi
-          elif [ -x "${cfg.package}/bin/swaync-client" ]; then
-            if ! ${cfg.package}/bin/swaync-client --reload-css; then echo "[theme-switch] warn: swaync reload failed" >&2; fi
+        if systemctl --user is-active swaync.service >/dev/null 2>&1 || pgrep -u "$UID" -x swaync >/dev/null 2>&1; then
+          if ! timeout -k 1s 3s ${cfg.package}/bin/swaync-client --reload-css; then
+            echo "[theme-switch] warn: swaync reload failed" >&2
           fi
         else
           echo "[theme-switch] diag: swaync not ready, skipping reload" >&2
@@ -577,7 +579,14 @@ in
         serviceConfig = {
           Type = "dbus";
           BusName = "org.freedesktop.Notifications";
-          ExecStart = "${cfg.package}/bin/swaync";
+          ExecStart = "${pkgs.writeShellScript "start-swaync" ''
+            style="''${XDG_CONFIG_HOME:-$HOME/.config}/swaync/style.css"
+            runtime="$XDG_RUNTIME_DIR/desktop-theme"
+            if [ ! -f "$style" ] && [ -f "$runtime/colors.css" ]; then
+              exec ${cfg.package}/bin/swaync --style "$runtime/swaync.css"
+            fi
+            exec ${cfg.package}/bin/swaync
+          ''}";
           ExecReload = [
             "${cfg.package}/bin/swaync-client --reload-config"
             "${cfg.package}/bin/swaync-client --reload-css"

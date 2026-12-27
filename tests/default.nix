@@ -192,6 +192,7 @@ let
 in
 allTests // themeCoverage // {
   __themeVariants = themeVariantDefs;
+  themeRuntime = import ./theme-runtime.nix { pkgs = variantPkgs; configuration = variantBaseConfig; };
   appsVM = import ./apps-vm.nix { pkgs = variantPkgs; };
   inherit sandboxSecurityCheck dependencyManagementCheck vscodeLifecycleVM chatgptVM;
 }

@@ -143,12 +143,13 @@ async def main():
             }
             and message.body[1] == "version"
         ):
-            bus.send(Message.new_method_return(message, "v", [Variant("u", 1)]))
+            version = 2 if message.body[0] == "org.freedesktop.portal.Settings" else 1
+            bus.send(Message.new_method_return(message, "v", [Variant("u", version)]))
             return True
         if (
             message.path == "/org/freedesktop/portal/desktop"
             and message.interface == "org.freedesktop.portal.Settings"
-            and message.member == "Read"
+            and message.member in {"Read", "ReadOne"}
         ):
             bus.send(Message.new_method_return(message, "v", [Variant("u", 1)]))
             return True

@@ -495,16 +495,11 @@ let
           null;
       busCalls =
         (policy.bus.calls or [ ])
-        ++ lib.optional (p ? portal) (
-          call portalName "org.freedesktop.portal.Settings" "Read" (
+        ++ lib.optionals (p ? portal) (map (member:
+          call portalName "org.freedesktop.portal.Settings" member (
             exactPath "/org/freedesktop/portal/desktop"
           )
-        )
-        ++ lib.optional (p ? portal) (
-          call portalName "org.freedesktop.portal.Settings" "ReadAll" (
-            exactPath "/org/freedesktop/portal/desktop"
-          )
-        )
+        ) [ "Read" "ReadOne" "ReadAll" ])
         ++ lib.optional xdgOpen (
           (call portalName "org.freedesktop.portal.OpenURI" "OpenURI" (
             exactPath "/org/freedesktop/portal/desktop"

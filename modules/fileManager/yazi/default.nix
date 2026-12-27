@@ -335,12 +335,13 @@ in
     themePreset = mkOption {
       type = types.enum [
         "default"
+        "adaptive"
         "catppuccin-mocha"
         "tokyo-night"
         "nord"
       ];
-      default = "catppuccin-mocha";
-      description = "Yazi 终端文件管理器的开箱即用视觉预设主题配色方案。";
+      default = if config.desktop.theme.enable or false then "adaptive" else "catppuccin-mocha";
+      description = "adaptive 根据终端背景选择 Yazi 内置明暗主题，并沿用终端 ANSI 配色。";
     };
 
     settings = mkOption {

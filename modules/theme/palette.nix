@@ -2,7 +2,7 @@
 
 let
   # 统一调色板：深色基于 catppuccin-mocha (与 waybar/swaync/anyrun 旧静态 fallback 一致)
-  # 浅色基于 catppuccin-latte 派生，对齐 light.niri 的品牌色 #1e66f5
+  # 浅色基于 catppuccin-latte 派生，强调文字在浅底上使用深蓝色以保持对比度
   palettes = {
     dark = {
       background = "rgba(20, 20, 28, 0.85)";
@@ -11,7 +11,8 @@ let
       foregroundMuted = "#a6adc8";
       foregroundDim = "#6c7086";
       border = "rgba(255, 255, 255, 0.08)";
-      activeBorder = "#89b4fa";
+      activeBorder = "#1e66f5";
+      onAccent = "#14141c";
       accent = "#89b4fa";
       hoverBg = "rgba(255, 255, 255, 0.08)";
       hoverBgLight = "rgba(255, 255, 255, 0.12)";
@@ -27,7 +28,8 @@ let
       foregroundMuted = "#6c6f85";
       foregroundDim = "#8c8fa1";
       border = "rgba(76, 79, 105, 0.12)";
-      activeBorder = "#1e66f5";
+      activeBorder = "#7fc8ff";
+      onAccent = "#ffffff";
       accent = "#1e66f5";
       hoverBg = "rgba(76, 79, 105, 0.08)";
       hoverBgLight = "rgba(76, 79, 105, 0.12)";
@@ -49,6 +51,7 @@ let
     @define-color border-color ${palette.border};
     @define-color active-border ${palette.activeBorder};
     @define-color accent ${palette.accent};
+    @define-color on-accent ${palette.onAccent or "#14141c"};
     @define-color hover-bg ${palette.hoverBg};
     @define-color hover-bg-light ${palette.hoverBgLight};
     @define-color selected-bg ${palette.selectedBg};

@@ -25,6 +25,15 @@ let
         exit 2
       fi
 
+      # 仅有 colors.css 时 AnyRun 仍会优先选择用户目录，导致系统 RON 配置被遮蔽。
+      user_dir="''${XDG_CONFIG_HOME:-$HOME/.config}/anyrun"
+      runtime="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/desktop-theme/anyrun"
+      if [[ ! -f "$user_dir/config.ron" && ! -f "$user_dir/style.css" && -f "$runtime/config.ron" ]]; then
+        case " $* " in
+          *" --config-dir "*|*" --config-dir="*|*" -c "*) ;;
+          *) set -- --config-dir "$runtime" "$@" ;;
+        esac
+      fi
       exec systemd-run --user --scope --collect --quiet --slice=app.slice -- ${cfg.package}/bin/anyrun "$@"
     '';
   };
@@ -615,6 +624,14 @@ in
       };
 
       environment.etc = etcConfigFiles;
+
+      desktop.theme.hookFragmentsSeedSafe = mkIf (config.desktop.theme.enable or false) [''
+        mkdir -p "$THEME_DIR/anyrun"
+        for file in /etc/xdg/anyrun/*; do
+          if [ -f "$file" ]; then ln -sfnT "$file" "$THEME_DIR/anyrun/$(basename "$file")"; fi
+        done
+        ln -sfnT ../colors.css "$THEME_DIR/anyrun/colors.css"
+      ''];
 
       # 联动向 Niri 注册快捷键
       desktop.windowManager.niri = mkIf (config ? desktop && config.desktop ? windowManager && config.desktop.windowManager ? niri && config.desktop.windowManager.niri.enable) {

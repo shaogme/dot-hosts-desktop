@@ -473,6 +473,7 @@ let
       ]
       && proxy.policy.calls == (lib.optionals portalEnabled [
         (settingsCall "Read")
+        (settingsCall "ReadOne")
         (settingsCall "ReadAll")
       ]
         ++ [
@@ -695,38 +696,18 @@ pkgs.runCommand "${name}-static-check" {
       echo "错误: darkman 配置文件为空或不存在！"
       exit 1
     }
-    grep -q "^lat:" "${darkmanConfigFile}" || {
-      echo "错误: darkman 配置缺少 lat 字段！"
-      exit 1
-    }
-    grep -q "^lng:" "${darkmanConfigFile}" || {
-      echo "错误: darkman 配置缺少 lng 字段！"
-      exit 1
-    }
-    grep -q "^usegeoclue:" "${darkmanConfigFile}" || {
-      echo "错误: darkman 配置缺少 usegeoclue 字段！"
-      exit 1
-    }
-    grep -q "^portal: true" "${darkmanConfigFile}" || {
-      echo "错误: darkman 配置缺少 portal: true 字段！"
-      exit 1
-    }
-    # 精确值校验：与 Nix 配置保持一致
-    grep -q "lat: ${toString cfg.desktop.theme.solar.latitude}" "${darkmanConfigFile}" || {
-      echo "错误: darkman lat 值与配置不一致（期望 ${toString cfg.desktop.theme.solar.latitude}）"
-      cat "${darkmanConfigFile}"
-      exit 1
-    }
-    grep -q "lng: ${toString cfg.desktop.theme.solar.longitude}" "${darkmanConfigFile}" || {
-      echo "错误: darkman lng 值与配置不一致（期望 ${toString cfg.desktop.theme.solar.longitude}）"
-      cat "${darkmanConfigFile}"
-      exit 1
-    }
-    if [ "${if cfg.desktop.theme.solar.useGeoclue then "true" else "false"}" = "true" ]; then
-      grep -q "usegeoclue: true" "${darkmanConfigFile}" || { echo "错误: usegeoclue 应为 true"; exit 1; }
-    else
-      grep -q "usegeoclue: false" "${darkmanConfigFile}" || { echo "错误: usegeoclue 应为 false"; exit 1; }
-    fi
+    grep -Fx "portal: ${lib.boolToString cfg.desktop.theme.portal.enable}" "${darkmanConfigFile}"
+    ${if cfg.desktop.theme.mode == "auto" then ''
+      grep -Fx "lat: ${toString cfg.desktop.theme.solar.latitude}" "${darkmanConfigFile}"
+      grep -Fx "lng: ${toString cfg.desktop.theme.solar.longitude}" "${darkmanConfigFile}"
+      grep -Fx "usegeoclue: ${lib.boolToString cfg.desktop.theme.solar.useGeoclue}" "${darkmanConfigFile}"
+    '' else ''
+      grep -Fx "usegeoclue: false" "${darkmanConfigFile}"
+      if grep -Eq '^(lat|lng):' "${darkmanConfigFile}"; then
+        echo "固定模式不能启动日出日落调度"
+        exit 1
+      fi
+    ''}
     echo "[${name}] darkman YAML 配置文件格式验证通过！"
 
     # ── 2. 主题切换钩子脚本存在性与权限及内容深度校验 ──────────────────
@@ -923,12 +904,8 @@ pkgs.runCommand "${name}-static-check" {
       echo "错误: theme-seed 应设置 RemainAfterExit"
       exit 1
     fi
-    if [ "${if themeSeedService.serviceConfig ? ExecCondition then "true" else "false"}" != "true" ]; then
-      echo "错误: theme-seed 应设置 ExecCondition 以精确判断文件而非目录（替代 ConditionPathExists）"
-      exit 1
-    fi
-    if ! echo "${themeSeedService.serviceConfig.ExecCondition or ""}" | grep -q "test -f"; then
-      echo "错误: theme-seed ExecCondition 应包含 test -f 以区分文件与目录"
+    if [ "${lib.boolToString (lib.elem "darkman.service" themeSeedService.after)}" != true ]; then
+      echo "错误: theme-seed 必须在 Darkman 就绪后运行"
       exit 1
     fi
     if [ "${if themeSeedService.unitConfig ? ConditionPathExists then "true" else "false"}" == "true" ]; then
@@ -948,16 +925,16 @@ pkgs.runCommand "${name}-static-check" {
       echo "错误: theme-sync PathChanged 应为 %t/desktop-theme/gtk-settings.ini（覆盖删除边界）"
       exit 1
     fi
-    if [ "${if themeSyncPath.unitConfig ? TriggerLimitIntervalSec then "true" else "false"}" != "true" ]; then
+    if [ "${if themeSyncPath.pathConfig ? TriggerLimitIntervalSec then "true" else "false"}" != "true" ]; then
       echo "错误: theme-sync path 应设置 TriggerLimitIntervalSec"
       exit 1
     fi
-    if [ "${if themeSyncPath.unitConfig ? TriggerLimitBurst then "true" else "false"}" != "true" ]; then
+    if [ "${if themeSyncPath.pathConfig ? TriggerLimitBurst then "true" else "false"}" != "true" ]; then
       echo "错误: theme-sync path 应设置 TriggerLimitBurst"
       exit 1
     fi
-    if [ "${toString (themeSyncPath.unitConfig.TriggerLimitBurst or "")}" != "1" ]; then
-      echo "错误: theme-sync path TriggerLimitBurst 应为 1"
+    if [ "${toString (themeSyncPath.pathConfig.TriggerLimitBurst or "0")}" -lt 2 ]; then
+      echo "错误: theme-sync path TriggerLimitBurst 应允许快速切换"
       exit 1
     fi
     if [ "${themeSyncPath.pathConfig.Unit or ""}" != "theme-sync.service" ]; then
@@ -1135,13 +1112,8 @@ pkgs.runCommand "${name}-static-check" {
   grep -q "awww-set" "${customHookFile}" || { echo "错误: [覆盖] 自定义 hook 在设置 wallpaper 时应包含 awww-set"; exit 1; }
   grep -q "/tmp/dark.jpg" "${customHookFile}" || { echo "错误: [覆盖] 自定义 hook 缺少 /tmp/dark.jpg 壁纸路径"; exit 1; }
   grep -q "/tmp/light.jpg" "${customHookFile}" || { echo "错误: [覆盖] 自定义 hook 缺少 /tmp/light.jpg"; exit 1; }
-  # darkman 自定义经纬度
-  if ! echo ${escape customDarkmanText} | grep -q "lat: 22.5"; then
-    echo "错误: [覆盖] 自定义变体 lat 应为 22.5"
-    exit 1
-  fi
-  if ! echo ${escape customDarkmanText} | grep -q "lng: 114.1"; then
-    echo "错误: [覆盖] 自定义变体 lng 应为 114.1"
+  if echo ${escape customDarkmanText} | grep -Eq '^(lat|lng):|^usegeoclue: true'; then
+    echo "错误: 固定模式启用了太阳调度"
     exit 1
   fi
   echo "[${name}] [覆盖] 全自定义变体验证通过！"

@@ -497,20 +497,22 @@ in
 
     theme = mkOption {
       type = types.nullOr types.str;
-      default = "catppuccin-mocha";
-      description = "Rio 终端配色主题名称（可使用内置主题如 catppuccin-mocha, catppuccin-latte, tokyo-night, nord, dracula, gruvbox-dark, one-dark，或在 customThemes 中声明）。";
+      default = if config.desktop.theme.enable or false then null else "catppuccin-mocha";
+      description = "固定 Rio 配色主题名称（启用全局主题时留空自动跟随系统）（可使用内置主题如 catppuccin-mocha, catppuccin-latte, tokyo-night, nord, dracula, gruvbox-dark, one-dark，或在 customThemes 中声明）。";
     };
 
     adaptiveTheme = {
       dark = mkOption {
         type = types.nullOr types.str;
-        default = null;
+        default = if (config.desktop.theme.enable or false) && cfg.theme == null && cfg.colors == { }
+          then "catppuccin-mocha" else null;
         description = "系统暗色模式下激活的主题名称。";
       };
 
       light = mkOption {
         type = types.nullOr types.str;
-        default = null;
+        default = if (config.desktop.theme.enable or false) && cfg.theme == null && cfg.colors == { }
+          then "catppuccin-latte" else null;
         description = "系统明亮模式下激活的主题名称。";
       };
     };
@@ -1155,6 +1157,10 @@ in
   config = mkIf cfg.enable (mkMerge [
     {
       assertions = [
+        {
+          assertion = (cfg.adaptiveTheme.dark == null) == (cfg.adaptiveTheme.light == null);
+          message = "Rio adaptiveTheme.dark 和 light 必须同时配置或同时留空。";
+        }
         {
           assertion = cfg.editor.program != "";
           message = "desktop.terminal.rio: 启用了 Rio 终端模拟器时，必须显式配置文本编辑器 (desktop.terminal.rio.editor.program)，禁止提供默认 fallback。";

@@ -71,21 +71,22 @@ async def main():
         )
         if property_reply.message_type != MessageType.METHOD_RETURN:
             raise RuntimeError(f"Settings Properties.Get failed: {property_reply}")
-        if property_reply.body[0].value != 1:
+        if property_reply.body[0].value != 2:
             raise RuntimeError("Settings portal version did not match")
 
-        read_reply = await bus.call(
-            Message(
-                destination=PORTAL_NAME,
-                path=PORTAL_PATH,
-                interface=SETTINGS_INTERFACE,
-                member="Read",
-                signature="ss",
-                body=["org.freedesktop.appearance", "color-scheme"],
+        for member in ("Read", "ReadOne"):
+            read_reply = await bus.call(
+                Message(
+                    destination=PORTAL_NAME,
+                    path=PORTAL_PATH,
+                    interface=SETTINGS_INTERFACE,
+                    member=member,
+                    signature="ss",
+                    body=["org.freedesktop.appearance", "color-scheme"],
+                )
             )
-        )
-        if read_reply.message_type != MessageType.METHOD_RETURN or read_reply.body[0].value != 1:
-            raise RuntimeError(f"Settings.Read did not return the dark scheme: {read_reply}")
+            if read_reply.message_type != MessageType.METHOD_RETURN or read_reply.body[0].value != 1:
+                raise RuntimeError(f"Settings.{member} did not return the dark scheme: {read_reply}")
 
         read_all_reply = await bus.call(
             Message(

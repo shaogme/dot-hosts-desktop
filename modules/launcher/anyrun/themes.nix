@@ -140,14 +140,14 @@ let
     row.match:focus {
       border-left: 3px solid @accent;
       background: @selected-bg;
-      color: #ffffff;
+      color: @foreground;
     }
 
     row.match:selected label.match,
     list.plugin > row:selected label.match,
     row.match:selected label.title,
     list.plugin > row:selected label.title {
-      color: #ffffff;
+      color: @foreground;
     }
 
     row.match:selected label.match.description,
@@ -162,7 +162,7 @@ let
     }
 
     scrollbar slider {
-      background-color: rgba(255, 255, 255, 0.1);
+      background-color: @hover-bg;
       border-radius: 6px;
       min-width: 6px;
       min-height: 6px;
@@ -170,7 +170,7 @@ let
     }
 
     scrollbar slider:hover {
-      background-color: rgba(255, 255, 255, 0.2);
+      background-color: @hover-bg-light;
     }
   '';
 
@@ -178,9 +178,9 @@ let
     style = ''
       /* 统一调色板 fallback (palette.dark)：由 modules/theme/palette.nix 提供 */
       ${fallbackCss}
-      /* 动态覆盖：由 desktop.theme 在 $XDG_RUNTIME_DIR/desktop-theme/colors.css 及 $XDG_CONFIG_HOME/anyrun/colors.css 生成，Anyrun 守护进程重启生效 */
+      /* 动态覆盖：由 desktop.theme 在 $XDG_RUNTIME_DIR/desktop-theme/colors.css 及 $XDG_CONFIG_HOME/anyrun/colors.css 生成，下次启动 AnyRun 时生效 */
       /* 若 colors.css 存在则覆盖上方 fallback；缺失则静默回退 */
-      @import "colors.css";
+      ${optionalString (config.desktop.theme.enable or false) ''@import "colors.css";''}
 
       ${baseCssRules}
     '';

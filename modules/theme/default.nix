@@ -12,175 +12,86 @@ let
   cfg = config.desktop.theme;
   paletteLib = import ./palette.nix { inherit lib; };
 
-  # 生成 darkman 配置文件内容
-  darkmanConfig = ''
+  # 只有自动模式提供位置，否则 Darkman 会在下一次日出/日落覆盖固定模式。
+  darkmanConfig = optionalString (cfg.mode == "auto") ''
     lat: ${toString cfg.solar.latitude}
     lng: ${toString cfg.solar.longitude}
-    usegeoclue: ${if cfg.solar.useGeoclue then "true" else "false"}
-    portal: true
+  '' + ''
+    usegeoclue: ${boolToString (cfg.mode == "auto" && cfg.solar.useGeoclue)}
+    portal: ${boolToString cfg.portal.enable}
   '';
 
-  # ── 同步脚本：将 runtime SSOT 同步到宿主机可变配置 ──
-  # 设计：Hook 仅写 $RUNTIME_DIR/desktop-theme/*（SSOT），本脚本负责把
-  # runtime 的 gtk-settings.ini 拷贝到 $XDG_CONFIG_HOME/gtk-{3,4}.0/settings.ini。
-  # 自愈：若 runtime 缺失则内联播种。
-  # PATH 加固：systemd user 服务环境极简，需显式注入常用工具
-  themeSyncScriptBin = pkgs.writeShellScriptBin "theme-sync-apply" ''
-    #!/usr/bin/env bash
-    set -uo pipefail
-    export PATH="${pkgs.coreutils}/bin:${pkgs.gnugrep}/bin:${pkgs.gnused}/bin:${pkgs.bash}/bin:${pkgs.systemd}/bin:${pkgs.darkman}/bin:${pkgs.diffutils}/bin:$PATH"
-
+  # 同目录原子替换，避免读者看到半份 CSS、GTK 配置或完成标记。
+  themeFiles = ''
     RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
     THEME_DIR="$RUNTIME_DIR/desktop-theme"
-    SRC="$THEME_DIR/gtk-settings.ini"
+    CONFIG_DIR="''${XDG_CONFIG_HOME:-$HOME/.config}"
+    mkdir -p "$THEME_DIR"
+    atomic_write() {
+      local dst="$1" tmp
+      mkdir -p "$(dirname "$dst")"
+      tmp=$(mktemp "$dst.XXXXXX")
+      if ! install -Dm644 /dev/stdin "$tmp" || ! mv -fT "$tmp" "$dst"; then
+        rm -f "$tmp"
+        return 1
+      fi
+    }
+    sync_gtk() {
+      local dst
+      for dst in "$CONFIG_DIR"/gtk-{3,4}.0/settings.ini; do
+        if ! ${pkgs.diffutils}/bin/cmp -s "$THEME_DIR/gtk-settings.ini" "$dst"; then
+          atomic_write "$dst" < "$THEME_DIR/gtk-settings.ini"
+        fi
+      done
+    }
+  '';
 
-    if [ -d "$SRC" ]; then
-      echo "[theme-sync] error: $SRC is a directory." >&2
-      exit 0
+  # 正常切换直接调用 sync_gtk。路径单元只负责外部修改和删除后的修复。
+  themeSyncScriptBin = pkgs.writeShellScriptBin "theme-sync-apply" ''
+    set -euo pipefail
+    export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.darkman ]}:$PATH"
+    ${themeFiles}
+    exec 9>"$THEME_DIR/apply.lock"
+    ${pkgs.util-linux}/bin/flock -w 15 9
+    if [ -f "$THEME_DIR/gtk-settings.ini" ]; then
+      sync_gtk
+    else
+      mode=$(darkman get)
+      exec 9>&-
+      THEME_SEED=1 exec ${themeSwitchScript} "$mode"
     fi
-      if [ -e "$THEME_DIR" ] && [ ! -d "$THEME_DIR" ]; then
-        echo "[theme-sync] error: $THEME_DIR exists but not a directory" >&2
-        exit 0
-      fi
-
-      if [ ! -f "$SRC" ]; then
-        echo "[theme-sync] SRC missing, seeding inline..." >&2
-        SEED_MODE=""
-        if command -v darkman >/dev/null 2>&1; then
-          if ! SEED_MODE="$(${pkgs.darkman}/bin/darkman get)"; then
-            echo "[theme-sync] warn: darkman get failed, fallback to host probing" >&2
-            SEED_MODE=""
-          fi
-        fi
-        if [ "$SEED_MODE" != "dark" ] && [ "$SEED_MODE" != "light" ]; then
-          GTK_HOST="''${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0/settings.ini"
-          if [ -f "$GTK_HOST" ] && ${pkgs.gnugrep}/bin/grep -q "gtk-theme-name.*-dark" "$GTK_HOST"; then
-            SEED_MODE="dark"
-          elif [ -f "$GTK_HOST" ] && ${pkgs.gnugrep}/bin/grep -q "gtk-application-prefer-dark-theme=1" "$GTK_HOST"; then
-            SEED_MODE="dark"
-          elif [ -f "$GTK_HOST" ] && ${pkgs.gnugrep}/bin/grep -q "gtk-theme-name" "$GTK_HOST"; then
-            SEED_MODE="light"
-          else
-            SEED_MODE="${if cfg.mode != "auto" then cfg.mode else "dark"}"
-          fi
-        fi
-      # 边界：非法值兜底
-      if [ "$SEED_MODE" != "dark" ] && [ "$SEED_MODE" != "light" ]; then
-        SEED_MODE="dark"
-      fi
-      mkdir -p "$THEME_DIR" || {
-        echo "[theme-sync] error: failed to create $THEME_DIR" >&2
-        exit 0
-      }
-      echo "$SEED_MODE" > "$THEME_DIR/mode" || echo "[theme-sync] warn: failed to write mode" >&2
-      if [ "$SEED_MODE" = "dark" ]; then
-        GTK_THEME="${cfg.dark.gtkTheme}"
-        ICON_THEME="${cfg.dark.iconTheme}"
-        CURSOR_NAME="${cfg.dark.cursor.name}"
-        CURSOR_SIZE="${toString cfg.dark.cursor.size}"
-        PREF_DARK=1
-      else
-        GTK_THEME="${cfg.light.gtkTheme}"
-        ICON_THEME="${cfg.light.iconTheme}"
-        CURSOR_NAME="${cfg.light.cursor.name}"
-        CURSOR_SIZE="${toString cfg.light.cursor.size}"
-        PREF_DARK=0
-      fi
-      GTK_SETTINGS_CONTENT="[Settings]
-gtk-theme-name=$GTK_THEME
-gtk-icon-theme-name=$ICON_THEME
-gtk-cursor-theme-name=$CURSOR_NAME
-gtk-cursor-theme-size=$CURSOR_SIZE
-gtk-application-prefer-dark-theme=$PREF_DARK
-"
-      if ! printf '%s' "$GTK_SETTINGS_CONTENT" | ${pkgs.coreutils}/bin/install -Dm644 /dev/stdin "$SRC"; then
-        echo "[theme-sync] warn: install seed failed, fallback to shell redirect for $SRC" >&2
-        if ! printf '%s' "$GTK_SETTINGS_CONTENT" > "$SRC"; then
-          echo "[theme-sync] error: failed to seed $SRC" >&2
-          exit 0
-        fi
-      fi
-      if [ ! -f "$SRC" ]; then
-        echo "[theme-sync] error: inline seeding failed, $SRC still missing" >&2
-        exit 0
-      fi
-      echo "[theme-sync] seeded runtime with mode=$SEED_MODE" >&2
-    fi
-
-    # 同步到宿主机（幂等：内容相同时跳过，避免频繁触发）
-    for ver in "3.0" "4.0"; do
-      DST="''${XDG_CONFIG_HOME:-$HOME/.config}/gtk-$ver/settings.ini"
-      if [ -f "$DST" ] && ${pkgs.diffutils}/bin/diff -q "$SRC" "$DST" >/dev/null 2>&1; then
-        continue
-      fi
-      if [ -d "$DST" ]; then
-        echo "[theme-sync] error: $DST is a directory, skipping" >&2
-        continue
-      fi
-      mkdir -p "$(dirname "$DST")" || true
-      if ! ${pkgs.coreutils}/bin/install -Dm644 "$SRC" "$DST"; then
-        echo "[theme-sync] warn: install sync failed, fallback to cp for $DST" >&2
-        if ! ${pkgs.coreutils}/bin/cp -f "$SRC" "$DST"; then
-          echo "[theme-sync] warn: failed to sync $SRC -> $DST" >&2
-        fi
-      fi
-    done
   '';
   themeSyncScript = "${themeSyncScriptBin}/bin/theme-sync-apply";
 
   # 全局主题切换 Hook 脚本（部署到 XDG_DATA_DIRS/darkman/）
-  # 架构：runtime 为 Single Source of Truth，Hook 仅写 runtime，同步由 theme-sync.service 完成
-  # PATH 策略：systemd/darkman 环境极简，需显式注入。
-  # 契约：hookBasePackages 由 theme 内部固定；
-  # 各功能模块仅允许经 `desktop.theme.hookExtraPackages` 追加（多定义自动拼接，不丢 base）。
-  # 关键二进制 dconf/gsettings 走绝对路径，不依赖 PATH 拼接。
+  # Darkman 异步触发，mode 只在配置、广播及刷新钩子全部完成后发布。
   themeSwitchScript = pkgs.writeShellScript "theme-switch" ''
-    #!/usr/bin/env bash
-    set -uo pipefail
+    set -euo pipefail
     DCONF_BIN="${pkgs.dconf}/bin/dconf"
     GSETTINGS_BIN="${pkgs.glib}/bin/gsettings"
     export PATH="${lib.makeBinPath (cfg.hookBasePackages ++ cfg.hookExtraPackages)}:$PATH"
+    export GIO_EXTRA_MODULES="${pkgs.dconf.lib}/lib/gio/modules''${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
+    export GSETTINGS_BACKEND=dconf
+    export XDG_DATA_DIRS="${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:''${XDG_DATA_DIRS:-/run/current-system/sw/share}"
+    MODE="''${1:-}"
+    case "$MODE" in dark|light) ;; *) echo "Invalid theme: $MODE" >&2; exit 2 ;; esac
+    ${themeFiles}
+    exec 9>"$THEME_DIR/apply.lock"
+    ${pkgs.util-linux}/bin/flock -w 15 9
+    rm -f "$THEME_DIR/mode"
 
-    MODE="''${1:-dark}"
-    # 边界：非法模式兜底为 dark，避免未定义行为
-    if [ "$MODE" != "dark" ] && [ "$MODE" != "light" ]; then
-      echo "[theme-switch] warn: invalid MODE=$MODE, fallback to dark" >&2
-      MODE="dark"
-    fi
-    RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-    THEME_DIR="$RUNTIME_DIR/desktop-theme"
-
-    # 边界：THEME_DIR 若为文件而非目录
-    if [ -e "$THEME_DIR" ] && [ ! -d "$THEME_DIR" ]; then
-      echo "[theme-switch] error: $THEME_DIR is not a directory" >&2
-      exit 0
-    fi
-    # 边界：gtk-settings.ini 若为目录而非文件
-    if [ -d "$THEME_DIR/gtk-settings.ini" ]; then
-      echo "[theme-switch] error: $THEME_DIR/gtk-settings.ini is a directory" >&2
-      exit 0
-    fi
-
-    mkdir -p "$THEME_DIR" || {
-      echo "[theme-switch] error: failed to create $THEME_DIR" >&2
-      exit 0
-    }
-    echo "$MODE" > "$THEME_DIR/mode" || echo "[theme-switch] warn: failed to write mode" >&2
-
-    # ── 2. 选取当前模式的主题变量（仅核心 GTK/光标/dconf，Niri 等由各模块自注入） ──
+    # 选取当前模式的主题变量（仅核心 GTK/光标/dconf，Niri 等由各模块自注入） ──
     if [ "$MODE" = "dark" ]; then
       GTK_THEME="${cfg.dark.gtkTheme}"
       ICON_THEME="${cfg.dark.iconTheme}"
       CURSOR_NAME="${cfg.dark.cursor.name}"
       CURSOR_SIZE="${toString cfg.dark.cursor.size}"
-      COLOR_SCHEME="prefer-dark"
       DCONF_COLOR_SCHEME="'prefer-dark'"
     else
       GTK_THEME="${cfg.light.gtkTheme}"
       ICON_THEME="${cfg.light.iconTheme}"
       CURSOR_NAME="${cfg.light.cursor.name}"
       CURSOR_SIZE="${toString cfg.light.cursor.size}"
-      COLOR_SCHEME="prefer-light"
       DCONF_COLOR_SCHEME="'prefer-light'"
     fi
 
@@ -192,60 +103,80 @@ gtk-cursor-theme-name=$CURSOR_NAME
 gtk-cursor-theme-size=$CURSOR_SIZE
 gtk-application-prefer-dark-theme=$([ "$MODE" = "dark" ] && echo 1 || echo 0)
 "
-    if ! printf '%s' "$GTK_SETTINGS_CONTENT" | ${pkgs.coreutils}/bin/install -Dm644 /dev/stdin "$THEME_DIR/gtk-settings.ini"; then
-      printf '%s' "$GTK_SETTINGS_CONTENT" > "$THEME_DIR/gtk-settings.ini" || echo "[theme-switch] error: failed to write gtk-settings.ini" >&2
-    fi
+    printf '%s' "$GTK_SETTINGS_CONTENT" | atomic_write "$THEME_DIR/gtk-settings.ini"
+    # 与 theme-sync 共用同步逻辑，不等待另一个 systemd 任务。
+    sync_gtk
 
-    # 触发同步服务（异步，避免与 theme-sync 互调导致 fork 炸弹）
-    # fail-loud：失败必须进 journal，不再 || true 吞掉
-    if command -v systemctl >/dev/null 2>&1; then
-      if ! systemctl --user start --no-block theme-sync.service; then
-        echo "[theme-switch] error: systemctl trigger theme-sync failed MODE=$MODE" >&2
+    # gsettings 使用 dconf 后端。缺失 schema 时仍可直接写入 dconf。
+    set_interface() {
+      if ! "$GSETTINGS_BIN" set org.gnome.desktop.interface "$1" "$2"; then
+        echo "[theme-switch] gsettings set $1 failed, falling back to dconf write" >&2
+        "$DCONF_BIN" write "/org/gnome/desktop/interface/$1" "$2"
       fi
-    else
-      echo "[theme-switch] error: systemctl not found, skip theme-sync trigger MODE=$MODE" >&2
-    fi
-
-    # ── 4. 通过 dconf/gsettings 广播（绝对路径，不依赖 PATH；fail-loud） ──
-    if [ ! -x "$DCONF_BIN" ]; then
-      echo "[theme-switch] error: DCONF_BIN not executable: $DCONF_BIN MODE=$MODE" >&2
-    else
-      if ! "$DCONF_BIN" write /org/gnome/desktop/interface/color-scheme "$DCONF_COLOR_SCHEME"; then echo "[theme-switch] error: dconf write color-scheme failed MODE=$MODE" >&2; fi
-      if ! "$DCONF_BIN" write /org/gnome/desktop/interface/gtk-theme "'$GTK_THEME'"; then echo "[theme-switch] error: dconf write gtk-theme failed MODE=$MODE" >&2; fi
-      if ! "$DCONF_BIN" write /org/gnome/desktop/interface/icon-theme "'$ICON_THEME'"; then echo "[theme-switch] error: dconf write icon-theme failed MODE=$MODE" >&2; fi
-      if ! "$DCONF_BIN" write /org/gnome/desktop/interface/cursor-theme "'$CURSOR_NAME'"; then echo "[theme-switch] error: dconf write cursor-theme failed MODE=$MODE" >&2; fi
-      if ! "$DCONF_BIN" write /org/gnome/desktop/interface/cursor-size "$CURSOR_SIZE"; then echo "[theme-switch] error: dconf write cursor-size failed MODE=$MODE" >&2; fi
-    fi
-    if [ ! -x "$GSETTINGS_BIN" ]; then
-      echo "[theme-switch] error: GSETTINGS_BIN not executable: $GSETTINGS_BIN MODE=$MODE" >&2
-    else
-      if ! "$GSETTINGS_BIN" set org.gnome.desktop.interface color-scheme "$COLOR_SCHEME"; then echo "[theme-switch] error: gsettings set color-scheme failed MODE=$MODE" >&2; fi
-      if ! "$GSETTINGS_BIN" set org.gnome.desktop.interface gtk-theme "$GTK_THEME"; then echo "[theme-switch] error: gsettings set gtk-theme failed MODE=$MODE" >&2; fi
-      if ! "$GSETTINGS_BIN" set org.gnome.desktop.interface icon-theme "$ICON_THEME"; then echo "[theme-switch] error: gsettings set icon-theme failed MODE=$MODE" >&2; fi
-      if ! "$GSETTINGS_BIN" set org.gnome.desktop.interface cursor-theme "$CURSOR_NAME"; then echo "[theme-switch] error: gsettings set cursor-theme failed MODE=$MODE" >&2; fi
-      if ! "$GSETTINGS_BIN" set org.gnome.desktop.interface cursor-size "$CURSOR_SIZE"; then echo "[theme-switch] error: gsettings set cursor-size failed MODE=$MODE" >&2; fi
-    fi
+    }
+    set_interface color-scheme "$DCONF_COLOR_SCHEME"
+    set_interface gtk-theme "'$GTK_THEME'"
+    set_interface icon-theme "'$ICON_THEME'"
+    set_interface cursor-theme "'$CURSOR_NAME'"
+    set_interface cursor-size "$CURSOR_SIZE"
 
     # ── 5. 各模块 seedSafe 钩子（冷启动可安全执行，仅落盘，不阻塞） ─────
     ${lib.concatStringsSep "\n" cfg.hookFragmentsSeedSafe}
     # ── 6. 各模块 reload 钩子（需守护进程就绪，seed 阶段跳过） ──
     if [ -z "''${THEME_SEED:-}" ]; then
-    ${lib.concatStringsSep "\n" cfg.hookFragmentsReload}
-    ${lib.concatStringsSep "\n" cfg.hookFragments}
+      :
+      ${lib.concatStringsSep "\n" cfg.hookFragmentsReload}
+      ${lib.concatStringsSep "\n" cfg.hookFragments}
+      ${cfg.extraSwitchHooks}
     fi
-    ${cfg.extraSwitchHooks}
+    printf '%s\n' "$MODE" | atomic_write "$THEME_DIR/mode"
   '';
 
 
-  # theme-ctl 控制脚本（status 含 portal/dconf/hook 自检，非零退出；含 doctor）
-  themeCtlScript = pkgs.writeShellScriptBin "theme-ctl" ''
-    #!/usr/bin/env bash
-    set -euo pipefail
+  # Darkman 的 socket 和脚本分别异步更新。两者一致才算完成。
+  waitForTheme = ''
+    wait_for_theme() {
+      local expected="$1" i current
+      for ((i=0; i<150; i++)); do
+        if [ -s "$THEME_STATE" ] && current=$(darkman get) &&
+           [[ "$current" =~ ^(dark|light)$ ]] &&
+           [[ "$expected" == auto || "$expected" == "$current" ]] &&
+           [[ "$(cat "$THEME_STATE")" == "$current" ]]; then
+          return 0
+        fi
+        sleep 0.1
+      done
+      echo "等待主题 $expected 应用超时，请检查 journalctl --user -u darkman.service" >&2
+      return 1
+    }
+  '';
 
+  themeCtlScript = pkgs.writeShellScriptBin "theme-ctl" ''
+    set -euo pipefail
+    export PATH="${lib.makeBinPath cfg.hookBasePackages}:$PATH"
     RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
     THEME_STATE="$RUNTIME_DIR/desktop-theme/mode"
     DCONF_BIN="${pkgs.dconf}/bin/dconf"
     HOOK_SH="/etc/xdg/darkman/theme-switch.sh"
+    ${waitForTheme}
+
+    lock_command() {
+      exec 8>"$RUNTIME_DIR/theme-ctl.lock"
+      ${pkgs.util-linux}/bin/flock -w 20 8
+    }
+
+    apply_mode() {
+      local current
+      current=$(darkman get)
+      if [[ "$current" == "$1" ]]; then
+        # 同模式 set 不产生事件，显式修复缺失的文件。
+        timeout 15s ${themeSwitchScript} "$1"
+      else
+        rm -f "$THEME_STATE"
+        darkman set "$1"
+      fi
+      wait_for_theme "$1"
+    }
 
     usage() {
       echo "用法: theme-ctl <status [--strict]|doctor|set dark|set light|auto|toggle>"
@@ -253,10 +184,10 @@ gtk-application-prefer-dark-theme=$([ "$MODE" = "dark" ] && echo 1 || echo 0)
       echo "命令:"
       echo "  status [--strict]  显示当前主题状态（含 portal/dconf/hook 自检；--strict 下不一致即非零）"
       echo "  doctor          只读深度诊断（portal 聚合/dconf/hook PATH），FAIL 即非零"
-      echo "  set dark        强制切换为深色模式（切换后需重启 App，见 README）"
-      echo "  set light       强制切换为浅色模式（切换后需重启 App，见 README）"
+      echo "  set dark        强制切换为深色模式"
+      echo "  set light       强制切换为浅色模式"
       echo "  auto            切换为根据太阳起落自适应模式"
-      echo "  toggle          翻转当前主题（切换后需重启 App）"
+      echo "  toggle          翻转当前主题"
     }
 
     get_current_mode() {
@@ -288,11 +219,34 @@ gtk-application-prefer-dark-theme=$([ "$MODE" = "dark" ] && echo 1 || echo 0)
       FAIL=0
       MODE=$(get_current_mode)
       echo "当前模式: $MODE"
+      if [[ ! -s "$THEME_STATE" ]] || ! grep -Exq 'dark|light' "$THEME_STATE"; then FAIL=1; fi
+      for app in waybar swaync anyrun; do
+        if ! cmp -s "$RUNTIME_DIR/desktop-theme/colors.css" "''${XDG_CONFIG_HOME:-$HOME/.config}/$app/colors.css"; then
+          echo "$app 调色板未同步" >&2
+          FAIL=1
+        fi
+      done
+      ${optionalString ((config.desktop.windowManager.niri.enable or false) && (config.desktop.windowManager.niri.themeIntegration.enable or false)) ''
+        focus=${escapeShellArg cfg.dark.niri.focusRingActiveColor}
+        if [[ "$MODE" == light ]]; then focus=${escapeShellArg cfg.light.niri.focusRingActiveColor}; fi
+        if ! grep -Fq "    active-color \"$focus\"" "$HOME/.config/niri/theme.kdl"; then
+          echo "Niri 焦点环未同步" >&2
+          FAIL=1
+        fi
+      ''}
+      for dst in "''${XDG_CONFIG_HOME:-$HOME/.config}"/gtk-{3,4}.0/settings.ini; do
+        if ! cmp -s "$RUNTIME_DIR/desktop-theme/gtk-settings.ini" "$dst"; then
+          echo "GTK 配置未同步: $dst" >&2
+          FAIL=1
+        fi
+      done
       if command -v darkman >/dev/null 2>&1; then
         if DM="$(darkman get)"; then
           echo "Darkman 模式: $DM"
+          if [[ "$DM" != "$MODE" ]]; then FAIL=1; fi
         else
           echo "Darkman 模式: 未运行" >&2
+          FAIL=1
         fi
       fi
       if [ -f "$RUNTIME_DIR/desktop-theme/gtk-settings.ini" ]; then
@@ -363,7 +317,7 @@ gtk-application-prefer-dark-theme=$([ "$MODE" = "dark" ] && echo 1 || echo 0)
       if command -v busctl >/dev/null 2>&1; then
         if AGGR="$(busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Settings Read ss "org.freedesktop.appearance" "color-scheme" 2>&1)"; then
           echo "portal 聚合 color-scheme: $AGGR (期望 $(expected_aggregate "$MODE"))"
-          if ! echo "$AGGR" | grep -q "$(expected_aggregate "$MODE")"; then
+          if ! echo "$AGGR" | grep -q "$(expected_aggregate "$MODE")$"; then
             echo "warn: portal 聚合值与 mode=$MODE 不一致" >&2
             FAIL=1
           fi
@@ -429,7 +383,9 @@ gtk-application-prefer-dark-theme=$([ "$MODE" = "dark" ] && echo 1 || echo 0)
     }
 
     do_doctor() {
-      FAIL=0
+      local status_failed=0
+      do_status --strict || status_failed=1
+      FAIL=$status_failed
       echo "MODE  EXPECTED_AGG  EXPECTED_DCONF"
       MODE=$(get_current_mode)
       echo "mode=$MODE aggregate=$(expected_aggregate "$MODE") dconf=$(expected_dconf "$MODE")"
@@ -489,39 +445,22 @@ gtk-application-prefer-dark-theme=$([ "$MODE" = "dark" ] && echo 1 || echo 0)
           usage
           exit 1
         fi
-        if command -v darkman >/dev/null 2>&1; then
-          darkman set "$TARGET_MODE"
-        else
-          ${themeSwitchScript} "$TARGET_MODE"
-        fi
-        echo "提示：沙箱 App（qq/firefox/wechat）为 ro 快照，需重启 App 方可跟随。"
+        lock_command
+        apply_mode "$TARGET_MODE"
         ;;
       auto)
-        echo "切换为自动日出/日落模式..."
-        if command -v systemctl >/dev/null 2>&1; then
-          if ! systemctl --user restart darkman.service; then
-            echo "[theme-ctl] error: systemctl restart darkman 失败" >&2
-            exit 1
-          fi
-        fi
-        echo "已恢复为自动自适应模式（需要 darkman.service 正常运行）"
+        ${optionalString (cfg.mode != "auto") ''
+          echo "当前 Nix 配置锁定了 ${cfg.mode}，请先将 desktop.theme.mode 设置为 auto。" >&2
+          exit 1
+        ''}
+        lock_command
+        systemctl --user restart darkman.service
+        wait_for_theme auto
         ;;
       toggle)
-        CURRENT=$(get_current_mode)
-        if [ "$CURRENT" != "dark" ] && [ "$CURRENT" != "light" ]; then
-          CURRENT="light"
-        fi
-        if [ "$CURRENT" = "dark" ]; then
-          NEW_MODE="light"
-        else
-          NEW_MODE="dark"
-        fi
-        if command -v darkman >/dev/null 2>&1; then
-          darkman set "$NEW_MODE"
-        else
-          ${themeSwitchScript} "$NEW_MODE"
-        fi
-        echo "提示：沙箱 App 为 ro 快照，需重启 App 方可跟随。"
+        lock_command
+        CURRENT=$(darkman get)
+        if [[ "$CURRENT" == dark ]]; then apply_mode light; else apply_mode dark; fi
         ;;
       *)
         usage
@@ -619,6 +558,7 @@ in
         foregroundDim = mkOption { type = types.str; default = paletteLib.palettes.dark.foregroundDim; description = "深色模式前景暗淡色。"; };
         border = mkOption { type = types.str; default = paletteLib.palettes.dark.border; description = "深色模式边框色。"; };
         activeBorder = mkOption { type = types.str; default = paletteLib.palettes.dark.activeBorder; description = "深色模式活动边框/强调色。"; };
+        onAccent = mkOption { type = types.str; default = paletteLib.palettes.dark.onAccent; description = "强调色背景上的文字颜色。"; };
         accent = mkOption { type = types.str; default = paletteLib.palettes.dark.accent; description = "深色模式强调色。"; };
         hoverBg = mkOption { type = types.str; default = paletteLib.palettes.dark.hoverBg; description = "深色模式悬停背景。"; };
         hoverBgLight = mkOption { type = types.str; default = paletteLib.palettes.dark.hoverBgLight; description = "深色模式浅悬停背景。"; };
@@ -635,6 +575,7 @@ in
         foregroundDim = mkOption { type = types.str; default = paletteLib.palettes.light.foregroundDim; description = "浅色模式前景暗淡色。"; };
         border = mkOption { type = types.str; default = paletteLib.palettes.light.border; description = "浅色模式边框色。"; };
         activeBorder = mkOption { type = types.str; default = paletteLib.palettes.light.activeBorder; description = "浅色模式活动边框/强调色。"; };
+        onAccent = mkOption { type = types.str; default = paletteLib.palettes.light.onAccent; description = "强调色背景上的文字颜色。"; };
         accent = mkOption { type = types.str; default = paletteLib.palettes.light.accent; description = "浅色模式强调色。"; };
         hoverBg = mkOption { type = types.str; default = paletteLib.palettes.light.hoverBg; description = "浅色模式悬停背景。"; };
         hoverBgLight = mkOption { type = types.str; default = paletteLib.palettes.light.hoverBgLight; description = "浅色模式浅悬停背景。"; };
@@ -661,8 +602,8 @@ in
         size = mkOption { type = types.int; default = 24; description = "深色模式下的光标尺寸。"; };
       };
       niri = {
-        focusRingActiveColor = mkOption { type = types.str; default = "#7fc8ff"; description = "深色模式下 Niri 焦点环活动颜色。"; };
-        borderActiveColor = mkOption { type = types.str; default = "#ffc87f"; description = "深色模式下 Niri 边框活动颜色。"; };
+        focusRingActiveColor = mkOption { type = types.str; default = "#1e66f5"; description = "深色模式下 Niri 焦点环活动颜色。"; };
+        borderActiveColor = mkOption { type = types.str; default = "#df8e1d"; description = "深色模式下 Niri 边框活动颜色。"; };
         inactiveColor = mkOption { type = types.str; default = "#505050"; description = "深色模式下 Niri 非活动颜色。"; };
       };
       wallpaper = mkOption {
@@ -688,8 +629,8 @@ in
         size = mkOption { type = types.int; default = 24; description = "浅色模式下的光标尺寸。"; };
       };
       niri = {
-        focusRingActiveColor = mkOption { type = types.str; default = "#1e66f5"; description = "浅色模式下 Niri 焦点环活动颜色。"; };
-        borderActiveColor = mkOption { type = types.str; default = "#df8e1d"; description = "浅色模式下 Niri 边框活动颜色。"; };
+        focusRingActiveColor = mkOption { type = types.str; default = "#7fc8ff"; description = "浅色模式下 Niri 焦点环活动颜色。"; };
+        borderActiveColor = mkOption { type = types.str; default = "#ffc87f"; description = "浅色模式下 Niri 边框活动颜色。"; };
         inactiveColor = mkOption { type = types.str; default = "#9ca0b0"; description = "浅色模式下 Niri 非活动颜色。"; };
       };
       wallpaper = mkOption {
@@ -798,20 +739,9 @@ in
           else
             UNIFIED_CSS=${lib.escapeShellArg (paletteLib.toCss cfg.palette.light)}
           fi
-          UNIFIED_DIR="$RUNTIME_DIR/desktop-theme"
-          mkdir -p "$UNIFIED_DIR" || true
-          if ! printf '%s' "$UNIFIED_CSS" | ${pkgs.coreutils}/bin/install -Dm644 /dev/stdin "$UNIFIED_DIR/colors.css"; then
-            echo "[theme-switch] warn: install colors.css failed, fallback to redirect" >&2
-            printf '%s' "$UNIFIED_CSS" > "$UNIFIED_DIR/colors.css" || echo "[theme-switch] warn: failed to write unified colors.css" >&2
-          fi
-          # 相对导入支持：写入 $XDG_CONFIG_HOME 旁的 colors.css (使 @import "colors.css" 生效)
+          printf '%s' "$UNIFIED_CSS" | atomic_write "$THEME_DIR/colors.css"
           for app in waybar swaync anyrun; do
-            DST="''${XDG_CONFIG_HOME:-$HOME/.config}/$app/colors.css"
-            mkdir -p "$(dirname "$DST")" || true
-            if ! printf '%s' "$UNIFIED_CSS" | ${pkgs.coreutils}/bin/install -Dm644 /dev/stdin "$DST"; then
-              echo "[theme-switch] warn: install $app/colors.css failed, fallback to redirect" >&2
-              printf '%s' "$UNIFIED_CSS" > "$DST" || echo "[theme-switch] warn: failed to write $app/colors.css" >&2
-            fi
+            atomic_write "$CONFIG_DIR/$app/colors.css" < "$THEME_DIR/colors.css"
           done
         ''
       ];
@@ -850,7 +780,7 @@ in
         description = "Framework for dark-mode and light-mode transitions (Darkman)";
         documentation = [ "man:darkman(1)" ];
         partOf = [ "graphical-session.target" ];
-        after = [ "graphical-session.target" "theme-seed.service" ];
+        after = [ "graphical-session.target" ];
         wantedBy = [ "graphical-session.target" ];
         unitConfig = {
           ConditionEnvironment = "WAYLAND_DISPLAY";
@@ -858,6 +788,15 @@ in
         serviceConfig = {
           Type = "dbus";
           BusName = "nl.whynothugo.darkman";
+          ExecStartPre = "${pkgs.writeShellScript "darkman-prepare" ''
+            set -eu
+            rm -f "$XDG_RUNTIME_DIR/desktop-theme/mode"
+            ${optionalString (cfg.mode != "auto") ''
+              cache="''${XDG_CACHE_HOME:-$HOME/.cache}/darkman"
+              mkdir -p "$cache"
+              printf %s ${cfg.mode} > "$cache/mode.txt"
+            ''}
+          ''}";
           ExecStart = "${pkgs.darkman}/bin/darkman run";
           Restart = "on-failure";
           TimeoutStopSec = 15;
@@ -866,88 +805,31 @@ in
         };
         environment = {
           XDG_CONFIG_DIRS = "/etc/xdg";
-          XDG_DATA_DIRS = "/etc/xdg";
+          XDG_DATA_DIRS = "/etc/xdg:/run/current-system/sw/share:/etc/profiles/per-user/%u/share";
         };
       };
 
-      # 5a. Systemd 用户服务：theme-seed 冷启动播种（SSOT 自愈，解决 No transition 时未初始化）
+      # 等待 Darkman 首次回调，禁止在其启动之前猜测模式。
       systemd.user.services.theme-seed = {
-        description = "Seed desktop-theme runtime SSOT if missing (cold-boot self-heal)";
+        description = "Wait for the initial Darkman theme";
         partOf = [ "graphical-session.target" ];
-        after = [ "systemd-tmpfiles-setup.service" ];
-        before = [ "darkman.service" ];
+        wants = [ "darkman.service" ];
+        after = [ "darkman.service" ];
+        before = [ "swaync.service" "waybar.service" ];
         wantedBy = [ "graphical-session.target" ];
-        unitConfig = { };
+        unitConfig.ConditionEnvironment = "WAYLAND_DISPLAY";
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
           RuntimeDirectory = "desktop-theme";
           RuntimeDirectoryMode = "0755";
-          ExecCondition = "${pkgs.bash}/bin/bash -c '! test -f %t/desktop-theme/gtk-settings.ini'";
           ExecStart = "${pkgs.writeShellScript "theme-seed-apply" ''
-            #!/usr/bin/env bash
-            set -uo pipefail
-            export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.bash pkgs.systemd pkgs.darkman pkgs.diffutils ]}:$PATH"
-            RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-            THEME_DIR="$RUNTIME_DIR/desktop-theme"
-            SRC="$THEME_DIR/gtk-settings.ini"
-            echo "[theme-seed] invoked RUNTIME_DIR=$RUNTIME_DIR SRC=$SRC" >&2
-            if [ -f "$SRC" ]; then
-              echo "[theme-seed] already exists, skip" >&2
-              exit 0
-            fi
-            if [ -d "$SRC" ]; then
-              echo "[theme-seed] error: $SRC is a directory" >&2
-              exit 0
-            fi
-            if [ -e "$THEME_DIR" ] && [ ! -d "$THEME_DIR" ]; then
-              echo "[theme-seed] error: $THEME_DIR is not a directory" >&2
-              exit 0
-            fi
-            echo "[theme-seed] seeding runtime..." >&2
-            SEED_MODE="${cfg.mode}"
-            if [ "$SEED_MODE" = "auto" ]; then
-              SEED_MODE="dark"
-              if command -v darkman >/dev/null 2>&1; then
-                if DM="$(${pkgs.darkman}/bin/darkman get)"; then
-                  if [ "$DM" = "dark" ] || [ "$DM" = "light" ]; then SEED_MODE="$DM"; fi
-                else
-                  echo "[theme-seed] warn: darkman get failed" >&2
-                fi
-              fi
-              GTK_HOST="''${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0/settings.ini"
-              if [ -f "$GTK_HOST" ] && ${pkgs.gnugrep}/bin/grep -q "gtk-theme-name.*-dark" "$GTK_HOST"; then
-                SEED_MODE="dark"
-              fi
-            fi
-            SWITCH_RC=0
-            # 分级：seed 阶段仅执行 seedSafe 片段，跳过 reload（swaync/waybar/awww）以根治 04:13 swaync-client 阻塞
-            if [ -x "/etc/xdg/darkman/theme-switch.sh" ]; then
-              if THEME_SEED=1 "/etc/xdg/darkman/theme-switch.sh" "$SEED_MODE" 2>&1 | sed 's/^/[theme-seed] switch stderr: /' >&2; then
-                :
-              else
-                SWITCH_RC=$?
-                echo "[theme-seed] warn: theme-switch.sh failed rc=$SWITCH_RC" >&2
-              fi
-            else
-              if THEME_SEED=1 "${themeSwitchScript}" "$SEED_MODE" 2>&1 | sed 's/^/[theme-seed] switch-nix stderr: /' >&2; then
-                :
-              else
-                SWITCH_RC=$?
-                echo "[theme-seed] warn: nix switch script failed rc=$SWITCH_RC" >&2
-              fi
-            fi
-            if [ -f "$SRC" ]; then
-              echo "[theme-seed] seeded successfully" >&2
-              if command -v systemctl >/dev/null 2>&1; then
-                if systemctl --user start --no-block theme-sync.service 2>&1 | sed 's/^/[theme-seed] systemctl stderr: /' >&2; then
-                  :
-                else
-                  echo "[theme-seed] warn: systemctl trigger failed rc=$?" >&2
-                fi
-              fi
-            else
-              echo "[theme-seed] error: seeding failed, $SRC still missing" >&2
+            set -euo pipefail
+            export PATH="${lib.makeBinPath [ pkgs.darkman pkgs.coreutils ]}:$PATH"
+            THEME_STATE="$XDG_RUNTIME_DIR/desktop-theme/mode"
+            ${waitForTheme}
+            if ! wait_for_theme auto || [ ! -f "$XDG_RUNTIME_DIR/desktop-theme/gtk-settings.ini" ]; then
+              THEME_SEED=1 exec ${themeSwitchScript} "$(darkman get)"
             fi
           ''}";
         };
@@ -979,11 +861,9 @@ in
         description = "Watch runtime GTK theme for changes and trigger sync";
         wantedBy = [ "graphical-session.target" ];
         partOf = [ "graphical-session.target" ];
-        unitConfig = {
-          TriggerLimitIntervalSec = "2s";
-          TriggerLimitBurst = 1;
-        };
         pathConfig = {
+          TriggerLimitIntervalSec = "2s";
+          TriggerLimitBurst = 20;
           PathChanged = "%t/desktop-theme/gtk-settings.ini";
           Unit = "theme-sync.service";
         };
@@ -1045,18 +925,6 @@ in
             # 覆盖 HM 生成的只读文件：强制不启用其 settings.ini，交由同步服务管理
             xdg.configFile."gtk-3.0/settings.ini".enable = lib.mkForce false;
             xdg.configFile."gtk-4.0/settings.ini".enable = lib.mkForce false;
-
-            # 登录时确保目录存在并通过 install 声明式填充
-            # HM 已通过 xdg.configFile.enable=false 禁用 store symlink，
-            # 此处仅通过 systemd.tmpfiles 的 "d" 保证目录，但为兼容首次激活仍显式 mkdir
-            home.activation.themeGtkCleanup = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-              ${pkgs.coreutils}/bin/mkdir -p "$HOME/.config/gtk-3.0" "$HOME/.config/gtk-4.0" || true
-              # 若 runtime 已存在，则通过 install 声明式填充
-              if [ -f "''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/desktop-theme/gtk-settings.ini" ]; then
-                ${pkgs.coreutils}/bin/install -Dm644 "''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/desktop-theme/gtk-settings.ini" "$HOME/.config/gtk-3.0/settings.ini" || echo "[theme-hm] warn: failed to sync gtk-3.0" >&2
-                ${pkgs.coreutils}/bin/install -Dm644 "''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/desktop-theme/gtk-settings.ini" "$HOME/.config/gtk-4.0/settings.ini" || echo "[theme-hm] warn: failed to sync gtk-4.0" >&2
-              fi
-            '';
           })
         ];
       };

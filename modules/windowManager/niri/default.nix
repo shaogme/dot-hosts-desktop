@@ -406,7 +406,7 @@ in
 
         activeColor = mkOption {
           type = types.str;
-          default = "#7fc8ff";
+          default = "#1e66f5";
           description = "当前活动监视器上活动窗口的焦点环颜色。";
         };
 
@@ -845,9 +845,11 @@ in
         # 原子替换后会自行重新加载配置，无需对整份配置再次发 IPC reload。
         NIRI_THEME_DIR="$HOME/.config/niri"
         if [ -e "$NIRI_THEME_DIR" ] && [ ! -d "$NIRI_THEME_DIR" ]; then
-          echo "[theme-switch] warn: $NIRI_THEME_DIR is not a directory" >&2
+          echo "[theme-switch] error: $NIRI_THEME_DIR is not a directory" >&2
+          exit 1
         elif ! mkdir -p "$NIRI_THEME_DIR"; then
           echo "[theme-switch] warn: failed to create $NIRI_THEME_DIR" >&2
+          exit 1
         else
           NIRI_THEME_CONTENT="layout {
         focus-ring {
@@ -867,6 +869,7 @@ in
             || ! ${pkgs.coreutils}/bin/mv -f "$NIRI_THEME_TMP" "$NIRI_THEME_FILE"; then
             ${pkgs.coreutils}/bin/rm -f "$NIRI_THEME_TMP"
             echo "[theme-switch] warn: failed to update Niri theme include" >&2
+            exit 1
           fi
         fi
       ''];

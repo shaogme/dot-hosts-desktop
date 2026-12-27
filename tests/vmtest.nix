@@ -322,9 +322,12 @@ pkgs.testers.nixosTest {
 
           # 3. 验证 darkman 配置文件
           server.succeed("test -f /etc/xdg/darkman/config.yaml")
-          server.succeed("grep -q '^lat:' /etc/xdg/darkman/config.yaml")
-          server.succeed("grep -q '^lng:' /etc/xdg/darkman/config.yaml")
-          server.succeed("grep -q '^portal: true' /etc/xdg/darkman/config.yaml")
+          if ${if serverCfg.desktop.theme.mode == "auto" then "True" else "False"}:
+              server.succeed("grep -q '^lat:' /etc/xdg/darkman/config.yaml")
+              server.succeed("grep -q '^lng:' /etc/xdg/darkman/config.yaml")
+          else:
+              server.fail("grep -Eq '^(lat|lng):|^usegeoclue: true' /etc/xdg/darkman/config.yaml")
+          server.succeed("grep -q '^portal: ${pkgs.lib.boolToString serverCfg.desktop.theme.portal.enable}' /etc/xdg/darkman/config.yaml")
 
           # 4. 验证主题切换钩子脚本（绝对路径 + 无静默掩盖）
           server.succeed("test -f /etc/xdg/darkman/theme-switch.sh")
