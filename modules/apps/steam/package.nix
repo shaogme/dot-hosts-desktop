@@ -50,6 +50,7 @@ let
     pkgs.procps
     pkgs.util-linux
     pkgs.strace
+    pkgs.ibus
 
     # 桌面与外设环境发现（官方 Depends: lsof, zenity, xdg-user-dirs, xdg-utils）
     pkgs.lsof
