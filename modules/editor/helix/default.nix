@@ -11,8 +11,59 @@ with lib;
 let
   cfg = config.desktop.editor.helix;
   themes = import ./themes.nix;
+  themePalette = config.desktop.theme.palette;
+  paletteLib = import ../../theme/palette.nix { inherit lib; };
 
   tomlFormat = pkgs.formats.toml { };
+
+  paletteTheme = mode: baseTheme:
+    let
+      palette = themePalette.${mode};
+      selected = paletteLib.composite palette.selectedBg palette.background;
+      card = paletteLib.toRgbColor palette.backgroundCard;
+    in
+    {
+      inherits = baseTheme;
+      "ui.background" = {
+        fg = palette.foreground;
+        bg = paletteLib.toRgbColor palette.background;
+      };
+      "ui.text" = palette.foreground;
+      "ui.text.focus" = palette.accent;
+      "ui.virtual" = palette.foregroundDim;
+      "ui.cursor" = {
+        fg = palette.onAccent;
+        bg = palette.accent;
+      };
+      "ui.cursor.primary" = {
+        fg = palette.onAccent;
+        bg = palette.accent;
+      };
+      "ui.cursorline" = { bg = card; };
+      "ui.cursorline.primary" = { bg = selected; };
+      "ui.selection" = { bg = selected; };
+      "ui.selection.primary" = { bg = selected; };
+      "ui.menu" = {
+        fg = palette.foreground;
+        bg = card;
+      };
+      "ui.menu.selected" = {
+        fg = palette.foreground;
+        bg = selected;
+      };
+      "ui.popup" = {
+        fg = palette.foreground;
+        bg = card;
+      };
+      warning = palette.warning;
+      error = palette.critical;
+    };
+
+  paletteThemes = {
+    "desktop-palette-dark" = paletteTheme "dark" "catppuccin_mocha";
+    "desktop-palette-light" = paletteTheme "light" "catppuccin_latte";
+  };
+  allThemes = recursiveUpdate paletteThemes cfg.themes;
 
   # 默认基础配置预设 (config.toml)
   defaultSettings = {
@@ -103,7 +154,7 @@ let
     nameValuePair "xdg/helix/themes/${name}.toml" {
       source = tomlFormat.generate "${name}.toml" themeData;
     }
-  ) cfg.themes);
+  ) allThemes);
 
   # Home Manager 对应的 xdg.configFile 配置
   baseHmConfigFiles = {
@@ -117,7 +168,7 @@ let
     nameValuePair "helix/themes/${name}.toml" {
       source = tomlFormat.generate "${name}.toml" themeData;
     }
-  ) cfg.themes);
+  ) allThemes);
 in
 {
   options.desktop.editor.helix = {
@@ -136,9 +187,9 @@ in
     };
 
     themePreset = mkOption {
-      type = types.enum [ "default" "catppuccin-mocha" "catppuccin-latte" "tokyo-night" "nord" ];
-      default = "catppuccin-mocha";
-      description = "Helix 终端文本编辑器的开箱即用视觉预设主题配色方案。";
+      type = types.enum [ "default" "catppuccin-mocha" "catppuccin-latte" "tokyo-night" "nord" "desktop-palette-dark" "desktop-palette-light" ];
+      default = if config.desktop.theme.enable or false then "desktop-palette-dark" else "catppuccin-mocha";
+      description = "Helix 终端文本编辑器的开箱即用视觉预设主题配色方案；desktop-palette-dark/light 会读取对应全局色板，Helix 配置固定选用其中一个主题。";
     };
 
     settings = mkOption {

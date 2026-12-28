@@ -602,9 +602,10 @@ in
         size = mkOption { type = types.int; default = 24; description = "深色模式下的光标尺寸。"; };
       };
       niri = {
-        focusRingActiveColor = mkOption { type = types.str; default = "#1e66f5"; description = "深色模式下 Niri 焦点环活动颜色。"; };
-        borderActiveColor = mkOption { type = types.str; default = "#df8e1d"; description = "深色模式下 Niri 边框活动颜色。"; };
-        inactiveColor = mkOption { type = types.str; default = "#505050"; description = "深色模式下 Niri 非活动颜色。"; };
+        focusRingActiveColor = mkOption { type = types.str; default = cfg.palette.dark.activeBorder; description = "深色模式下 Niri 焦点环活动颜色。"; };
+        borderActiveColor = mkOption { type = types.str; default = cfg.palette.dark.activeBorder; description = "深色模式下 Niri 边框活动颜色。"; };
+        inactiveColor = mkOption { type = types.str; default = cfg.palette.dark.foregroundDim; description = "深色模式下 Niri 非活动焦点环颜色。"; };
+        borderInactiveColor = mkOption { type = types.str; default = paletteLib.composite cfg.palette.dark.border cfg.palette.dark.background; description = "深色模式下 Niri 非活动静态边框颜色（全局边框色合成到背景色）。"; };
       };
       wallpaper = mkOption {
         type = types.nullOr (types.either types.path types.str);
@@ -629,9 +630,10 @@ in
         size = mkOption { type = types.int; default = 24; description = "浅色模式下的光标尺寸。"; };
       };
       niri = {
-        focusRingActiveColor = mkOption { type = types.str; default = "#7fc8ff"; description = "浅色模式下 Niri 焦点环活动颜色。"; };
-        borderActiveColor = mkOption { type = types.str; default = "#ffc87f"; description = "浅色模式下 Niri 边框活动颜色。"; };
-        inactiveColor = mkOption { type = types.str; default = "#9ca0b0"; description = "浅色模式下 Niri 非活动颜色。"; };
+        focusRingActiveColor = mkOption { type = types.str; default = cfg.palette.light.activeBorder; description = "浅色模式下 Niri 焦点环活动颜色。"; };
+        borderActiveColor = mkOption { type = types.str; default = cfg.palette.light.activeBorder; description = "浅色模式下 Niri 边框活动颜色。"; };
+        inactiveColor = mkOption { type = types.str; default = cfg.palette.light.foregroundDim; description = "浅色模式下 Niri 非活动焦点环颜色。"; };
+        borderInactiveColor = mkOption { type = types.str; default = paletteLib.composite cfg.palette.light.border cfg.palette.light.background; description = "浅色模式下 Niri 非活动静态边框颜色（全局边框色合成到背景色）。"; };
       };
       wallpaper = mkOption {
         type = types.nullOr (types.either types.path types.str);

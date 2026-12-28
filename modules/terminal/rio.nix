@@ -10,6 +10,8 @@ with lib;
 
 let
   cfg = config.desktop.terminal.rio;
+  themePalette = config.desktop.theme.palette;
+  paletteLib = import ../theme/palette.nix { inherit lib; };
 
   tomlFormat = pkgs.formats.toml { };
 
@@ -251,8 +253,37 @@ let
     };
   };
 
-  # 合并内置与用户自定义主题
-  allThemes = recursiveUpdate builtinThemes cfg.customThemes;
+  paletteTheme = mode: baseName:
+    let
+      palette = themePalette.${mode};
+      baseColors = builtinThemes.${baseName}.colors;
+    in
+    {
+      colors = baseColors // {
+        background = paletteLib.toRgbColor palette.background;
+        foreground = palette.foreground;
+        cursor = palette.accent;
+        vi-cursor = palette.accent;
+        tabs = palette.foregroundDim;
+        tabs-active = palette.foreground;
+        split = paletteLib.toRgbColor palette.backgroundCard;
+        split-active = palette.activeBorder;
+        selection-background = paletteLib.composite palette.selectedBg palette.background;
+        selection-foreground = palette.foreground;
+        search-match-background = paletteLib.toRgbColor palette.backgroundCard;
+        search-match-foreground = palette.warning;
+        search-focused-match-background = palette.warning;
+        search-focused-match-foreground = paletteLib.toRgbColor palette.background;
+      };
+    };
+
+  paletteThemes = {
+    "desktop-palette-dark" = paletteTheme "dark" "catppuccin-mocha";
+    "desktop-palette-light" = paletteTheme "light" "catppuccin-latte";
+  };
+
+  # Keep named presets intact and add palette-derived variants for adaptive mode.
+  allThemes = recursiveUpdate (builtinThemes // paletteThemes) cfg.customThemes;
 
   # 构建基础配置字典 (过滤掉 null 值)
   baseSettings = filterAttrs (n: v: v != null) {
@@ -498,21 +529,21 @@ in
     theme = mkOption {
       type = types.nullOr types.str;
       default = if config.desktop.theme.enable or false then null else "catppuccin-mocha";
-      description = "固定 Rio 配色主题名称（启用全局主题时留空自动跟随系统）（可使用内置主题如 catppuccin-mocha, catppuccin-latte, tokyo-night, nord, dracula, gruvbox-dark, one-dark，或在 customThemes 中声明）。";
+      description = "固定 Rio 配色主题名称（启用全局主题时留空自动跟随系统；可使用 desktop-palette-dark/light、内置主题或 customThemes 中声明的主题）。";
     };
 
     adaptiveTheme = {
       dark = mkOption {
         type = types.nullOr types.str;
         default = if (config.desktop.theme.enable or false) && cfg.theme == null && cfg.colors == { }
-          then "catppuccin-mocha" else null;
+          then "desktop-palette-dark" else null;
         description = "系统暗色模式下激活的主题名称。";
       };
 
       light = mkOption {
         type = types.nullOr types.str;
         default = if (config.desktop.theme.enable or false) && cfg.theme == null && cfg.colors == { }
-          then "catppuccin-latte" else null;
+          then "desktop-palette-light" else null;
         description = "系统明亮模式下激活的主题名称。";
       };
     };

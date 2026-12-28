@@ -71,7 +71,7 @@ let
     # 初始默认输出
     down_zero=$(format_bytes 0)
     up_zero=$(format_bytes 0)
-    init_text="<span size='7000' foreground='#a6e3a1'>⇣ $down_zero</span>"$'\n'"<span size='7000' foreground='#89b4fa'>⇡ $up_zero</span>"
+    init_text="<span size='7000'>⇣ $down_zero</span>"$'\n'"<span size='7000'>⇡ $up_zero</span>"
     ${pkgs.jq}/bin/jq -nc \
       --arg text "$init_text" \
       --arg tooltip "实时网速监控正在初始化..." \
@@ -112,7 +112,7 @@ let
       down_str=$(format_bytes "$total_rx_rate")
       up_str=$(format_bytes "$total_tx_rate")
 
-      text="<span size='7000' foreground='#a6e3a1'>⇣ $down_str</span>"$'\n'"<span size='7000' foreground='#89b4fa'>⇡ $up_str</span>"
+      text="<span size='7000'>⇣ $down_str</span>"$'\n'"<span size='7000'>⇡ $up_str</span>"
       tooltip="<b>网络实时上下行速率</b>"$'\n\n'"总下行: <b>$down_str</b>"$'\n'"总上行: <b>$up_str</b>"$'\n\n'"<b>活动网卡明细:</b>"$'\n'"$details"
 
       ${pkgs.jq}/bin/jq -nc \
@@ -323,13 +323,13 @@ let
       tooltip = false;
       format = "{icon}";
       format-icons = {
-        notification = "<span foreground='#f38ba8'><sup></sup></span>";
+        notification = "<sup></sup>";
         none = "";
-        dnd-notification = "<span foreground='#f38ba8'><sup></sup></span>";
+        dnd-notification = "<sup></sup>";
         dnd-none = "";
-        inhibited-notification = "<span foreground='#f38ba8'><sup></sup></span>";
+        inhibited-notification = "<sup></sup>";
         inhibited-none = "";
-        dnd-inhibited-notification = "<span foreground='#f38ba8'><sup></sup></span>";
+        dnd-inhibited-notification = "<sup></sup>";
         dnd-inhibited-none = "";
       };
       return-type = "json";
@@ -368,8 +368,8 @@ let
 
     cpu = {
       interval = 2;
-      format = "{icon} {usage}%";
-      format-icons = [ "󰪞" "󰪟" "󰪠" "󰪡" "󰪢" "󰪣" "󰪤" "󰪥" ];
+      format = "{icon}{usage}%";
+      format-icons = [ "󰪞 " "󰪟 " "󰪠 " "󰪡 " "󰪢 " "󰪣 " "󰪤 " "󰪥 " ];
       tooltip = true;
       tooltip-format = "CPU 使用率: {usage}%";
       on-click = cfg.commands.cpu;
@@ -377,8 +377,8 @@ let
 
     memory = {
       interval = 2;
-      format = "{icon} {percentage}%";
-      format-icons = [ "󰪞" "󰪟" "󰪠" "󰪡" "󰪢" "󰪣" "󰪤" "󰪥" ];
+      format = "{icon}{percentage}%";
+      format-icons = [ "󰪞 " "󰪟 " "󰪠 " "󰪡 " "󰪢 " "󰪣 " "󰪤 " "󰪥 " ];
       tooltip = true;
       tooltip-format = "内存使用率: {percentage}% ({used:0.1f}G/{total:0.1f}G)";
       on-click = cfg.commands.memory;
@@ -387,16 +387,16 @@ let
     network = {
       interval = if (netSpeedCfg.enable && netSpeedCfg.mode == "native") then netSpeedCfg.interval else 3;
       format = if (netSpeedCfg.enable && netSpeedCfg.mode == "native")
-        then "{icon} <span size='7000' foreground='#a6e3a1'>⇣{bandwidthDownBytes}</span> <span size='7000' foreground='#89b4fa'>⇡{bandwidthUpBytes}</span>"
+        then "{icon} <span size='7000'>⇣{bandwidthDownBytes}</span> <span size='7000'>⇡{bandwidthUpBytes}</span>"
         else "{icon}";
       format-wifi = if (netSpeedCfg.enable && netSpeedCfg.mode == "native")
-        then "{icon} <span size='7000' foreground='#a6e3a1'>⇣{bandwidthDownBytes}</span> <span size='7000' foreground='#89b4fa'>⇡{bandwidthUpBytes}</span>"
+        then "{icon} <span size='7000'>⇣{bandwidthDownBytes}</span> <span size='7000'>⇡{bandwidthUpBytes}</span>"
         else "{icon}";
       format-ethernet = if (netSpeedCfg.enable && netSpeedCfg.mode == "native")
-        then "<span size='11500'>󰌘</span> <span size='7000' foreground='#a6e3a1'>⇣{bandwidthDownBytes}</span> <span size='7000' foreground='#89b4fa'>⇡{bandwidthUpBytes}</span>"
+        then "<span size='11500'>󰌘</span> <span size='7000'>⇣{bandwidthDownBytes}</span> <span size='7000'>⇡{bandwidthUpBytes}</span>"
         else "<span size='11500'>󰌘</span>";
-      format-disconnected = "<span size='11500' foreground='#f38ba8'>󰤮</span>";
-      format-icons = [ "󰤯" "󰤟" "󰤢" "󰤥" "󰤨" ];
+      format-disconnected = "<span size='11500'>󰤮</span>";
+      format-icons = [ "󰤯 " "󰤟 " "󰤢 " "󰤥 " "󰤨 " ];
       tooltip-format-wifi = "Wi-Fi: {essid} ({signalStrength}%)\n⇣{bandwidthDownBytes}  ⇡{bandwidthUpBytes}";
       tooltip-format-ethernet = "以太网: {ipaddr}/{cidr}\n⇣{bandwidthDownBytes}  ⇡{bandwidthUpBytes}";
       tooltip-format-disconnected = "网络已断开";
@@ -405,8 +405,8 @@ let
 
     bluetooth = {
       format = "<span size='11500'>󰂯</span>";
-      format-disabled = "<span size='11500' foreground='#6c7086'>󰂲</span>";
-      format-connected = "<span size='11500' foreground='#89b4fa'></span>";
+      format-disabled = "<span size='11500'>󰂲</span>";
+      format-connected = "<span size='11500'></span>";
       format-no-controller = "";
       tooltip-format = "蓝牙设备已连接: {num_connections}";
       tooltip-format-disabled = "蓝牙已关闭";
@@ -415,9 +415,9 @@ let
 
     pulseaudio = {
       format = "{icon} {volume}%";
-      format-muted = "<span foreground='#6c7086'></span>";
+      format-muted = "<span></span>";
       format-icons = {
-        default = [ "" "" "" ];
+        default = [ "" " " " " ];
       };
       tooltip-format = "音量: {volume}%";
       scroll-step = 5;
@@ -426,8 +426,8 @@ let
     };
 
     backlight = {
-      format = "{icon}  {percent}%";
-      format-icons = [ "󰃞" "󰃝" "󰃟" "󰃠" ];
+      format = "{icon} {percent}%";
+      format-icons = [ "󰃞 " "󰃝 " "󰃟 " "󰃠 " ];
       tooltip = true;
       tooltip-format = "屏幕亮度: {percent}%\n• 滚轮滑动：微调亮度";
       scroll-step = backlightCfg.scrollStep;
@@ -569,8 +569,8 @@ let
     #workspaces button.active {
       transition: all 120ms ease-out;
       border-top: 2px solid @active-border;
-      background-color: rgba(137, 180, 250, 0.15);
-      color: #ffffff;
+      background-color: @selected-bg;
+      color: @foreground;
       opacity: 1;
     }
 
@@ -586,7 +586,7 @@ let
       margin-top: 2px;
       margin-bottom: 2px;
       border-radius: 10px;
-      background: rgba(255, 255, 255, 0.05);
+      background: @background-card;
       font-size: 12px;
     }
 
@@ -596,7 +596,8 @@ let
       margin-top: 2px;
       margin-bottom: 2px;
       border-radius: 8px;
-      background: rgba(255, 255, 255, 0.04);
+      background: @background-card;
+      color: @accent;
       font-size: 10px;
       font-family: "Maple Mono NF CN", "Geist", monospace;
     }
@@ -614,11 +615,11 @@ let
       margin-left: 4px;
       margin-right: 6px;
       font-size: 14px;
-      color: #89b4fa;
+      color: @accent;
     }
 
     #custom-menu:hover {
-      color: #b4befe;
+      color: @foreground;
     }
 
     /* 系统托盘 */
@@ -662,6 +663,24 @@ let
       color: @accent;
     }
 
+    #network,
+    #custom-netspeed {
+      color: @accent;
+    }
+
+    #network.disconnected {
+      color: @critical;
+    }
+
+    #bluetooth.connected {
+      color: @accent;
+    }
+
+    #bluetooth.disabled,
+    #pulseaudio.muted {
+      color: @foreground-dim;
+    }
+
     #custom-gamemode.active {
       color: @critical;
       font-weight: bold;
@@ -679,8 +698,15 @@ let
       font-size: 13px;
     }
 
+    #custom-notification.notification,
+    #custom-notification.dnd-notification,
+    #custom-notification.inhibited-notification,
+    #custom-notification.dnd-inhibited-notification {
+      color: @critical;
+    }
+
     #custom-notification:hover {
-      color: #89b4fa;
+      color: @accent;
     }
 
     #cpu, #memory, #custom-powerdraw {
@@ -735,8 +761,8 @@ let
     }
 
     #custom-power:hover {
-      color: #ff7777;
-      background-color: rgba(243, 139, 168, 0.2);
+      color: @critical;
+      background-color: alpha(@critical, 0.2);
       border-radius: 6px;
     }
 

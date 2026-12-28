@@ -1,17 +1,16 @@
 { lib }:
 
 let
-  # 统一调色板：深色基于 catppuccin-mocha (与 waybar/swaync/anyrun 旧静态 fallback 一致)
-  # 浅色基于 catppuccin-latte 派生，强调文字在浅底上使用深蓝色以保持对比度
+  # 全局组件调色板。透明背景供浮层使用，终端按其支持的颜色格式转换。
   palettes = {
     dark = {
-      background = "rgba(20, 20, 28, 0.85)";
-      backgroundCard = "rgba(30, 30, 42, 0.88)";
-      foreground = "#cdd6f4";
-      foregroundMuted = "#a6adc8";
+      background = "rgba(27, 23, 49, 0.85)";
+      backgroundCard = "rgba(45, 39, 79, 0.85)";
+      foreground = "#A5B9FB";
+      foregroundMuted = "#7887B8";
       foregroundDim = "#6c7086";
       border = "rgba(255, 255, 255, 0.08)";
-      activeBorder = "#1e66f5";
+      activeBorder = "#1B4BAB";
       onAccent = "#14141c";
       accent = "#89b4fa";
       hoverBg = "rgba(255, 255, 255, 0.08)";
@@ -22,13 +21,13 @@ let
       critical = "#f38ba8";
     };
     light = {
-      background = "rgba(239, 241, 245, 0.85)";
-      backgroundCard = "rgba(230, 233, 239, 0.88)";
+      background = "rgba(186, 199, 255, 0.85)";
+      backgroundCard = "rgba(151, 152, 200, 0.88)";
       foreground = "#4c4f69";
       foregroundMuted = "#6c6f85";
       foregroundDim = "#8c8fa1";
       border = "rgba(76, 79, 105, 0.12)";
-      activeBorder = "#7fc8ff";
+      activeBorder = "#5AADED";
       onAccent = "#ffffff";
       accent = "#1e66f5";
       hoverBg = "rgba(76, 79, 105, 0.08)";
@@ -39,6 +38,56 @@ let
       critical = "#d20f39";
     };
   };
+
+  hexByte = value:
+    let
+      hex = lib.toHexString value;
+    in
+    if builtins.stringLength hex == 1 then "0${hex}" else hex;
+
+  parseColor = rawColor:
+    let
+      value = toString rawColor;
+      rgba = builtins.match "rgba\\(([0-9]+),[ ]*([0-9]+),[ ]*([0-9]+),[ ]*([0-9.]+)\\)" value;
+      rgb = builtins.match "rgb\\(([0-9]+),[ ]*([0-9]+),[ ]*([0-9]+)\\)" value;
+      hex = lib.removePrefix "#" value;
+      hexLength = builtins.stringLength hex;
+      hexChannel = offset: lib.fromHexString (builtins.substring offset 2 hex);
+    in
+    if rgba != null then {
+      red = lib.toInt (builtins.elemAt rgba 0);
+      green = lib.toInt (builtins.elemAt rgba 1);
+      blue = lib.toInt (builtins.elemAt rgba 2);
+      alpha = builtins.fromJSON (builtins.elemAt rgba 3);
+    } else if rgb != null then {
+      red = lib.toInt (builtins.elemAt rgb 0);
+      green = lib.toInt (builtins.elemAt rgb 1);
+      blue = lib.toInt (builtins.elemAt rgb 2);
+      alpha = 1.0;
+    } else if hexLength == 6 || hexLength == 8 then {
+      red = hexChannel 0;
+      green = hexChannel 2;
+      blue = hexChannel 4;
+      alpha = if hexLength == 8 then (lib.fromHexString (builtins.substring 6 2 hex)) / 255 else 1.0;
+    } else
+      null;
+
+  toRgbColor = rawColor:
+    let
+      color = parseColor rawColor;
+    in
+    if color == null then toString rawColor else
+    "#${hexByte color.red}${hexByte color.green}${hexByte color.blue}";
+
+  composite = foreground: background:
+    let
+      front = parseColor foreground;
+      back = parseColor background;
+      channel = key:
+        builtins.floor (front.${key} * front.alpha + back.${key} * (1.0 - front.alpha) + 0.5);
+    in
+    if front == null || back == null then toRgbColor foreground else
+    "#${hexByte (channel "red")}${hexByte (channel "green")}${hexByte (channel "blue")}";
 
   # 将 palette 转为 GTK CSS @define-color 块 (waybar/swaync/anyrun 共享超集)
   # 包含 waybar 的 8 色 + swaync 扩展的 muted/dim/hover-light/selected-bg/accent + anyrun 兼容别名与 glow
@@ -78,5 +127,5 @@ let
 
 in
 {
-  inherit palettes toCss generateColorsCss;
+  inherit palettes toCss generateColorsCss toRgbColor composite;
 }

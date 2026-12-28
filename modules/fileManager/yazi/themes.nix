@@ -7,10 +7,13 @@
     "adaptive" = {
       mgr.cwd = { fg = "cyan"; bold = true; };
       mgr.find_keyword = { fg = "yellow"; bold = true; underline = true; };
+      mgr.marker_cut = { fg = "red"; bg = "red"; };
       indicator.current = { reversed = true; bold = true; };
       indicator.preview = { underline = true; };
       tabs.active = { fg = "blue"; reversed = true; bold = true; };
       tabs.inactive = { fg = "blue"; };
+      status.progress_normal = { fg = "blue"; bold = true; };
+      status.progress_error = { fg = "red"; bold = true; };
       status.perm_exec = { fg = "green"; };
     };
 

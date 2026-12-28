@@ -39,20 +39,20 @@ let
     }
     test "$(cat "$state/mode")" = "$(darkman get)"
     theme-ctl set light
-    check_mode light '#7fc8ff' 'rgba(239, 241, 245, 0.85)'
+    check_mode light '#5AADED' 'rgba(186, 199, 255, 0.85)'
     theme-ctl toggle
-    check_mode dark '#1e66f5' 'rgba(20, 20, 28, 0.85)'
+    check_mode dark '#1B4BAB' 'rgba(27, 23, 49, 0.85)'
     mv "$XDG_CONFIG_HOME/anyrun/colors.css" "$HOME/previous.css"
     theme-ctl set dark
-    check_mode dark '#1e66f5' 'rgba(20, 20, 28, 0.85)'
+    check_mode dark '#1B4BAB' 'rgba(27, 23, 49, 0.85)'
     theme-ctl toggle &
     first=$!
     theme-ctl toggle
     wait "$first"
-    check_mode dark '#1e66f5' 'rgba(20, 20, 28, 0.85)'
+    check_mode dark '#1B4BAB' 'rgba(27, 23, 49, 0.85)'
     mv "$state/gtk-settings.ini" "$HOME/previous.ini"
     theme-sync-apply
-    check_mode dark '#1e66f5' 'rgba(20, 20, 28, 0.85)'
+    check_mode dark '#1B4BAB' 'rgba(27, 23, 49, 0.85)'
     # 配置路径被目录占用时不能发布成功标记。修复后同模式重试应当成功。
     mv "$XDG_CONFIG_HOME/anyrun/colors.css" "$HOME/before-failure.css"
     mkdir "$XDG_CONFIG_HOME/anyrun/colors.css"
@@ -60,7 +60,7 @@ let
     test ! -e "$state/mode"
     rmdir "$XDG_CONFIG_HOME/anyrun/colors.css"
     theme-ctl set dark
-    check_mode dark '#1e66f5' 'rgba(20, 20, 28, 0.85)'
+    check_mode dark '#1B4BAB' 'rgba(27, 23, 49, 0.85)'
     if grep -F 'No schemas installed' "$HOME/darkman.log"; then exit 1; fi
   '';
 in
@@ -74,8 +74,8 @@ pkgs.runCommand "theme-runtime" {
   mkdir -p "$XDG_CONFIG_HOME/darkman" "$XDG_RUNTIME_DIR" "$HOME"
   cp ${etc."xdg/darkman/theme-switch.sh".source} "$XDG_CONFIG_HOME/darkman/theme-switch.sh"
   cp ${etc."xdg/darkman/config.yaml".source} "$XDG_CONFIG_HOME/darkman/config.yaml"
-  grep -Fx 'dark = "catppuccin-mocha"' ${etc."xdg/rio/config.toml".source}
-  grep -Fx 'light = "catppuccin-latte"' ${etc."xdg/rio/config.toml".source}
+  grep -Fx 'dark = "desktop-palette-dark"' ${etc."xdg/rio/config.toml".source}
+  grep -Fx 'light = "desktop-palette-light"' ${etc."xdg/rio/config.toml".source}
   grep -Fx 'reversed = true' ${etc."xdg/yazi/theme.toml".source}
   dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- ${check}
   touch "$out"

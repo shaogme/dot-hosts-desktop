@@ -835,11 +835,13 @@ in
         if [ "$MODE" = "dark" ]; then
           NIRI_FOCUS_ACTIVE="${config.desktop.theme.dark.niri.focusRingActiveColor}"
           NIRI_BORDER_ACTIVE="${config.desktop.theme.dark.niri.borderActiveColor}"
-          NIRI_INACTIVE="${config.desktop.theme.dark.niri.inactiveColor}"
+          NIRI_FOCUS_INACTIVE="${config.desktop.theme.dark.niri.inactiveColor}"
+          NIRI_BORDER_INACTIVE="${config.desktop.theme.dark.niri.borderInactiveColor}"
         else
           NIRI_FOCUS_ACTIVE="${config.desktop.theme.light.niri.focusRingActiveColor}"
           NIRI_BORDER_ACTIVE="${config.desktop.theme.light.niri.borderActiveColor}"
-          NIRI_INACTIVE="${config.desktop.theme.light.niri.inactiveColor}"
+          NIRI_FOCUS_INACTIVE="${config.desktop.theme.light.niri.inactiveColor}"
+          NIRI_BORDER_INACTIVE="${config.desktop.theme.light.niri.borderInactiveColor}"
         fi
         # 与 configFile 中的 ~ 路径保持一致。Niri 26.04+ 会监视这个 include 文件，
         # 原子替换后会自行重新加载配置，无需对整份配置再次发 IPC reload。
@@ -855,11 +857,11 @@ in
         focus-ring {
             width ${toString config.desktop.theme.layout.focusRing.width}
             active-color \"$NIRI_FOCUS_ACTIVE\"
-            inactive-color \"$NIRI_INACTIVE\"
+            inactive-color \"$NIRI_FOCUS_INACTIVE\"
         }
         border {
             active-color \"$NIRI_BORDER_ACTIVE\"
-            inactive-color \"$NIRI_INACTIVE\"
+            inactive-color \"$NIRI_BORDER_INACTIVE\"
         }
         }
         "

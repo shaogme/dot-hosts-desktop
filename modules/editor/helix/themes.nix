@@ -6,6 +6,8 @@
     "catppuccin-latte" = "catppuccin_latte";
     "tokyo-night" = "tokyo_night";
     "nord" = "nord";
+    "desktop-palette-dark" = "desktop-palette-dark";
+    "desktop-palette-light" = "desktop-palette-light";
   };
 
   # 预设自定义主题配置集合（供扩展与生成 themes/<name>.toml）
