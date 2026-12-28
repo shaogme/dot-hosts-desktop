@@ -528,30 +528,32 @@ in
 
     theme = mkOption {
       type = types.nullOr types.str;
-      default = if config.desktop.theme.enable or false then null else "catppuccin-mocha";
-      description = "固定 Rio 配色主题名称（启用全局主题时留空自动跟随系统；可使用 desktop-palette-dark/light、内置主题或 customThemes 中声明的主题）。";
+      default =
+        if config.desktop.theme.enable or false then
+          if cfg.colors == { } then "desktop-palette-dark" else null
+        else
+          "catppuccin-mocha";
+      description = "Rio 配色主题名称；默认固定使用深色主题，不随全局主题切换。可使用 desktop-palette-dark/light、内置主题或 customThemes 中声明的主题。";
     };
 
     adaptiveTheme = {
       dark = mkOption {
         type = types.nullOr types.str;
-        default = if (config.desktop.theme.enable or false) && cfg.theme == null && cfg.colors == { }
-          then "desktop-palette-dark" else null;
-        description = "系统暗色模式下激活的主题名称。";
+        default = null;
+        description = "可选的系统暗色模式自适应主题名称；默认留空以保持 Rio 深色主题固定。";
       };
 
       light = mkOption {
         type = types.nullOr types.str;
-        default = if (config.desktop.theme.enable or false) && cfg.theme == null && cfg.colors == { }
-          then "desktop-palette-light" else null;
-        description = "系统明亮模式下激活的主题名称。";
+        default = null;
+        description = "可选的系统明亮模式自适应主题名称；默认留空以保持 Rio 深色主题固定。";
       };
     };
 
     forceTheme = mkOption {
       type = types.nullOr (types.enum [ "dark" "light" ]);
-      default = null;
-      description = "强制指定终端外观模式（dark / light），忽略系统自适应。";
+      default = "dark";
+      description = "强制指定 Rio 外观模式（dark / light），默认固定为深色并忽略全局主题切换。";
     };
 
     confirmBeforeQuit = mkOption {

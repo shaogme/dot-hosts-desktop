@@ -74,8 +74,8 @@ pkgs.runCommand "theme-runtime" {
   mkdir -p "$XDG_CONFIG_HOME/darkman" "$XDG_RUNTIME_DIR" "$HOME"
   cp ${etc."xdg/darkman/theme-switch.sh".source} "$XDG_CONFIG_HOME/darkman/theme-switch.sh"
   cp ${etc."xdg/darkman/config.yaml".source} "$XDG_CONFIG_HOME/darkman/config.yaml"
-  grep -Fx 'dark = "desktop-palette-dark"' ${etc."xdg/rio/config.toml".source}
-  grep -Fx 'light = "desktop-palette-light"' ${etc."xdg/rio/config.toml".source}
+  grep -Fx 'theme = "desktop-palette-dark"' ${etc."xdg/rio/config.toml".source}
+  grep -Fx 'force-theme = "dark"' ${etc."xdg/rio/config.toml".source}
   grep -Fx 'reversed = true' ${etc."xdg/yazi/theme.toml".source}
   dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- ${check}
   touch "$out"
