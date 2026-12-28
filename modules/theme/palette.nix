@@ -4,9 +4,9 @@ let
   # 全局组件调色板。透明背景供浮层使用，终端按其支持的颜色格式转换。
   palettes = {
     dark = {
-      background = "rgba(27, 23, 49, 0.85)";
+      background = "rgba(29, 26, 50, 0.85)";
       backgroundCard = "rgba(45, 39, 79, 0.85)";
-      foreground = "#A5B9FB";
+      foreground = "#D9E2FF";
       foregroundMuted = "#7887B8";
       foregroundDim = "#6c7086";
       border = "rgba(255, 255, 255, 0.08)";
@@ -21,9 +21,9 @@ let
       critical = "#f38ba8";
     };
     light = {
-      background = "rgba(186, 199, 255, 0.85)";
-      backgroundCard = "rgba(151, 152, 200, 0.88)";
-      foreground = "#4c4f69";
+      background = "rgba(208, 216, 255, 0.85)";
+      backgroundCard = "rgba(184, 186, 255, 0.88)";
+      foreground = "#434559";
       foregroundMuted = "#6c6f85";
       foregroundDim = "#8c8fa1";
       border = "rgba(76, 79, 105, 0.12)";

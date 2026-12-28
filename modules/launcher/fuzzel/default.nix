@@ -81,14 +81,14 @@ let
 
   # 深色模式颜色映射（优先读取 desktop.theme.palette.dark，回退 paletteLib.palettes.dark）
   darkColorsDerived = {
-    background = colorLib.toFuzzelColor (themeCfg.palette.dark.background or paletteLib.palettes.dark.background) "1b1731d8";
-    text = colorLib.toFuzzelColor (themeCfg.palette.dark.foreground or paletteLib.palettes.dark.foreground) "a5b9fbff";
+    background = colorLib.toFuzzelColor (themeCfg.palette.dark.background or paletteLib.palettes.dark.background) "1d1a32d8";
+    text = colorLib.toFuzzelColor (themeCfg.palette.dark.foreground or paletteLib.palettes.dark.foreground) "d9e2ffff";
     prompt = colorLib.toFuzzelColor (themeCfg.palette.dark.accent or paletteLib.palettes.dark.accent) "89b4faff";
     placeholder = colorLib.toFuzzelColor (themeCfg.palette.dark.foregroundDim or paletteLib.palettes.dark.foregroundDim) "6c7086ff";
-    input = colorLib.toFuzzelColor (themeCfg.palette.dark.foreground or paletteLib.palettes.dark.foreground) "a5b9fbff";
+    input = colorLib.toFuzzelColor (themeCfg.palette.dark.foreground or paletteLib.palettes.dark.foreground) "d9e2ffff";
     match = colorLib.toFuzzelColor (themeCfg.palette.dark.critical or paletteLib.palettes.dark.critical) "f38ba8ff";
     selection = colorLib.toFuzzelColor (themeCfg.palette.dark.selectedBg or paletteLib.palettes.dark.selectedBg) "89b4fa26";
-    selection-text = colorLib.toFuzzelColor (themeCfg.palette.dark.foreground or paletteLib.palettes.dark.foreground) "a5b9fbff";
+    selection-text = colorLib.toFuzzelColor (themeCfg.palette.dark.foreground or paletteLib.palettes.dark.foreground) "d9e2ffff";
     selection-match = colorLib.toFuzzelColor (themeCfg.palette.dark.warning or paletteLib.palettes.dark.warning) "f9e2afff";
     counter = colorLib.toFuzzelColor (themeCfg.palette.dark.foregroundDim or paletteLib.palettes.dark.foregroundDim) "6c7086ff";
     border = colorLib.toFuzzelColor (themeCfg.palette.dark.activeBorder or paletteLib.palettes.dark.activeBorder) "1b4babff";
@@ -96,14 +96,14 @@ let
 
   # 浅色模式颜色映射（优先读取 desktop.theme.palette.light，回退 paletteLib.palettes.light）
   lightColorsDerived = {
-    background = colorLib.toFuzzelColor (themeCfg.palette.light.background or paletteLib.palettes.light.background) "bac7ffd8";
-    text = colorLib.toFuzzelColor (themeCfg.palette.light.foreground or paletteLib.palettes.light.foreground) "4c4f69ff";
+    background = colorLib.toFuzzelColor (themeCfg.palette.light.background or paletteLib.palettes.light.background) "d0d8ffd8";
+    text = colorLib.toFuzzelColor (themeCfg.palette.light.foreground or paletteLib.palettes.light.foreground) "434559ff";
     prompt = colorLib.toFuzzelColor (themeCfg.palette.light.accent or paletteLib.palettes.light.accent) "1e66f5ff";
     placeholder = colorLib.toFuzzelColor (themeCfg.palette.light.foregroundDim or paletteLib.palettes.light.foregroundDim) "8c8fa1ff";
-    input = colorLib.toFuzzelColor (themeCfg.palette.light.foreground or paletteLib.palettes.light.foreground) "4c4f69ff";
+    input = colorLib.toFuzzelColor (themeCfg.palette.light.foreground or paletteLib.palettes.light.foreground) "434559ff";
     match = colorLib.toFuzzelColor (themeCfg.palette.light.critical or paletteLib.palettes.light.critical) "d20f39ff";
     selection = colorLib.toFuzzelColor (themeCfg.palette.light.selectedBg or paletteLib.palettes.light.selectedBg) "1e66f51e";
-    selection-text = colorLib.toFuzzelColor (themeCfg.palette.light.foreground or paletteLib.palettes.light.foreground) "4c4f69ff";
+    selection-text = colorLib.toFuzzelColor (themeCfg.palette.light.foreground or paletteLib.palettes.light.foreground) "434559ff";
     selection-match = colorLib.toFuzzelColor (themeCfg.palette.light.warning or paletteLib.palettes.light.warning) "df8e1dff";
     counter = colorLib.toFuzzelColor (themeCfg.palette.light.foregroundDim or paletteLib.palettes.light.foregroundDim) "8c8fa1ff";
     border = colorLib.toFuzzelColor (themeCfg.palette.light.activeBorder or paletteLib.palettes.light.activeBorder) "5aadedff";
