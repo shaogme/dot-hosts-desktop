@@ -27,6 +27,15 @@ let
     STEAM_EXTRA_COMPAT_TOOLS_PATHS = compatPaths;
   };
 
+  # SteamRT3 的 steamui.so 仍依赖 GTK2。当前 Nixpkgs 将 GTK2 标记为 broken（已弃用），
+  # 因此仅在 Steam 的运行时包上移除该标记。
+  steamGtk2 = pkgs:
+    pkgs.gtk2.overrideAttrs (old: {
+      meta = old.meta // {
+        problems = builtins.removeAttrs (old.meta.problems or { }) [ "broken" ];
+      };
+    });
+
   # 64 位 Steam 运行时基础工具链（对齐 Valve 官方 steam-launcher.deb 依赖与 Steam Linux Runtime 规范）
   steamTargetPkgs = pkgs: [
     # 核心 Shell 与系统工具链
@@ -94,7 +103,7 @@ let
     pkgs.libva
     pkgs.libvdpau
 
-    # 窗口系统与 GUI 工具包 (X11 / XCB / GTK3 / Cairo 依赖)
+    # 窗口系统与 GUI 工具包 (X11 / XCB / GTK2 / GTK3 / Cairo 依赖)
     pkgs.libx11
     pkgs.libxcomposite
     pkgs.libxdamage
@@ -111,6 +120,7 @@ let
     pkgs.libxshmfence
     pkgs.libxkbfile
     pkgs.libxkbcommon
+    (steamGtk2 pkgs)
     pkgs.gtk3
     pkgs.glib
     pkgs.libappindicator
