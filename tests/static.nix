@@ -53,12 +53,19 @@ let
     else
       pkgs.emptyFile;
 
-  # ── Waybar 状态栏与实时功耗监控静态验证 ───────────────────────────
+  # ── Waybar 状态栏与 Rust 数据服务静态验证 ─────────────────────────
   waybarEnabled = cfg.desktop.bar.waybar.enable or false;
-  waybarPowerDrawEnabled = cfg.desktop.bar.waybar.powerDraw.enable or false;
-  waybarSystemdEnabled = cfg.desktop.bar.waybar.systemd.enable or false;
+  waybarDataEnabled = cfg.desktop.bar.waybar.data.enable or false;
+  waybarPowerEnabled = cfg.desktop.bar.waybar.data.power.enable or false;
   waybarAutostart = cfg.desktop.bar.waybar.niri.autostart or false;
   waybarService = cfg.systemd.user.services.waybar or null;
+  waybarDataService = cfg.systemd.user.services.waybar-data or null;
+  waybarDataRestart = if waybarDataService == null then "" else waybarDataService.serviceConfig.Restart or "";
+  legacyPowerService = cfg.systemd.services.desktop-power-daemon or null;
+  legacyWaybarModules = lib.filter (module: builtins.hasAttr module waybarSettings) [
+    "cpu" "memory" "network" "bluetooth" "pulseaudio" "backlight" "battery" "clock"
+    "niri/window" "niri/workspaces"
+  ];
   niriWaybarAutostart = lib.any
     (cmd: if lib.isList cmd then builtins.elem "waybar" cmd else cmd == "waybar")
     (cfg.desktop.windowManager.niri.autostart or [ ]);
@@ -74,7 +81,7 @@ let
       { };
   waybarMenuClick = waybarSettings."custom/menu"."on-click" or "";
   waybarTerminalClick = waybarSettings."custom/menu"."on-click-right" or "";
-  waybarPowerClick = waybarSettings."custom/power"."on-click" or "";
+  waybarPowerClick = waybarSettings."custom/power-consumption"."on-click" or "";
   waybarServicePath = if waybarService == null then "" else waybarService.environment.PATH or "";
 
   # ── AnyRun transient scope 静态验证 ──────────────────────────────
@@ -626,61 +633,88 @@ pkgs.runCommand "${name}-static-check" {
   '' else ""}
 
   ${if waybarEnabled then ''
-    echo "[${name}] 正在验证 Waybar 状态栏与实时功耗监控配置..."
+    echo "[${name}] 正在验证 Waybar 状态栏与 Rust 数据服务配置..."
     test -s "${waybarConfigFile}" || {
       echo "错误: Waybar 配置文件为空或不存在！"
       exit 1
     }
-    ${if waybarSystemdEnabled then ''
-      if [ "${if waybarService != null then "true" else "false"}" != "true" ]; then
-        echo "错误: Waybar 的 systemd 用户服务未定义"
-        exit 1
-      fi
-      if [ "${if lib.hasInfix "/run/current-system/sw/bin" (builtins.unsafeDiscardStringContext waybarServicePath) then "true" else "false"}" != "true" ]; then
-        echo "错误: Waybar systemd 用户服务 PATH 未包含当前 NixOS 系统 profile"
-        exit 1
-      fi
-      if [ "${waybarService.serviceConfig.Restart or ""}" != "always" ]; then
-        echo "错误: Waybar 服务必须在进程退出后自动重启 (Restart=always)"
-        exit 1
-      fi
-      if [ "${if builtins.elem "graphical-session.target" (waybarService.wantedBy or [ ]) then "true" else "false"}" != "${if waybarAutostart then "true" else "false"}" ]; then
-        echo "错误: Waybar 服务的 graphical-session.target 自动启动状态与 niri.autostart 不一致"
-        exit 1
-      fi
-      if [ "${if niriWaybarAutostart then "true" else "false"}" = "true" ]; then
-        echo "错误: systemd 管理 Waybar 时不应重复注入 Niri spawn-at-startup"
-        exit 1
-      fi
-      if [ "${if lib.hasPrefix "/nix/store/" (builtins.unsafeDiscardStringContext waybarMenuClick) then "true" else "false"}" != "true" ]; then
-        echo "错误: Waybar 启动器点击动作必须使用 Nix store 绝对路径"
-        exit 1
-      fi
-      if [ "${if lib.hasPrefix "/nix/store/" (builtins.unsafeDiscardStringContext waybarTerminalClick) then "true" else "false"}" != "true" ]; then
-        echo "错误: Waybar 终端点击动作必须使用 Nix store 绝对路径"
-        exit 1
-      fi
-      if [ "${if lib.hasPrefix "/nix/store/" (builtins.unsafeDiscardStringContext waybarPowerClick) then "true" else "false"}" != "true" ]; then
-        echo "错误: Waybar 电源点击动作必须使用 Nix store 绝对路径"
-        exit 1
-      fi
-    '' else if waybarAutostart then ''
-      if [ "${if niriWaybarAutostart then "true" else "false"}" != "true" ]; then
-        echo "错误: Waybar 的 systemd 管理已禁用，但 Niri autostart 回退项缺失"
-        exit 1
-      fi
-    '' else ""}
-    ${if waybarPowerDrawEnabled then ''
-      if [ "${if cfg.systemd.services ? desktop-power-daemon then "true" else "false"}" != "true" ]; then
-        echo "错误: Waybar 实时功耗监控启用时 desktop-power-daemon 服务未定义"
-        exit 1
-      fi
-      grep -q "custom/powerdraw" "${waybarConfigFile}" || {
-        echo "错误: Waybar 配置文件未包含 custom/powerdraw 模块"
+    if [ "${if waybarService != null then "true" else "false"}" != "true" ]; then
+      echo "错误: Waybar 的 systemd 用户服务未定义"
+      exit 1
+    fi
+    if [ "${if lib.hasInfix "/run/current-system/sw/bin" (builtins.unsafeDiscardStringContext waybarServicePath) then "true" else "false"}" != "true" ]; then
+      echo "错误: Waybar systemd 用户服务 PATH 未包含当前 NixOS 系统 profile"
+      exit 1
+    fi
+    if [ "${waybarService.serviceConfig.Restart or ""}" != "always" ]; then
+      echo "错误: Waybar 服务必须在进程退出后自动重启 (Restart=always)"
+      exit 1
+    fi
+    if [ "${if builtins.elem "waybar-data.service" (waybarService.requires or [ ]) then "true" else "false"}" != "true" ]; then
+      echo "错误: Waybar 必须依赖 waybar-data.service"
+      exit 1
+    fi
+    if [ "${if builtins.elem "graphical-session.target" (waybarService.wantedBy or [ ]) then "true" else "false"}" != "${if waybarAutostart then "true" else "false"}" ]; then
+      echo "错误: Waybar 服务的 graphical-session.target 自动启动状态与 niri.autostart 不一致"
+      exit 1
+    fi
+    if [ "${if waybarDataEnabled && waybarDataService != null then "true" else "false"}" != "true" ]; then
+      echo "错误: Waybar Rust 数据用户服务未定义"
+      exit 1
+    fi
+    if [ "${waybarDataRestart}" != "on-failure" ]; then
+      echo "错误: 数据服务必须配置 Restart=on-failure"
+      exit 1
+    fi
+    if [ "${if builtins.elem "graphical-session.target" (waybarDataService.wantedBy or [ ]) then "true" else "false"}" != "${if waybarAutostart then "true" else "false"}" ]; then
+      echo "错误: 数据服务的 graphical-session.target 自动启动状态与 niri.autostart 不一致"
+      exit 1
+    fi
+    if [ "${if builtins.elem "graphical-session.target" (waybarDataService.partOf or [ ]) && builtins.elem "graphical-session.target" (waybarDataService.after or [ ]) then "true" else "false"}" != "true" ]; then
+      echo "错误: 数据服务必须依附并排在 graphical-session.target 之后"
+      exit 1
+    fi
+    if [ "${waybarDataService.serviceConfig.RuntimeDirectoryMode or ""}" != "0700" ] || [ "${waybarDataService.serviceConfig.UMask or ""}" != "0077" ]; then
+      echo "错误: 数据 socket 目录与文件必须限制为当前用户"
+      exit 1
+    fi
+    if [ "${if lib.hasPrefix "/nix/store/" (builtins.unsafeDiscardStringContext waybarMenuClick) then "true" else "false"}" != "true" ]; then
+      echo "错误: Waybar 启动器点击动作必须使用 Nix store 绝对路径"
+      exit 1
+    fi
+    if [ "${if lib.hasPrefix "/nix/store/" (builtins.unsafeDiscardStringContext waybarTerminalClick) then "true" else "false"}" != "true" ]; then
+      echo "错误: Waybar 终端点击动作必须使用 Nix store 绝对路径"
+      exit 1
+    fi
+    if [ "${if waybarPowerEnabled && lib.hasPrefix "/nix/store/" (builtins.unsafeDiscardStringContext waybarPowerClick) then "true" else "false"}" != "true" ]; then
+      echo "错误: Waybar 功耗点击动作必须使用 Nix store 绝对路径"
+      exit 1
+    fi
+    if [ "${if legacyPowerService == null then "true" else "false"}" != "true" ]; then
+      echo "错误: 不应定义系统级 desktop-power-daemon 服务"
+      exit 1
+    fi
+    if [ "${if legacyWaybarModules == [ ] then "false" else "true"}" = "true" ]; then
+      echo "错误: 原生 Waybar 模块仍在独立采集状态: ${lib.concatStringsSep ", " legacyWaybarModules}"
+      exit 1
+    fi
+    for module in cpu memory network netspeed bluetooth audio backlight battery clock media gamemode window workspaces; do
+      grep -q "custom/$module" "${waybarConfigFile}" || {
+        echo "错误: Waybar 配置文件缺少 Rust stream custom/$module"
         exit 1
       }
-    '' else ""}
-    echo "[${name}] Waybar 状态栏与实时功耗监控静态验证通过！"
+    done
+    if [ "${if waybarPowerEnabled then "true" else "false"}" = "true" ]; then
+      grep -q "custom/power-consumption" "${waybarConfigFile}" || {
+        echo "错误: 功耗模块未绑定 Rust stream"
+        exit 1
+      }
+    fi
+    if [ "${if niriWaybarAutostart then "true" else "false"}" = "true" ]; then
+      echo "错误: Waybar 不应通过 Niri spawn-at-startup 重复启动"
+      exit 1
+    fi
+    echo "[${name}] Waybar 状态栏与 Rust 数据服务静态验证通过！"
   '' else ""}
 
   ${if themeEnabled then ''

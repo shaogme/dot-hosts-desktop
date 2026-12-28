@@ -35,12 +35,12 @@ in
       cpu = lib.mkDefault "${defaultTerminalExecutable} -e btop";
       memory = lib.mkDefault "${defaultTerminalExecutable} -e btop";
       network = lib.mkDefault "${defaultTerminalExecutable} -e nmtui";
-      netSpeed = lib.mkDefault "${defaultTerminalExecutable} -e btop";
+      networkSpeed = lib.mkDefault "${defaultTerminalExecutable} -e btop";
       bluetooth = lib.mkDefault "${defaultTerminalExecutable} -e bluetuith";
       audioControl = lib.mkDefault (lib.getExe pkgs.pavucontrol);
       audioMuteToggle = lib.mkDefault "${lib.getExe pkgs.pamixer} -t";
       powerMenu = lib.mkDefault config.desktop.launcher.anyrun.integration.powerMenuCommand;
-      powerDraw = lib.mkDefault "${defaultTerminalExecutable} -e btop";
+      power = lib.mkDefault "${defaultTerminalExecutable} -e btop";
     };
   };
 

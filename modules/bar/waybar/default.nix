@@ -10,8 +10,9 @@ with lib;
 
 let
   cfg = config.desktop.bar.waybar;
+  waybarDataPackage = import ./rust-data.nix { inherit pkgs; };
 
-  availableThemes = import ./themes { inherit pkgs lib config; };
+  availableThemes = import ./themes { inherit pkgs lib config waybarDataPackage; };
   selectedTheme = availableThemes.${cfg.theme} or availableThemes.default-theme;
 
   mergedSettings = recursiveUpdate selectedTheme.settings cfg.settings;
@@ -23,7 +24,7 @@ let
 in
 {
   imports = [
-    ./power-daemon.nix
+    ./data-service.nix
   ];
 
   options.desktop.bar.waybar = {
@@ -96,7 +97,7 @@ in
         description = "点击网络状态模块执行的网络配置命令行（必须显式配置，禁止提供默认 fallback）。";
       };
 
-      netSpeed = mkOption {
+      networkSpeed = mkOption {
         type = types.str;
         default = "";
         description = "点击实时网速监控模块执行的命令行（必须显式配置，禁止提供默认 fallback）。";
@@ -126,7 +127,7 @@ in
         description = "点击电源管理按钮执行的电源菜单命令行。";
       };
 
-      powerDraw = mkOption {
+      power = mkOption {
         type = types.str;
         default = "";
         description = "点击实时功耗监控模块执行的命令行（必须显式配置，禁止提供默认 fallback）。";
@@ -139,31 +140,11 @@ in
       };
     };
 
-    backlight = {
-      enable = mkOption {
-        type = types.bool;
-        default = true;
-        description = "是否在任务栏启用屏幕亮度显示与调节组件。";
-      };
-
-      device = mkOption {
-        type = types.str;
-        default = "";
-        description = "首选背光控制设备名称（留空则由 Waybar 自动探测，如 amdgpu_bl1 或 intel_backlight）。";
-      };
-
-      scrollStep = mkOption {
-        type = types.float;
-        default = 5.0;
-        description = "鼠标滚轮调节亮度的步进比例（百分比）。";
-      };
-    };
-
     niri = {
       autostart = mkOption {
         type = types.bool;
         default = true;
-        description = "是否在图形会话中自动启动 Waybar。systemd.enable 开启时由 graphical-session.target 拉起，否则回退到 Niri spawn-at-startup。";
+        description = "是否在图形会话中自动启动 Waybar 与数据采集服务。";
       };
 
       keybind = mkOption {
@@ -173,49 +154,77 @@ in
       };
     };
 
-    systemd = {
+    data = {
       enable = mkOption {
         type = types.bool;
         default = true;
-        description = "是否通过 systemd 用户服务管理 Waybar 生命周期并在退出后自动重启。";
-      };
-    };
-
-    powerDraw = {
-      enable = mkOption {
-        type = types.bool;
-        default = true;
-        description = "是否在任务栏启用实时硬件功耗监控模块及特权采集守护进程。";
+        description = "是否启动统一 Waybar Rust 数据采集服务。";
       };
 
-      interval = mkOption {
-        type = types.int;
-        default = 2;
-        description = "功耗监控采样与刷新时间间隔（单位：秒）。";
-      };
-    };
-
-    netSpeed = {
-      enable = mkOption {
-        type = types.bool;
-        default = true;
-        description = "是否在任务栏启用当前实时网络上下行速率监控。";
+      intervals = {
+        cpu = mkOption { type = types.ints.positive; default = 2; };
+        memory = mkOption { type = types.ints.positive; default = 2; };
+        network = mkOption { type = types.ints.positive; default = 1; };
+        battery = mkOption { type = types.ints.positive; default = 5; };
+        power = mkOption { type = types.ints.positive; default = 2; };
+        clock = mkOption { type = types.ints.positive; default = 1; };
+        media = mkOption { type = types.ints.positive; default = 2; };
       };
 
-      mode = mkOption {
-        type = types.enum [ "custom" "native" ];
-        default = "custom";
-        description = ''
-          实时网速监控实现模式：
-          - "custom"：智能多网卡/代理隧道聚合流式组件（推荐，支持全网卡吞吐聚合、防抖定宽排版与悬浮明细）；
-          - "native"：Waybar 原生 network 模块扩展（零额外进程，绑定默认主路由物理网卡）。
-        '';
+      network.excludeInterfaces = mkOption {
+        type = types.listOf types.str;
+        default = [ "lo" "docker*" "veth*" "br-*" "virbr*" ];
+        description = "从聚合网速采样中排除的接口名或通配符。";
       };
 
-      interval = mkOption {
-        type = types.int;
-        default = 1;
-        description = "网速监控采样与刷新时间间隔（单位：秒）。";
+      backlight = {
+        enable = mkOption {
+          type = types.bool;
+          default = true;
+          description = "是否显示背光状态及滚轮调节。";
+        };
+
+        device = mkOption {
+          type = types.str;
+          default = "";
+          description = "首选 /sys/class/backlight 设备名，留空时自动选择。";
+        };
+
+        scrollStep = mkOption {
+          type = types.float;
+          default = 5.0;
+          description = "背光滚轮步进百分比。";
+        };
+      };
+
+      audio = {
+        sink = mkOption {
+          type = types.str;
+          default = "@DEFAULT_AUDIO_SINK@";
+          description = "wpctl 音量滚轮使用的默认 sink 标识。";
+        };
+
+        scrollStep = mkOption {
+          type = types.float;
+          default = 5.0;
+          description = "音量滚轮步进百分比。";
+        };
+      };
+
+      power = {
+        enable = mkOption {
+          type = types.bool;
+          default = true;
+          description = "是否显示 RAPL、hwmon、电池和可选 NVIDIA 硬件功耗。";
+        };
+
+        nvidiaSmi = mkOption {
+          type = types.str;
+          default =
+            let package = lib.attrByPath [ "hardware" "nvidia" "package" ] null config;
+            in if package == null then "" else "${package}/bin/nvidia-smi";
+          description = "由 Nix 注入的 nvidia-smi 绝对路径；留空时不探测 NVIDIA。";
+        };
       };
     };
 
@@ -231,6 +240,10 @@ in
   config = mkIf cfg.enable (mkMerge [
     {
       assertions = [
+        {
+          assertion = cfg.data.enable;
+          message = "desktop.bar.waybar: Waybar state modules require desktop.bar.waybar.data.enable = true.";
+        }
         {
           assertion = cfg.commands.terminal != "";
           message = "desktop.bar.waybar: 启用了 Waybar 状态栏时，必须显式配置终端命令 (desktop.bar.waybar.commands.terminal)，禁止提供默认 fallback。";
@@ -248,21 +261,22 @@ in
           message = "desktop.bar.waybar: 启用了 Waybar 状态栏时，必须显式配置网络管理命令 (desktop.bar.waybar.commands.network)，禁止提供默认 fallback。";
         }
         {
-          assertion = cfg.commands.netSpeed != "";
-          message = "desktop.bar.waybar: 启用了 Waybar 状态栏时，必须显式配置网速监控命令 (desktop.bar.waybar.commands.netSpeed)，禁止提供默认 fallback。";
+          assertion = cfg.commands.networkSpeed != "";
+          message = "desktop.bar.waybar: 启用了 Waybar 状态栏时，必须显式配置网速监控命令 (desktop.bar.waybar.commands.networkSpeed)，禁止提供默认 fallback。";
         }
         {
           assertion = cfg.commands.bluetooth != "";
           message = "desktop.bar.waybar: 启用了 Waybar 状态栏时，必须显式配置蓝牙管理命令 (desktop.bar.waybar.commands.bluetooth)，禁止提供默认 fallback。";
         }
         {
-          assertion = cfg.commands.powerDraw != "";
-          message = "desktop.bar.waybar: 启用了 Waybar 状态栏时，必须显式配置功耗监控命令 (desktop.bar.waybar.commands.powerDraw)，禁止提供默认 fallback。";
+          assertion = cfg.commands.power != "";
+          message = "desktop.bar.waybar: 启用了 Waybar 状态栏时，必须显式配置功耗监控命令 (desktop.bar.waybar.commands.power)，禁止提供默认 fallback。";
         }
       ];
 
       environment.systemPackages = [
         cfg.package
+        waybarDataPackage
         pkgs.bluetuith
       ] ++ selectedTheme.extraPackages;
 
@@ -290,10 +304,11 @@ in
       ''];
 
       # 由 graphical-session.target 管理 Waybar 生命周期；进程意外退出时由 systemd 重启。
-      systemd.user.services.waybar = mkIf cfg.systemd.enable {
+      systemd.user.services.waybar = {
         description = "Waybar status bar";
         partOf = [ "graphical-session.target" ];
-        after = [ "graphical-session.target" ];
+        requires = [ "waybar-data.service" ];
+        after = [ "graphical-session.target" "waybar-data.service" ];
         wantedBy = optional cfg.niri.autostart "graphical-session.target";
         # Click handlers execute outside an interactive shell. Give them the
         # same package commands available in the NixOS system profile.
@@ -309,9 +324,8 @@ in
 
       # 联动向 Niri 注册自启动与快捷键
       desktop.windowManager.niri = mkIf (config ? desktop && config.desktop ? windowManager && config.desktop.windowManager ? niri && config.desktop.windowManager.niri.enable) {
-        # systemd 管理开启时不要再通过 spawn-at-startup 重复拉起 Waybar。
-        autostart = mkIf (cfg.niri.autostart && !cfg.systemd.enable) [
-          "waybar"
+        autostart = mkIf cfg.niri.autostart [
+          "${pkgs.systemd}/bin/systemctl --user import-environment WAYLAND_DISPLAY NIRI_SOCKET DBUS_SESSION_BUS_ADDRESS && ${pkgs.systemd}/bin/systemctl --user start waybar-data.service waybar.service"
         ];
         extraBinds = mkIf (cfg.niri.keybind != "") {
           "${cfg.niri.keybind}" = {
@@ -326,7 +340,7 @@ in
       home-manager = mkIf cfg.homeManager.enable {
         sharedModules = [
           ({ ... }: {
-            home.packages = [ cfg.package ] ++ selectedTheme.extraPackages;
+            home.packages = [ cfg.package waybarDataPackage ] ++ selectedTheme.extraPackages;
             xdg.configFile = {
               "waybar/config.jsonc".text = waybarConfText;
               "waybar/config".text = waybarConfText;

@@ -27,6 +27,8 @@ flowchart TD
     R --> T[Configured terminal]
     T --> Y[Yazi PTY]
     S --> B[bubblewrap]
+    W[Waybar] --> WD[waybar-data stream client]
+    WD --> WS[waybar-data user service]
 ```
 
 启动器的主要路径是：读取并校验计划，按 `repeatOpen` 选择同构建沙箱复用、Niri 窗口激活或独立启动；再构造轻量授权路径映射并准备文件导入。复用模式成功转发时不完整解析授权目录；只有成为主实例或启动独立沙箱时，才完整解析授权目录和冲突目录一次。解析得到的目录 FD 直接交给 bubblewrap builder。ChatGPT 随后按状态域 bootstrap generation 检查私有 Store；generation 和 roots 已就绪时跳过 bootstrap bubblewrap。Portal opener 是独立入口，由应用计划把它放进沙箱并通常安装为 `xdg-open`。
@@ -46,6 +48,7 @@ flowchart TD
 | [`app-sandbox`](crates/app-sandbox) | 库 | 将阶段计划和已打开的描述符转换成 bubblewrap 参数；准备隔离命名空间、环境、挂载、设备、生成文件及可选 seccomp filter。 |
 | [`app-launcher`](crates/app-launcher) | 库 + 两个二进制 | `app-launcher` 协调计划、路由、文件传递、重复打开策略、D-Bus proxy 和 bubblewrap；`app-launcher-scope` 为 desktop FileChooser 入口发布临时 desktop identity，并在命名 transient user scope 中运行 launcher。 |
 | [`xdg-open-portal`](crates/xdg-open-portal) | 库 + 二进制 | 将非文件 URI 交给桌面 `OpenURI` Portal；可将本地常规文件或目录交给入口内的默认处理器，未配置处理器时再使用 `OpenFile` Portal。 |
+| [`waybar-data`](crates/waybar-data) | 库 + 二进制 | 为 Waybar 统一采集 CPU、内存、网络、蓝牙、音频、背光、电池、功耗、时钟、媒体、游戏模式和 Niri 状态；通过带版本的 Unix socket 提供 JSON Lines 快照流。 |
 | [`managed-filechooser`](crates/managed-filechooser) | 库 + 测试 CLI | hybrid pipeline 调用库接口，以动态 app ID 查找 registry 并连接活动 runner；目录 FD、no-follow 和 mount ID 检查 grant 对象。生产 Portal 包不安装旧 argv dispatcher。 |
 
 主要依赖方向如下：`app-launcher` 组合多个库并以既有安全日志 writer 提供事件 sink；各库只通过 tracing 产生事件，不初始化 subscriber。`app-sandbox`、`app-instance-host` 和 `app-transfer` 复用 `app-safe-fs` / `app-plan`；runner 依赖协议库和共享日志 crate。`xdg-open-portal` 使用共享日志 crate、serde 与 zbus。托管 D-Bus 代理由 `modules/apps/lib/xdg-dbus-proxy.nix` 从共享 npins 固定的 shaogme 源码构建。
@@ -99,6 +102,21 @@ xdg-open [--local-handler PATH] URI|FILE [URI|FILE ...]
 ```
 
 只有单独的 `-h` 或 `--help` 被视为帮助参数；开头的 `--` 可用作参数分隔符。普通 URI 通过 Portal `OpenURI` 发送。本地文件路径或本机 `file:` URI 在传入 `--local-handler` 时交给该入口内的处理器，否则通过 `OpenFile` 发送文件描述符。仅支持本机 `file:` URI（空主机名或 `localhost`）；本地目标必须是常规文件或目录。
+
+### `waybar-data`
+
+```text
+waybar-data daemon
+waybar-data stream <module>
+```
+
+用户服务运行 `daemon`，在 `$XDG_RUNTIME_DIR/waybar-data/collector.sock` 上提供版本化 JSON Lines 协议；socket 目录和文件只允许当前用户访问。Waybar 的每个 `custom` 模块运行 `stream` 客户端并保持订阅，客户端收到 daemon 重启或断连后会退避重连。daemon 共享采集器与最新快照，单个数据源不可用时只影响对应模块。模块名由 crate 内的白名单校验，输出字段为 Waybar 可消费的 `text`、`tooltip`、`class`、`alt` 和 `percentage`。
+
+本地采样读取 `/proc` 和 `/sys`；桌面状态从 session/system D-Bus、PulseAudio 协议和 Niri IPC 获取。NixOS 配置位于 `desktop.bar.waybar.data`，服务单元为用户级 `waybar-data.service`。主机静态验收会构建 Waybar 配置引用的数据包：
+
+```sh
+nix-build tests -A 'virtual-box.staticCheck'
+```
 
 ## 计划 JSON
 

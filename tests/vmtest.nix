@@ -199,16 +199,20 @@ pkgs.testers.nixosTest {
       # 验证状态栏 (Waybar)
       if ${if (serverCfg.desktop ? bar && serverCfg.desktop.bar ? waybar && serverCfg.desktop.bar.waybar.enable) then "True" else "False"}:
           server.succeed("which waybar")
+          server.succeed("which waybar-data")
           server.succeed("test -f /etc/xdg/waybar/config.jsonc")
-          if ${if serverCfg.desktop.bar.waybar.systemd.enable or false then "True" else "False"}:
-              server.succeed("test -f /etc/systemd/user/waybar.service")
-              server.succeed("grep -q '^Restart=always$' /etc/systemd/user/waybar.service")
-              server.succeed("grep -q '^ConditionEnvironment=WAYLAND_DISPLAY$' /etc/systemd/user/waybar.service")
-              server.succeed("grep -q 'PATH=.*current-system/sw/bin' /etc/systemd/user/waybar.service")
-              server.succeed("PATH=/run/current-system/sw/bin:/run/current-system/sw/sbin:/run/wrappers/bin command -v rio")
-              server.succeed("PATH=/run/current-system/sw/bin:/run/current-system/sw/sbin:/run/wrappers/bin command -v anyrun-power")
-          if ${if (serverCfg.desktop.bar.waybar.powerDraw.enable or false) then "True" else "False"}:
-              server.succeed("systemctl is-enabled desktop-power-daemon.service || systemctl is-active desktop-power-daemon.service")
+          server.succeed("test -f /etc/systemd/user/waybar.service")
+          server.succeed("test -f /etc/systemd/user/waybar-data.service")
+          server.succeed("grep -q '^Restart=always$' /etc/systemd/user/waybar.service")
+          server.succeed("grep -q '^Restart=on-failure$' /etc/systemd/user/waybar-data.service")
+          server.succeed("grep -q '^RuntimeDirectoryMode=0700$' /etc/systemd/user/waybar-data.service")
+          server.succeed("grep -q '^UMask=0077$' /etc/systemd/user/waybar-data.service")
+          server.succeed("grep -q '^ConditionEnvironment=WAYLAND_DISPLAY$' /etc/systemd/user/waybar.service")
+          server.succeed("grep -q '^ConditionEnvironment=WAYLAND_DISPLAY$' /etc/systemd/user/waybar-data.service")
+          server.succeed("grep -q 'Requires=waybar-data.service' /etc/systemd/user/waybar.service")
+          server.succeed("grep -q 'PATH=.*current-system/sw/bin' /etc/systemd/user/waybar.service")
+          server.succeed("PATH=/run/current-system/sw/bin:/run/current-system/sw/sbin:/run/wrappers/bin command -v rio")
+          server.succeed("PATH=/run/current-system/sw/bin:/run/current-system/sw/sbin:/run/wrappers/bin command -v anyrun-power")
 
       # 验证通知中心 (SwayNC)
       if ${if (serverCfg.desktop ? notification && serverCfg.desktop.notification ? swaync && serverCfg.desktop.notification.swaync.enable) then "True" else "False"}:

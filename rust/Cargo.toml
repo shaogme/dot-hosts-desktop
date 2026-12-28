@@ -12,6 +12,7 @@ members = [
     "crates/xdg-open-portal",
     "crates/qq-clipboard-bridge",
     "crates/managed-filechooser",
+    "crates/waybar-data",
 ]
 resolver = "2"
 
@@ -37,8 +38,9 @@ thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["fmt", "registry"] }
 libc = "0.2.180"
+niri-ipc = "26.4.0"
 wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 x11rb = { version = "0.14.0", default-features = false }
-zbus = { version = "6.8.0", default-features = false, features = ["default-rt"] }
+zbus = { version = "6.8.0", default-features = false, features = ["default-rt", "proxy", "object-manager"] }

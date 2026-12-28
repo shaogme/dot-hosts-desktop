@@ -2,6 +2,7 @@
   pkgs,
   lib,
   config,
+  waybarDataPackage,
   ...
 }:
 
@@ -13,134 +14,11 @@ let
   # 优先使用用户通过 desktop.theme.palette 配置的调色板，回退至 palette.nix 默认
   paletteDark = (config.desktop.theme.palette.dark or paletteLib.palettes.dark);
   fallbackCss = paletteLib.toCss paletteDark;
-  powerDrawCfg = cfg.powerDraw or {
-    enable = true;
-    interval = 2;
-  };
-  netSpeedCfg = cfg.netSpeed or {
-    enable = true;
-    mode = "custom";
-    interval = 1;
-  };
-  backlightCfg = cfg.backlight or {
-    enable = true;
-    device = "";
-    scrollStep = 5.0;
-  };
+  dataCfg = cfg.data;
+  powerEnabled = dataCfg.power.enable;
+  backlightEnabled = dataCfg.backlight.enable;
+  stream = module: "${waybarDataPackage}/bin/waybar-data stream ${module}";
   swayncClient = "${config.desktop.notification.swaync.package}/bin/swaync-client";
-
-  waybarPowerDrawScript = pkgs.writeShellScriptBin "waybar-powerdraw" ''
-    if [ -f /run/desktop-power/power.json ]; then
-      exec ${pkgs.coreutils}/bin/cat /run/desktop-power/power.json
-    else
-      echo '{"text":"⚡ --W","tooltip":"功耗采集守护进程未运行或初始化中...","class":"unknown"}'
-    fi
-  '';
-
-  waybarNetSpeedScript = pkgs.writeShellScriptBin "waybar-netspeed" ''
-    set -u
-
-    INTERVAL="''${INTERVAL:-${toString netSpeedCfg.interval}}"
-
-    format_bytes() {
-      local b=$1
-      if (( b < 1024 )); then
-        printf "%4d.0 B/s" "$b"
-      elif (( b < 1048576 )); then
-        local kb_x10=$(( b * 10 / 1024 ))
-        printf "%3d.%d KB/s" "$(( kb_x10 / 10 ))" "$(( kb_x10 % 10 ))"
-      elif (( b < 1073741824 )); then
-        local mb_x10=$(( b * 10 / 1048576 ))
-        printf "%3d.%d MB/s" "$(( mb_x10 / 10 ))" "$(( mb_x10 % 10 ))"
-      else
-        local gb_x10=$(( b * 10 / 1073741824 ))
-        printf "%3d.%d GB/s" "$(( gb_x10 / 10 ))" "$(( gb_x10 % 10 ))"
-      fi
-    }
-
-    declare -A prev_rx prev_tx
-
-    # 首次采样初始化网卡计数
-    while IFS=': ' read -r iface r_bytes r_pkts r_errs r_drop r_fifo r_frame r_comp r_mcast t_bytes t_pkts t_errs t_drop t_fifo t_colls t_carrier t_comp rest; do
-      [[ "$iface" =~ ^(Inter-\||face|lo|docker.*|veth.*|br-.*|virbr.*)$ ]] && continue
-      [[ -z "$iface" || -z "$r_bytes" || -z "$t_bytes" ]] && continue
-      prev_rx["$iface"]=$r_bytes
-      prev_tx["$iface"]=$t_bytes
-    done < /proc/net/dev
-
-    # 初始默认输出
-    down_zero=$(format_bytes 0)
-    up_zero=$(format_bytes 0)
-    init_text="<span size='7000'>⇣ $down_zero</span>"$'\n'"<span size='7000'>⇡ $up_zero</span>"
-    ${pkgs.jq}/bin/jq -nc \
-      --arg text "$init_text" \
-      --arg tooltip "实时网速监控正在初始化..." \
-      --arg class "custom-netspeed" \
-      '{ text: $text, tooltip: $tooltip, class: $class }'
-
-    # 持续流式监控输出
-    while true; do
-      sleep "$INTERVAL"
-
-      total_rx_rate=0
-      total_tx_rate=0
-      details=""
-
-      while IFS=': ' read -r iface r_bytes r_pkts r_errs r_drop r_fifo r_frame r_comp r_mcast t_bytes t_pkts t_errs t_drop t_fifo t_colls t_carrier t_comp rest; do
-        [[ "$iface" =~ ^(Inter-\||face|lo|docker.*|veth.*|br-.*|virbr.*)$ ]] && continue
-        [[ -z "$iface" || -z "$r_bytes" || -z "$t_bytes" ]] && continue
-
-        prx="''${prev_rx["$iface"]:-$r_bytes}"
-        ptx="''${prev_tx["$iface"]:-$t_bytes}"
-
-        prev_rx["$iface"]=$r_bytes
-        prev_tx["$iface"]=$t_bytes
-
-        drx=$(( (r_bytes - prx) / INTERVAL ))
-        dtx=$(( (t_bytes - ptx) / INTERVAL ))
-        (( drx < 0 )) && drx=0
-        (( dtx < 0 )) && dtx=0
-
-        total_rx_rate=$(( total_rx_rate + drx ))
-        total_tx_rate=$(( total_tx_rate + dtx ))
-
-        rx_fmt=$(format_bytes "$drx")
-        tx_fmt=$(format_bytes "$dtx")
-        details+="• $iface:  ⇣ $rx_fmt   ⇡ $tx_fmt"$'\n'
-      done < /proc/net/dev
-
-      down_str=$(format_bytes "$total_rx_rate")
-      up_str=$(format_bytes "$total_tx_rate")
-
-      text="<span size='7000'>⇣ $down_str</span>"$'\n'"<span size='7000'>⇡ $up_str</span>"
-      tooltip="<b>网络实时上下行速率</b>"$'\n\n'"总下行: <b>$down_str</b>"$'\n'"总上行: <b>$up_str</b>"$'\n\n'"<b>活动网卡明细:</b>"$'\n'"$details"
-
-      ${pkgs.jq}/bin/jq -nc \
-        --arg text "$text" \
-        --arg tooltip "$tooltip" \
-        --arg class "custom-netspeed" \
-        '{ text: $text, tooltip: $tooltip, class: $class }'
-    done
-  '';
-
-  waybarClockScript = pkgs.writeShellScriptBin "waybar-clock" ''
-    time=$(date +"%I:%M %p")
-    date_str=$(date +"%A, %d/%m")
-    tooltip=$(date +"%Y年%m月%d日 %A")
-    ${pkgs.jq}/bin/jq -nc \
-      --arg text "$time"$'\n'"$date_str" \
-      --arg tooltip "$tooltip" \
-      '{ text: $text, tooltip: $tooltip }'
-  '';
-
-  waybarGamemodeStatusScript = pkgs.writeShellScriptBin "waybar-gamemode-status" ''
-    CACHE_FILE="''${XDG_CACHE_HOME:-$HOME/.cache}/niri_gamemode"
-    if [ -f "$CACHE_FILE" ]; then
-      echo '{"text":"","class":"active","tooltip":"游戏模式：已开启（动画与阴影已通过备选配置禁用）"}'
-    else
-      echo '{"text":"","class":"inactive","tooltip":"游戏模式：已关闭（点击开启）"}'
-    fi
-  '';
 
   waybarGamemodeToggleScript = pkgs.writeShellScriptBin "waybar-gamemode-toggle" ''
     set -u
@@ -159,53 +37,6 @@ let
       touch "$CACHE_FILE"
       ${pkgs.niri}/bin/niri msg action load-config-file --path "$CONFIG_DIR/config-gamemode.kdl" >/dev/null 2>&1 || true
     fi
-    ${pkgs.procps}/bin/pkill -SIGRTMIN+8 waybar 2>/dev/null || true
-  '';
-
-  waybarMediaScript = pkgs.writeShellScriptBin "waybar-media" ''
-    if ! command -v ${pkgs.playerctl}/bin/playerctl >/dev/null 2>&1; then
-      echo '{"text":"  No media","tooltip":"未找到 playerctl"}'
-      exit 0
-    fi
-
-    status=$(${pkgs.playerctl}/bin/playerctl status 2>/dev/null || echo "Stopped")
-    if [ "$status" = "Stopped" ] || [ -z "$status" ]; then
-      echo '{"text":"  No media","tooltip":"暂无正在播放的媒体"}'
-      exit 0
-    fi
-
-    title=$(${pkgs.playerctl}/bin/playerctl metadata --format '{{title}}' 2>/dev/null || echo "")
-    artist=$(${pkgs.playerctl}/bin/playerctl metadata --format '{{artist}}' 2>/dev/null || echo "")
-
-    if [ -z "$title" ]; then
-      echo '{"text":"  No media","tooltip":"暂无正在播放的媒体"}'
-      exit 0
-    fi
-
-    display_title="$title"
-    if (( ''${#display_title} > 20 )); then
-      display_title="''${display_title:0:17}..."
-    fi
-
-    icon=""
-    if [ "$status" = "Playing" ]; then
-      icon="󰎈"
-    elif [ "$status" = "Paused" ]; then
-      icon="󰏤"
-    fi
-
-    text="$icon $display_title"
-    tooltip="媒体：$title"
-    if [ -n "$artist" ]; then
-      tooltip="$tooltip ($artist)"
-    fi
-    tooltip="$tooltip\n状态：$status\n• 左键：播放/暂停\n• 右键：下一曲\n• 中键：上一曲"
-
-    ${pkgs.jq}/bin/jq -nc \
-      --arg text "$text" \
-      --arg tooltip "$tooltip" \
-      --arg class "$status" \
-      '{ text: $text, tooltip: $tooltip, class: $class }'
   '';
 
   settings = {
@@ -221,7 +52,7 @@ let
     modules-center = [
       "group/center4"
       "group/center3"
-      "niri/workspaces"
+      "custom/workspaces"
       "group/center2"
     ];
     modules-right = [ ];
@@ -230,15 +61,13 @@ let
       orientation = "inherit";
       modules = [
         "custom/menu"
-        "niri/window"
+        "custom/window"
         "custom/separator#blank"
         "custom/separator#dot"
         "tray"
-        "network"
-      ]
-      ++ optional (netSpeedCfg.enable && netSpeedCfg.mode == "custom") "custom/netspeed"
-      ++ [
-        "bluetooth"
+        "custom/network"
+        "custom/netspeed"
+        "custom/bluetooth"
       ];
     };
 
@@ -253,38 +82,19 @@ let
       ];
     };
 
-    "niri/workspaces" = {
-      format = "{icon}";
-      format-icons = {
-        default = "";
-        "1" = "<span size='13500'>󰲠</span>";
-        "2" = "<span size='13500'>󰲢</span>";
-        "3" = "<span size='13500'>󰲤</span>";
-        "4" = "<span size='13500'>󰲦</span>";
-        "5" = "<span size='13500'>󰲨</span>";
-        "6" = "<span size='13500'>󰲪</span>";
-        "7" = "<span size='13500'>󰲬</span>";
-        "8" = "<span size='13500'>󰲮</span>";
-        "9" = "<span size='13500'>󰲰</span>";
-        "10" = "<span size='13500'>󰿬</span>";
-      };
-    };
-
     "group/center2" = {
       orientation = "inherit";
       modules = [
         "custom/clock"
-        "pulseaudio"
+        "custom/audio"
       ]
-      ++ optional backlightCfg.enable "backlight"
+      ++ optional backlightEnabled "custom/backlight"
+      ++ [ "custom/battery" ]
+      ++ optional powerEnabled "custom/power-consumption"
       ++ [
-        "battery"
-      ]
-      ++ optional powerDrawCfg.enable "custom/powerdraw"
-      ++ [
-        "cpu"
-        "memory"
-        "custom/power"
+        "custom/cpu"
+        "custom/memory"
+        "custom/power-menu"
       ];
     };
 
@@ -297,24 +107,21 @@ let
       on-click = cfg.commands.menu;
     };
 
-    "niri/window" = {
-      format = "{title}";
-      rewrite = {
-        "(.*) - Mozilla Firefox" = "🌎 $1";
-        "(.*) - Visual Studio Code" = "󰨞 $1";
-        "(.*) - Discord" = "󰙯 $1";
-      };
-      separate-outputs = true;
-      icon = true;
-      icon-size = 14;
-      max-length = 30;
+    "custom/window" = {
+      exec = stream "window";
+      return-type = "json";
+      tooltip = true;
+    };
+
+    "custom/workspaces" = {
+      exec = stream "workspaces";
+      return-type = "json";
+      tooltip = true;
     };
 
     "custom/gamemode" = {
-      exec = "${waybarGamemodeStatusScript}/bin/waybar-gamemode-status";
+      exec = stream "gamemode";
       on-click = "${waybarGamemodeToggleScript}/bin/waybar-gamemode-toggle";
-      signal = 8;
-      interval = 2;
       return-type = "json";
       tooltip = true;
     };
@@ -350,8 +157,7 @@ let
     };
 
     "custom/media" = {
-      exec = "${waybarMediaScript}/bin/waybar-media";
-      interval = 2;
+      exec = stream "media";
       return-type = "json";
       on-click = "${pkgs.playerctl}/bin/playerctl play-pause";
       on-click-right = "${pkgs.playerctl}/bin/playerctl next";
@@ -360,99 +166,79 @@ let
     };
 
     "custom/clock" = {
-      exec = "${waybarClockScript}/bin/waybar-clock";
-      interval = 1;
+      exec = stream "clock";
       return-type = "json";
       tooltip = true;
     };
 
-    cpu = {
-      interval = 2;
-      format = "{icon}{usage}%";
-      format-icons = [ "󰪞 " "󰪟 " "󰪠 " "󰪡 " "󰪢 " "󰪣 " "󰪤 " "󰪥 " ];
+    "custom/cpu" = {
+      exec = stream "cpu";
+      return-type = "json";
       tooltip = true;
-      tooltip-format = "CPU 使用率: {usage}%";
       on-click = cfg.commands.cpu;
     };
 
-    memory = {
-      interval = 2;
-      format = "{icon}{percentage}%";
-      format-icons = [ "󰪞 " "󰪟 " "󰪠 " "󰪡 " "󰪢 " "󰪣 " "󰪤 " "󰪥 " ];
+    "custom/memory" = {
+      exec = stream "memory";
+      return-type = "json";
       tooltip = true;
-      tooltip-format = "内存使用率: {percentage}% ({used:0.1f}G/{total:0.1f}G)";
       on-click = cfg.commands.memory;
     };
 
-    network = {
-      interval = if (netSpeedCfg.enable && netSpeedCfg.mode == "native") then netSpeedCfg.interval else 3;
-      format = if (netSpeedCfg.enable && netSpeedCfg.mode == "native")
-        then "{icon} <span size='7000'>⇣{bandwidthDownBytes}</span> <span size='7000'>⇡{bandwidthUpBytes}</span>"
-        else "{icon}";
-      format-wifi = if (netSpeedCfg.enable && netSpeedCfg.mode == "native")
-        then "{icon} <span size='7000'>⇣{bandwidthDownBytes}</span> <span size='7000'>⇡{bandwidthUpBytes}</span>"
-        else "{icon}";
-      format-ethernet = if (netSpeedCfg.enable && netSpeedCfg.mode == "native")
-        then "<span size='11500'>󰌘</span> <span size='7000'>⇣{bandwidthDownBytes}</span> <span size='7000'>⇡{bandwidthUpBytes}</span>"
-        else "<span size='11500'>󰌘</span>";
-      format-disconnected = "<span size='11500'>󰤮</span>";
-      format-icons = [ "󰤯 " "󰤟 " "󰤢 " "󰤥 " "󰤨 " ];
-      tooltip-format-wifi = "Wi-Fi: {essid} ({signalStrength}%)\n⇣{bandwidthDownBytes}  ⇡{bandwidthUpBytes}";
-      tooltip-format-ethernet = "以太网: {ipaddr}/{cidr}\n⇣{bandwidthDownBytes}  ⇡{bandwidthUpBytes}";
-      tooltip-format-disconnected = "网络已断开";
+    "custom/network" = {
+      exec = stream "network";
+      return-type = "json";
+      tooltip = true;
       on-click = cfg.commands.network;
     };
 
-    bluetooth = {
-      format = "<span size='11500'>󰂯</span>";
-      format-disabled = "<span size='11500'>󰂲</span>";
-      format-connected = "<span size='11500'></span>";
-      format-no-controller = "";
-      tooltip-format = "蓝牙设备已连接: {num_connections}";
-      tooltip-format-disabled = "蓝牙已关闭";
+    "custom/netspeed" = {
+      exec = stream "netspeed";
+      return-type = "json";
+      tooltip = true;
+      on-click = cfg.commands.networkSpeed;
+    };
+
+    "custom/bluetooth" = {
+      exec = stream "bluetooth";
+      return-type = "json";
+      tooltip = true;
       on-click = cfg.commands.bluetooth;
     };
 
-    pulseaudio = {
-      format = "{icon} {volume}%";
-      format-muted = "<span></span>";
-      format-icons = {
-        default = [ "" " " " " ];
-      };
-      tooltip-format = "音量: {volume}%";
-      scroll-step = 5;
+    "custom/audio" = {
+      exec = stream "audio";
+      return-type = "json";
+      tooltip = true;
       on-click = cfg.commands.audioControl;
       on-click-right = cfg.commands.audioMuteToggle;
+      on-scroll-up = "${pkgs.wireplumber}/bin/wpctl set-volume ${escapeShellArg dataCfg.audio.sink} ${toString dataCfg.audio.scrollStep}%+";
+      on-scroll-down = "${pkgs.wireplumber}/bin/wpctl set-volume ${escapeShellArg dataCfg.audio.sink} ${toString dataCfg.audio.scrollStep}%-";
     };
 
-    backlight = {
-      format = "{icon} {percent}%";
-      format-icons = [ "󰃞 " "󰃝 " "󰃟 " "󰃠 " ];
+    "custom/backlight" = {
+      exec = stream "backlight";
+      return-type = "json";
       tooltip = true;
-      tooltip-format = "屏幕亮度: {percent}%\n• 滚轮滑动：微调亮度";
-      scroll-step = backlightCfg.scrollStep;
-      min-brightness = 1.0;
-    } // optionalAttrs (backlightCfg.device != "") {
-      device = backlightCfg.device;
-    } // optionalAttrs ((cfg.commands.brightnessControl or "") != "") {
+      on-scroll-up = "${pkgs.brightnessctl}/bin/brightnessctl ${optionalString (dataCfg.backlight.device != "") "--device=${escapeShellArg dataCfg.backlight.device} "}set ${toString dataCfg.backlight.scrollStep}%+";
+      on-scroll-down = "${pkgs.brightnessctl}/bin/brightnessctl ${optionalString (dataCfg.backlight.device != "") "--device=${escapeShellArg dataCfg.backlight.device} "}set ${toString dataCfg.backlight.scrollStep}%-";
+    } // optionalAttrs (cfg.commands.brightnessControl != "") {
       on-click = cfg.commands.brightnessControl;
     };
 
-    battery = {
-      states = {
-        warning = 30;
-        critical = 15;
-      };
-      format = "{capacity}% {icon}";
-      format-discharging = "{capacity}% {icon}";
-      format-charging = "{capacity}% 󰂄";
-      format-plugged = "{capacity}% ";
-      format-full = "100% 󰂅";
-      format-icons = [ "󰁺" "󰁻" "󰁼" "󰁽" "󰁾" "󰁿" "󰂀" "󰂁" "󰂂" "󰁹" ];
-      tooltip-format = "{timeTo}, 功率: {power:>1.0f}W";
-      interval = 5;
+    "custom/battery" = {
+      exec = stream "battery";
+      return-type = "json";
+      tooltip = true;
     } // optionalAttrs (cfg.commands.powerMenu != "") {
       on-click = cfg.commands.powerMenu;
+    };
+
+    "custom/power-consumption" = {
+      exec = stream "power";
+      return-type = "json";
+      tooltip = true;
+      on-click = cfg.commands.power;
     };
 
     tray = {
@@ -472,27 +258,10 @@ let
       tooltip = false;
     };
 
-    "custom/power" = {
+    "custom/power-menu" = {
       format = "";
       tooltip = false;
-    } // optionalAttrs (cfg.commands.powerMenu != "") {
       on-click = cfg.commands.powerMenu;
-    };
-  } // optionalAttrs (netSpeedCfg.enable && netSpeedCfg.mode == "custom") {
-    "custom/netspeed" = {
-      exec = "${waybarNetSpeedScript}/bin/waybar-netspeed";
-      return-type = "json";
-      restart-interval = 3;
-      on-click = cfg.commands.netSpeed;
-      tooltip = true;
-    };
-  } // optionalAttrs powerDrawCfg.enable {
-    "custom/powerdraw" = {
-      exec = "${waybarPowerDrawScript}/bin/waybar-powerdraw";
-      return-type = "json";
-      interval = powerDrawCfg.interval;
-      on-click = cfg.commands.powerDraw;
-      tooltip = true;
     };
   };
 
@@ -517,7 +286,7 @@ let
       transition-duration: .5s;
     }
 
-    window#waybar.empty #window {
+    window#waybar.empty #custom-window {
       background: transparent;
       background-color: transparent;
       border: none;
@@ -537,7 +306,7 @@ let
     #group-center2,
     #group_center2,
     #center2,
-    #workspaces {
+    #custom-workspaces {
       background-color: @background;
       border: 1px solid @border-color;
       border-radius: 14px;
@@ -548,40 +317,12 @@ let
     }
 
     /* 工作区指示器 */
-    #workspaces {
+    #custom-workspaces {
       padding: 0 6px;
     }
 
-    #workspaces button {
-      color: @foreground;
-      padding: 0 4px;
-      margin: 0 1px;
-      min-width: 14px;
-      border-radius: 8px;
-      transition: all 0.2s ease-in-out;
-    }
-
-    #workspaces button.empty {
-      color: @foreground;
-      opacity: 0.45;
-    }
-
-    #workspaces button.active {
-      transition: all 120ms ease-out;
-      border-top: 2px solid @active-border;
-      background-color: @selected-bg;
-      color: @foreground;
-      opacity: 1;
-    }
-
-    #workspaces button:hover {
-      background-color: @hover-bg;
-      opacity: 1;
-    }
-
     /* 活动窗口组件 (紧凑卡片) */
-    #window,
-    #custom-active_window {
+    #custom-window {
       padding: 2px 8px;
       margin-top: 2px;
       margin-bottom: 2px;
@@ -639,45 +380,45 @@ let
     }
 
     /* 基础功能模块通用样式 */
-    #network,
+    #custom-network,
     #custom-netspeed,
-    #bluetooth,
-    #pulseaudio,
-    #backlight,
+    #custom-bluetooth,
+    #custom-audio,
+    #custom-backlight,
     #custom-gamemode,
     #custom-notification,
     #custom-wallpaper,
     #custom-media,
-    #cpu,
-    #memory,
-    #battery,
-    #custom-powerdraw,
-    #custom-power {
+    #custom-cpu,
+    #custom-memory,
+    #custom-battery,
+    #custom-power-consumption,
+    #custom-power-menu {
       padding: 0 5px;
       margin: 0 1px;
       color: @foreground;
       transition: all 0.2s ease;
     }
 
-    #backlight:hover {
+    #custom-backlight:hover {
       color: @accent;
     }
 
-    #network,
+    #custom-network,
     #custom-netspeed {
       color: @accent;
     }
 
-    #network.disconnected {
+    #custom-network.disconnected {
       color: @critical;
     }
 
-    #bluetooth.connected {
+    #custom-bluetooth.connected {
       color: @accent;
     }
 
-    #bluetooth.disabled,
-    #pulseaudio.muted {
+    #custom-bluetooth.disabled,
+    #custom-audio.muted {
       color: @foreground-dim;
     }
 
@@ -709,35 +450,35 @@ let
       color: @accent;
     }
 
-    #cpu, #memory, #custom-powerdraw {
+    #custom-cpu, #custom-memory, #custom-power-consumption {
       font-size: 12px;
     }
 
-    #custom-powerdraw {
+    #custom-power-consumption {
       font-family: "Maple Mono NF CN", "Geist", monospace;
     }
 
-    #custom-powerdraw:hover {
+    #custom-power-consumption:hover {
       color: @accent;
     }
 
-    #custom-powerdraw.charging {
+    #custom-power-consumption.charging {
       color: #a6e3a1;
     }
 
-    #custom-powerdraw.discharging {
+    #custom-power-consumption.discharging {
       color: @warning;
     }
 
-    #custom-powerdraw.high {
+    #custom-power-consumption.high {
       color: @critical;
     }
 
-    #battery.warning {
+    #custom-battery.warning {
       color: @warning;
     }
 
-    #battery.critical {
+    #custom-battery.critical {
       color: @critical;
       animation-name: blink;
       animation-duration: 0.8s;
@@ -753,14 +494,14 @@ let
       }
     }
 
-    #custom-power {
+    #custom-power-menu {
       color: @critical;
       font-size: 14px;
       font-weight: bold;
       margin-right: 2px;
     }
 
-    #custom-power:hover {
+    #custom-power-menu:hover {
       color: @critical;
       background-color: alpha(@critical, 0.2);
       border-radius: 6px;
@@ -782,14 +523,10 @@ in
 {
   inherit settings style;
   extraPackages = [
-    waybarClockScript
-    waybarGamemodeStatusScript
     waybarGamemodeToggleScript
-    waybarMediaScript
     pkgs.playerctl
-    pkgs.jq
+    pkgs.brightnessctl
     pkgs.pamixer
     pkgs.pavucontrol
-  ] ++ optional (netSpeedCfg.enable && netSpeedCfg.mode == "custom") waybarNetSpeedScript
-    ++ optional powerDrawCfg.enable waybarPowerDrawScript;
+  ];
 }
