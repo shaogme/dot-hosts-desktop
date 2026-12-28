@@ -221,8 +221,10 @@ in
         nvidiaSmi = mkOption {
           type = types.str;
           default =
-            let package = lib.attrByPath [ "hardware" "nvidia" "package" ] null config;
-            in if package == null then "" else "${package}/bin/nvidia-smi";
+            let
+              nvidiaEnabled = lib.attrByPath [ "hardware" "nvidia" "enabled" ] false config;
+              package = lib.attrByPath [ "hardware" "nvidia" "package" ] null config;
+            in if !nvidiaEnabled || package == null then "" else "${package}/bin/nvidia-smi";
           description = "由 Nix 注入的 nvidia-smi 绝对路径；留空时不探测 NVIDIA。";
         };
       };

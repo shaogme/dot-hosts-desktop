@@ -57,6 +57,8 @@ let
   waybarEnabled = cfg.desktop.bar.waybar.enable or false;
   waybarDataEnabled = cfg.desktop.bar.waybar.data.enable or false;
   waybarPowerEnabled = cfg.desktop.bar.waybar.data.power.enable or false;
+  waybarNvidiaSmi = cfg.desktop.bar.waybar.data.power.nvidiaSmi or "";
+  waybarNvidiaEnabled = lib.attrByPath [ "hardware" "nvidia" "enabled" ] false cfg;
   waybarAutostart = cfg.desktop.bar.waybar.niri.autostart or false;
   waybarService = cfg.systemd.user.services.waybar or null;
   waybarDataService = cfg.systemd.user.services.waybar-data or null;
@@ -676,6 +678,10 @@ pkgs.runCommand "${name}-static-check" {
     fi
     if [ "${waybarDataService.serviceConfig.RuntimeDirectoryMode or ""}" != "0700" ] || [ "${waybarDataService.serviceConfig.UMask or ""}" != "0077" ]; then
       echo "错误: 数据 socket 目录与文件必须限制为当前用户"
+      exit 1
+    fi
+    if [ "${if waybarNvidiaEnabled || waybarNvidiaSmi == "" then "true" else "false"}" != "true" ]; then
+      echo "错误: 未启用 NVIDIA 时 Waybar 不应把 NVIDIA 驱动包加入数据服务闭包"
       exit 1
     fi
     if [ "${if lib.hasPrefix "/nix/store/" (builtins.unsafeDiscardStringContext waybarMenuClick) then "true" else "false"}" != "true" ]; then
