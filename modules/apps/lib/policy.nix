@@ -156,10 +156,51 @@ let
       privateStore = default types.bool false;
     };
   };
+  activationRule = types.submodule {
+    options = {
+      kind = option (types.enum [ "exact" "namespace" ]);
+      base = option (types.addCheck types.str (
+        value:
+        stringLength value <= 255
+        && builtins.match "[a-zA-Z_][a-zA-Z0-9_-]*([.][a-zA-Z_][a-zA-Z0-9_-]*)+" value != null
+      ));
+      backend = default (types.enum [ "session" ]) "session";
+    };
+  };
+  bus = types.submodule {
+    options = genAttrs [
+      "see"
+      "talk"
+      "own"
+      "calls"
+      "broadcasts"
+      "callbacks"
+      "unicast_signals"
+    ] (_: default (types.listOf types.attrs) [ ]) // {
+      activation = default (types.submodule {
+        options = {
+          start = default (types.listOf activationRule) [ ];
+          list = default (types.listOf activationRule) [ ];
+        };
+      }) { };
+    };
+  };
+  mkBusProxy =
+    policy:
+    if all (rules: rules == [ ]) (attrValues (removeAttrs policy [ "activation" ]) ++ attrValues policy.activation)
+    then null
+    else {
+      policy = policy // { activation = mapAttrs (_: unique) policy.activation; };
+      backends = [ { name = "session"; address.kind = "session"; } ];
+      defaultBackend = "session";
+      routes = [ ];
+      deny = [ ];
+      aliases = [ ];
+    };
   budget = types.submodule {
     options = {
       optIn = default types.bool false;
-      bus = default (types.attrsOf types.anything) { };
+      bus = default bus { };
       domain = nullable (types.addCheck types.str safeName);
       launcherName = nullable (types.addCheck types.str safeName);
       repeatOpen = option repeatOpen;
@@ -191,6 +232,7 @@ let
       raw = import (../. + "/${id}/policy.nix");
       p =
         (evalModules {
+          prefix = [ id ];
           modules = [
             {
               options = {
@@ -378,6 +420,8 @@ let
 in
 {
   inherit
+    bus
+    mkBusProxy
     load
     compile
     overlap

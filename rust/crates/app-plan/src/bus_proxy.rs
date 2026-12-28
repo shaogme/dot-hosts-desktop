@@ -1,6 +1,6 @@
 use crate::types::{
-    BusBackendAddress, BusInboundRule, BusMethodRule, BusNamePattern, BusNameSelector,
-    BusPathPattern, BusProxyPlan, BusServiceSelector,
+    BusActivationRule, BusBackendAddress, BusInboundRule, BusMethodRule, BusNamePattern,
+    BusNameSelector, BusPathPattern, BusProxyPlan,
 };
 use std::collections::BTreeSet;
 
@@ -60,17 +60,23 @@ impl BusProxyValidator {
         for selector in proxy.policy.see.iter().chain(&proxy.policy.talk) {
             Self::validate_name_selector(selector)?;
         }
-        let mut start_services = Vec::new();
-        for selector in &proxy.policy.start_services {
-            let (kind, base) = match selector {
-                BusServiceSelector::Exact { base } => ("exact", base),
-                BusServiceSelector::Namespace { base } => ("namespace", base),
-            };
-            Self::validate_pattern(kind, base)?;
-            if start_services.contains(&selector) {
-                return Err("bus proxy start_services must contain unique selectors".to_owned());
+        for rules in [
+            &proxy.policy.activation.start,
+            &proxy.policy.activation.list,
+        ] {
+            let mut seen = BTreeSet::new();
+            for rule in rules {
+                let (base, backend) = match rule {
+                    BusActivationRule::Exact { base, backend }
+                    | BusActivationRule::Namespace { base, backend } => (base, backend),
+                };
+                if !Self::valid_bus_name(base) || !backend_names.contains(backend.as_str()) {
+                    return Err("bus activation rule has an invalid name or backend".to_owned());
+                }
+                if !seen.insert(rule) {
+                    return Err("duplicate bus activation rule".to_owned());
+                }
             }
-            start_services.push(selector);
         }
         for pattern in &proxy.policy.own {
             Self::validate_name_pattern(pattern)?;

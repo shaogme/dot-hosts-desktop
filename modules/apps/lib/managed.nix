@@ -30,7 +30,8 @@ let
   xdgOpenHelper = import ./xdg-open.nix { inherit pkgs; };
   rustRuntime = import ./rust-runtime.nix { inherit pkgs; };
   busProxyPackage = import ./xdg-dbus-proxy.nix { inherit pkgs; };
-  policies = (import ./policy.nix { inherit lib; }).compile id settings;
+  policyLib = import ./policy.nix { inherit lib; };
+  policies = policyLib.compile id settings;
   regularFileMimeTypes = pkgs.runCommand "managed-app-regular-file-mime-types" { } ''
     ${pkgs.gnugrep}/bin/grep -Ev '^(inode/|x-scheme-handler/|x-content/)' \
       "${pkgs.shared-mime-info}/share/mime/types" > "$out"
@@ -494,7 +495,7 @@ let
         else
           null;
       busCalls =
-        (policy.bus.calls or [ ])
+        policy.bus.calls
         ++ lib.optionals (p ? portal) (map (member:
           call portalName "org.freedesktop.portal.Settings" member (
             exactPath "/org/freedesktop/portal/desktop"
@@ -537,7 +538,7 @@ let
         ++ lib.optionals fcitxEnabled fcitxCalls
         ++ lib.optionals ibusEnabled ibusCalls;
       busBroadcasts =
-        (policy.bus.broadcasts or [ ])
+        policy.bus.broadcasts
         ++ lib.optional (p ? portal) (
           call portalName "org.freedesktop.portal.Settings" "SettingChanged" (
             exactPath "/org/freedesktop/portal/desktop"
@@ -545,9 +546,9 @@ let
         )
         ++ lib.optionals fcitxEnabled fcitxBroadcasts
         ++ lib.optionals ibusEnabled ibusBroadcasts;
-      busCallbacks = policy.bus.callbacks or [ ];
+      busCallbacks = policy.bus.callbacks;
       busUnicastSignals =
-        (policy.bus.unicast_signals or [ ])
+        policy.bus.unicast_signals
         ++ lib.optional fileChooserEnabled {
           sender = portalName;
           destination = {
@@ -558,56 +559,32 @@ let
           member = "Response";
         };
       busTalk =
-        (policy.bus.talk or [ ])
+        policy.bus.talk
         ++ lib.optionals ((p.tray or null) == "status-notifier") [
           (exactName "org.kde.StatusNotifierWatcher")
           (exactName "org.freedesktop.StatusNotifierWatcher")
         ];
       busOwn =
-        (policy.bus.own or [ ])
+        policy.bus.own
         ++ lib.optionals ((p.tray or null) == "status-notifier") [
           (pidIdName "org.kde.StatusNotifierItem")
           (pidIdName "org.freedesktop.StatusNotifierItem")
         ];
-      busStartServices =
-        lib.unique (
-          (policy.bus.start_services or [ ])
-          ++ lib.optional ((p ? portal) || fileChooserEnabled || xdgOpen) (exactName "org.freedesktop.portal.Desktop")
-        );
-      busProxy =
-        if
-          busCalls != [ ]
-          || busBroadcasts != [ ]
-          || busCallbacks != [ ]
-          || busUnicastSignals != [ ]
-          || busTalk != [ ]
-          || busOwn != [ ]
-          || busStartServices != [ ]
-        then
-          {
-            backends = [
-              {
-                name = "session";
-                address.kind = "session";
-              }
-            ];
-            defaultBackend = "session";
-            routes = [ ];
-            deny = [ ];
-            aliases = [ ];
-            policy = {
-              see = [ ];
-              talk = busTalk;
-              own = busOwn;
-              calls = busCalls;
-              broadcasts = busBroadcasts;
-              callbacks = busCallbacks;
-              unicast_signals = busUnicastSignals;
-              start_services = busStartServices;
-            };
-          }
-        else
-          null;
+      busProxy = policyLib.mkBusProxy {
+        inherit (policy.bus) see;
+        talk = busTalk;
+        own = busOwn;
+        calls = busCalls;
+        broadcasts = busBroadcasts;
+        callbacks = busCallbacks;
+        unicast_signals = busUnicastSignals;
+        activation = {
+          start = policy.bus.activation.start
+            ++ lib.optional ((p ? portal) || fileChooserEnabled || xdgOpen)
+              (portalName // { backend = "session"; });
+          inherit (policy.bus.activation) list;
+        };
+      };
       environment = {
         HOME = home;
         USER = sandboxIdentity.name;
@@ -862,7 +839,7 @@ let
         ++ lib.optional (p ? tun) (device "tun" "/dev/net/tun")
         ++ lib.optional (p ? cgroup) (resource "cgroup" "kernel" "cgroup" "/sys/fs/cgroup" "ro");
       common = {
-        version = 9;
+        version = 10;
         inherit id entry domain;
         capabilities = [ ];
         descriptors = [

@@ -10,10 +10,8 @@
         { kind = "namespace"; base = "org.mozilla.firefox_dev"; }
         { kind = "namespace"; base = "org.mozilla.firefox"; }
       ];
-      start_services = [
-        { kind = "exact"; base = "org.mozilla.firefox_dev"; }
+      activation.start = [
         { kind = "namespace"; base = "org.mozilla.firefox_dev"; }
-        { kind = "exact"; base = "org.mozilla.firefox"; }
         { kind = "namespace"; base = "org.mozilla.firefox"; }
       ];
       calls = [

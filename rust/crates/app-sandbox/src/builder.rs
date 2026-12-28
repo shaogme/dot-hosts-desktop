@@ -414,7 +414,7 @@ mod tests {
     impl FixtureDirectory {
         pub(super) fn phase() -> PhasePlan {
             from_value(json!({
-                "version": 9,
+                "version": 10,
                 "id": "fixture-app",
                 "entry": "app",
                 "domain": "fixture-app",

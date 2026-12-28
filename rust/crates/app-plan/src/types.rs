@@ -110,11 +110,18 @@ pub enum BusNameSelector {
     Unique {},
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialOrd, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum BusServiceSelector {
-    Exact { base: String },
-    Namespace { base: String },
+pub enum BusActivationRule {
+    Exact { base: String, backend: String },
+    Namespace { base: String, backend: String },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BusActivation {
+    pub start: Vec<BusActivationRule>,
+    pub list: Vec<BusActivationRule>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -167,8 +174,7 @@ pub struct BusInboundRule {
 pub struct BusProxyPolicy {
     pub see: Vec<BusNameSelector>,
     pub talk: Vec<BusNameSelector>,
-    #[serde(default)]
-    pub start_services: Vec<BusServiceSelector>,
+    pub activation: BusActivation,
     pub own: Vec<BusNamePattern>,
     pub calls: Vec<BusMethodRule>,
     pub broadcasts: Vec<BusMethodRule>,

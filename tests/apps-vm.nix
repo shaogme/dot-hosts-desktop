@@ -3,6 +3,8 @@
 }:
 let
   inherit (pkgs) lib;
+  busProxy = import ../modules/apps/lib/xdg-dbus-proxy.nix { inherit pkgs; };
+  activationPolicies = import ./activation-policies.nix { inherit pkgs; };
   trayProbePython = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.dbus-next ]);
   hostChooser = pkgs.writeShellScriptBin "app-host-chooser" ''
     set -eu
@@ -895,6 +897,8 @@ let
             printf '%s\n' 'export fixture' > \
               "$HOME/.sandboxes/telegram-desktop/Export source/Quarterly report.pdf"
             export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+            ${trayProbePython}/bin/python3 ${./bus-activation-probe.py} \
+              ${busProxy}/bin/xdg-dbus-proxy ${pkgs.dbus}/bin/dbus-daemon ${activationPolicies}
             systemctl --user import-environment XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY XAUTHORITY
             if ! script -q -e -c '${fileManagerProbe}/bin/clash-verge-file-manager "$HOME/File manager input/document.txt"' /dev/null >file-manager-launch.log 2>&1; then
               cat file-manager-launch.log

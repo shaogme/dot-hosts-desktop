@@ -142,7 +142,11 @@ let
         closureMounts = lib.filter (mount: mount.kind == "closure") r.mounts;
       in
       r.id == id
-      && r.version == 9
+      && r.version == 10
+      && (!(entries.${entry} ? bootstrap) || (
+        entries.${entry}.bootstrap.version == 10 && entries.${entry}.bootstrap.busProxy == null
+      ))
+      && (r.busProxy == null || r.busProxy.policy.activation.list == [ ])
       && r.entry == entry
       && !(r ? bus)
       && !(r ? fileManager)
@@ -470,6 +474,22 @@ let
     (evaluate {
       desktop.apps.onlyoffice.entries.app.fonts = "system";
     }).desktop.apps.onlyoffice.package.passthru.plans.app.run;
+  policyLib = import ../modules/apps/lib/policy.nix { inherit lib; };
+  testBus = value:
+    let
+      result = (lib.evalModules {
+        modules = [
+          { options.bus = lib.mkOption { type = policyLib.bus; }; }
+          { bus = value; }
+        ];
+      }).config.bus;
+    in builtins.deepSeq result (policyLib.mkBusProxy result);
+  portalStart = { kind = "exact"; base = "org.freedesktop.portal.Desktop"; backend = "session"; };
+  firefoxStart = base: { kind = "namespace"; inherit base; backend = "session"; };
+  xdgOpenOnlyPlan =
+    (evaluate {
+      desktop.apps.clash-verge.entries.app.xdgOpen = "host";
+    }).desktop.apps.clash-verge.package.passthru.plans.app.run;
   portalOnlyPlan =
     (evaluateWithDataDefaults {
       desktop.apps.clash-verge.enable = true;
@@ -659,13 +679,36 @@ assert !(configuredChatGPTApp.required ? portal);
 assert configuredData.desktop.appPolicy.active.chatgpt.shell.permissions.portal == "desktop";
 assert configuredSteamPlan.permissions.portal == "desktop";
 assert configuredData.desktop.appPolicy.active.steam."steam-run".permissions.portal == "desktop";
-assert
-  portalOnlyPlan.busProxy.policy.start_services == [
-    {
-      kind = "exact";
-      base = "org.freedesktop.portal.Desktop";
-    }
-  ];
+assert lib.all (plan: plan.busProxy.policy.activation == {
+  start = [ portalStart ];
+  list = [ ];
+}) [ portalOnlyPlan fileChooserOnlyPlan xdgOpenOnlyPlan configuredClashPlan ];
+assert (testBus {
+  activation = {
+    start = [ portalStart (firefoxStart "org.mozilla.firefox") (removeAttrs portalStart [ "backend" ]) ];
+    list = [ portalStart portalStart ];
+  };
+}).policy.activation == {
+  start = [ portalStart (firefoxStart "org.mozilla.firefox") ];
+  list = [ portalStart ];
+};
+assert (testBus { }) == null;
+assert (testBus { activation.list = [ (removeAttrs portalStart [ "backend" ]) ]; }).policy.activation == {
+  start = [ ];
+  list = [ portalStart ];
+};
+assert lib.all (value: !(builtins.tryEval (testBus value)).success) [
+  { start_services = [ ]; }
+  { calLs = [ ]; }
+  { activation.lsit = [ ]; }
+  { activation.start = [ (portalStart // { backend = null; }) ]; }
+  { activation.list = [ (portalStart // { backend = "system"; }) ]; }
+  { activation.start = [ (portalStart // { kind = "pid_id"; }) ]; }
+  { activation.list = [ (portalStart // { base = ":1.22"; }) ]; }
+  { activation.list = [ (portalStart // { kind = "unique"; }) ]; }
+  { activation.start = [ (portalStart // { base = "org.example.*"; }) ]; }
+  { activation.start = [ (portalStart // { extra = true; }) ]; }
+];
 assert lib.all
   (
     member:
@@ -860,21 +903,10 @@ assert lib.any (
   && rule.interface == "org.mozilla.firefox"
   && rule.member == "OpenURL"
 ) configuredFirefoxPlan.busProxy.policy.calls;
-assert
-  configuredFirefoxPlan.busProxy.policy.start_services == [
-    {
-      kind = "exact";
-      base = "org.mozilla.firefox";
-    }
-    {
-      kind = "namespace";
-      base = "org.mozilla.firefox";
-    }
-    {
-      kind = "exact";
-      base = "org.freedesktop.portal.Desktop";
-    }
-  ];
+assert configuredFirefoxPlan.busProxy.policy.activation == {
+  start = [ (firefoxStart "org.mozilla.firefox") portalStart ];
+  list = [ ];
+};
 assert lib.any (
   rule:
   rule.name == {
@@ -929,29 +961,10 @@ assert
       base = "org.mozilla.firefox";
     }
   ];
-assert
-  configuredFirefoxDeveloperPlan.busProxy.policy.start_services == [
-    {
-      kind = "exact";
-      base = "org.mozilla.firefox_dev";
-    }
-    {
-      kind = "namespace";
-      base = "org.mozilla.firefox_dev";
-    }
-    {
-      kind = "exact";
-      base = "org.mozilla.firefox";
-    }
-    {
-      kind = "namespace";
-      base = "org.mozilla.firefox";
-    }
-    {
-      kind = "exact";
-      base = "org.freedesktop.portal.Desktop";
-    }
-  ];
+assert configuredFirefoxDeveloperPlan.busProxy.policy.activation == {
+  start = [ (firefoxStart "org.mozilla.firefox_dev") (firefoxStart "org.mozilla.firefox") portalStart ];
+  list = [ ];
+};
 assert lib.all
   (
     name:

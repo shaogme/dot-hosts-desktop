@@ -417,19 +417,15 @@ let
     (builtins.attrValues managedPackages);
   firefoxStartServicesOK =
     let
-      selectors = id: cfg.desktop.apps.${id}.package.plans.app.run.busProxy.policy.start_services;
-      exact = base: { kind = "exact"; inherit base; };
-      namespace = base: { kind = "namespace"; inherit base; };
+      selectors = id: cfg.desktop.apps.${id}.package.plans.app.run.busProxy.policy.activation.start;
+      namespace = base: { kind = "namespace"; inherit base; backend = "session"; };
       mozillaSelectors = values: lib.filter (selector: lib.hasPrefix "org.mozilla." selector.base) values;
     in
     mozillaSelectors (selectors "firefox") == [
-      (exact "org.mozilla.firefox")
       (namespace "org.mozilla.firefox")
     ]
     && mozillaSelectors (selectors "firefox-developer-edition") == [
-      (exact "org.mozilla.firefox_dev")
       (namespace "org.mozilla.firefox_dev")
-      (exact "org.mozilla.firefox")
       (namespace "org.mozilla.firefox")
     ];
   proxyPolicyOK = lib.all (id:
@@ -506,8 +502,11 @@ let
         ++ lib.optional (portalEnabled || fileChooserEnabled) propertiesGet
         ++ lib.optional fileChooserEnabled requestClose)
       && proxy.policy.broadcasts == (lib.optional portalEnabled (settingsCall "SettingChanged"))
-      && (!(portalEnabled || fileChooserEnabled || xdgOpenEnabled)
-        || lib.elem (exact "org.freedesktop.portal.Desktop") proxy.policy.start_services)
+      && proxy.policy.activation == {
+        start = lib.optional (portalEnabled || fileChooserEnabled || xdgOpenEnabled)
+          (portalName // { backend = "session"; });
+        list = [ ];
+      }
       && proxy.policy.callbacks == []
       && proxy.policy.unicast_signals == (lib.optional fileChooserEnabled chooserResponse)
       && run.permissions.network == "host"

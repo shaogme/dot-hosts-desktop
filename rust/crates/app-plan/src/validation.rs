@@ -185,7 +185,7 @@ impl ManifestValidator {
     }
 
     fn validate_phase(phase: &PhasePlan, expected_kind: PhaseKind) -> Result<(), ManifestError> {
-        if phase.version != 9 {
+        if phase.version != 10 {
             return Err(ManifestError::Invalid(
                 "unsupported plan version".to_owned(),
             ));
@@ -616,7 +616,7 @@ mod tests {
     use super::{ManifestError, ManifestValidator};
     use crate::{
         types::{AccessMode, MountKind, MountSource, PhaseKind},
-        BusProxyPlan, Nullable,
+        Nullable,
     };
     use serde_json::{from_value, json, to_vec, Value};
     use sha2::{Digest, Sha256};
@@ -624,7 +624,7 @@ mod tests {
     fn run_manifest() -> Value {
         json!({
             "run": {
-                "version": 9,
+                "version": 10,
                 "id": "fixture-app",
                 "entry": "app",
                 "domain": "fixture-app",
@@ -697,10 +697,14 @@ mod tests {
             "policy": {
                 "see": [],
                 "talk": [],
-                "start_services": [
-                    {"kind": "exact", "base": "org.freedesktop.portal.Desktop"},
-                    {"kind": "namespace", "base": "org.example.Firefox"}
-                ],
+                "activation": {
+                    "start": [
+                        {"kind": "exact", "base": "org.freedesktop.portal.Desktop", "backend": "session"},
+                        {"kind": "namespace", "base": "org.example.Firefox", "backend": "session"},
+                        {"kind": "namespace", "base": "org.example.Firefox", "backend": "container"}
+                    ],
+                    "list": [{"kind": "namespace", "base": "org.example.Firefox", "backend": "container"}]
+                },
                 "own": [{"kind": "pid_id", "base": "org.example.StatusNotifierItem"}],
                 "calls": [{
                     "name": {"kind": "exact", "base": "org.freedesktop.portal.Desktop"},
@@ -800,15 +804,6 @@ mod tests {
             Nullable::Value(from_value(multi_backend_proxy()).expect("typed proxy plan"))
         );
 
-        let mut missing_start_services = multi_backend_proxy();
-        missing_start_services["policy"]
-            .as_object_mut()
-            .expect("policy object")
-            .remove("start_services");
-        let defaulted: BusProxyPlan = from_value(missing_start_services)
-            .expect("omitted service activation defaults to an empty list");
-        assert!(defaulted.policy.start_services.is_empty());
-
         let mut missing_backend = input.clone();
         missing_backend["run"]["busProxy"]["routes"][0]["backend"] = json!("missing");
         assert!(ManifestValidator::parse_json(&missing_backend.to_string()).is_err());
@@ -820,30 +815,6 @@ mod tests {
         let mut malformed_pid_id = input.clone();
         malformed_pid_id["run"]["busProxy"]["policy"]["own"][0]["base"] = json!("org.example.*");
         assert!(ManifestValidator::parse_json(&malformed_pid_id.to_string()).is_err());
-
-        let mut malformed_start_service = input.clone();
-        malformed_start_service["run"]["busProxy"]["policy"]["start_services"][0] = json!({
-            "kind": "namespace",
-            "base": "org.example.*"
-        });
-        assert!(ManifestValidator::parse_json(&malformed_start_service.to_string()).is_err());
-
-        let mut legacy_start_service = input.clone();
-        legacy_start_service["run"]["busProxy"]["policy"]["start_services"][0] =
-            json!("org.freedesktop.portal.Desktop");
-        assert!(ManifestValidator::parse_json(&legacy_start_service.to_string()).is_err());
-
-        let mut malformed_start_service_kind = input.clone();
-        malformed_start_service_kind["run"]["busProxy"]["policy"]["start_services"][0]["kind"] =
-            json!("pid_id");
-        assert!(ManifestValidator::parse_json(&malformed_start_service_kind.to_string()).is_err());
-
-        let mut duplicate_start_service = input.clone();
-        duplicate_start_service["run"]["busProxy"]["policy"]["start_services"] = json!([
-            {"kind": "exact", "base": "org.freedesktop.portal.Desktop"},
-            {"kind": "exact", "base": "org.freedesktop.portal.Desktop"}
-        ]);
-        assert!(ManifestValidator::parse_json(&duplicate_start_service.to_string()).is_err());
 
         let mut invalid_method = input.clone();
         invalid_method["run"]["busProxy"]["policy"]["calls"][0]["member"] = json!("Bad-Method");
@@ -867,8 +838,62 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pre_v9_plans_and_legacy_closure_file_sources() {
-        for version in [1, 2, 3, 4, 5, 6, 7, 8] {
+    fn rejects_legacy_incomplete_or_invalid_activation() {
+        let mut input = run_manifest();
+        input["run"]["busProxy"] = multi_backend_proxy();
+        let policy = &mut input["run"]["busProxy"]["policy"];
+        let valid = policy["activation"].take();
+        for invalid in [
+            json!({"start": []}),
+            json!({"list": []}),
+            json!({"start": [], "list": [], "extra": []}),
+            Value::Null,
+        ] {
+            input["run"]["busProxy"]["policy"]["activation"] = invalid;
+            assert!(ManifestValidator::parse_json(&input.to_string()).is_err());
+        }
+        let policy = &mut input["run"]["busProxy"]["policy"];
+        policy.as_object_mut().unwrap().remove("activation");
+        assert!(ManifestValidator::parse_json(&input.to_string()).is_err());
+        input["run"]["busProxy"]["policy"]["activation"] = valid.clone();
+        let mut legacy = input.clone();
+        legacy["run"]["busProxy"]["policy"]["start_services"] = json!([]);
+        assert!(ManifestValidator::parse_json(&legacy.to_string()).is_err());
+        let mut unrouted = input.clone();
+        unrouted["run"]["busProxy"]["routes"] = json!([]);
+        assert!(ManifestValidator::parse_json(&unrouted.to_string()).is_err());
+        for group in ["start", "list"] {
+            let rule = &valid["start"][0];
+            for invalid in [
+                json!([rule, rule]),
+                json!([{"kind":"exact","base":"org.example.Test"}]),
+                json!([{"kind":"exact","base":"org.example.Test","backend":null}]),
+            ] {
+                input["run"]["busProxy"]["policy"]["activation"][group] = invalid;
+                assert!(ManifestValidator::parse_json(&input.to_string()).is_err());
+            }
+            for (field, value) in [
+                ("kind", "unique"),
+                ("kind", "pid_id"),
+                ("base", ":1.2"),
+                ("base", ""),
+                ("base", "org.example.*"),
+                ("backend", "missing"),
+                ("backend", ""),
+                ("extra", "x"),
+            ] {
+                let mut bad = rule.clone();
+                bad[field] = json!(value);
+                input["run"]["busProxy"]["policy"]["activation"][group] = json!([bad]);
+                assert!(ManifestValidator::parse_json(&input.to_string()).is_err());
+            }
+            input["run"]["busProxy"]["policy"]["activation"] = valid.clone();
+        }
+    }
+
+    #[test]
+    fn rejects_pre_v10_plans_and_legacy_closure_file_sources() {
+        for version in [1, 2, 3, 4, 5, 6, 7, 8, 9] {
             let mut old_version = run_manifest();
             old_version["run"]["version"] = json!(version);
             assert!(ManifestValidator::parse_json(&old_version.to_string()).is_err());
@@ -974,6 +999,15 @@ mod tests {
         });
         set_reuse_key(&mut input);
         ManifestValidator::parse_json(&input.to_string()).expect("valid reuse plan");
+
+        input["run"]["busProxy"] = multi_backend_proxy();
+        set_reuse_key(&mut input);
+        for group in ["start", "list"] {
+            input["run"]["busProxy"]["policy"]["activation"][group] = json!([]);
+            assert!(ManifestValidator::parse_json(&input.to_string()).is_err());
+            set_reuse_key(&mut input);
+            ManifestValidator::parse_json(&input.to_string()).expect("updated activation identity");
+        }
 
         input["run"]["command"] = json!(["/nix/store/fixture/bin/app", "--second-open"]);
         ManifestValidator::parse_json(&input.to_string())

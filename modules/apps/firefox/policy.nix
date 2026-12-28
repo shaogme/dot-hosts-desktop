@@ -7,8 +7,7 @@
   entries.app = {
     bus = {
       talk = [ { kind = "namespace"; base = "org.mozilla.firefox"; } ];
-      start_services = [
-        { kind = "exact"; base = "org.mozilla.firefox"; }
+      activation.start = [
         { kind = "namespace"; base = "org.mozilla.firefox"; }
       ];
       calls = [

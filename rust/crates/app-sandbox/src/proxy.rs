@@ -144,16 +144,7 @@ impl BusProxy {
                 "routes": plan.routes,
                 "deny": plan.deny,
                 "aliases": plan.aliases,
-                "policy": {
-                    "see": plan.policy.see,
-                    "talk": plan.policy.talk,
-                    "start_services": plan.policy.start_services,
-                    "own": plan.policy.own,
-                    "calls": plan.policy.calls,
-                    "broadcasts": plan.policy.broadcasts,
-                    "callbacks": plan.policy.callbacks,
-                    "unicast_signals": plan.policy.unicast_signals,
-                },
+                "policy": plan.policy,
             }],
         })
     }
@@ -269,7 +260,10 @@ mod tests {
             "policy": {
                 "see": [],
                 "talk": [],
-                "start_services": [{"kind": "exact", "base": "org.freedesktop.portal.Desktop"}],
+                "activation": {
+                    "start": [{"kind": "exact", "base": "org.freedesktop.portal.Desktop", "backend": "session"}],
+                    "list": [{"kind": "namespace", "base": "org.example.Container", "backend": "container"}]
+                },
                 "own": [],
                 "calls": [],
                 "broadcasts": [{
@@ -317,9 +311,12 @@ mod tests {
         );
         assert_eq!(config["proxies"][0]["default_backend"], "session");
         assert_eq!(
-            config["proxies"][0]["policy"]["start_services"],
-            json!([{"kind": "exact", "base": "org.freedesktop.portal.Desktop"}])
+            config["proxies"][0]["policy"],
+            json!(settings.bus_proxy.policy)
         );
+        assert!(config["proxies"][0]["policy"]
+            .get("start_services")
+            .is_none());
         assert_eq!(config["proxies"][0]["routes"][0]["backend"], "container");
         assert_eq!(
             config["proxies"][0]["routes"][0]["name"]["base"],
@@ -356,6 +353,7 @@ mod tests {
             "policy": {
                 "see": [],
                 "talk": [],
+                "activation": {"start": [], "list": []},
                 "own": [{"kind": "pid_id", "base": "org.kde.StatusNotifierItem"}],
                 "calls": [],
                 "broadcasts": [],
