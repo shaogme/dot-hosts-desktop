@@ -16,7 +16,7 @@ in
       wantedBy = lib.optional cfg.niri.autostart "graphical-session.target";
       partOf = [ "graphical-session.target" ];
       after = [ "graphical-session.target" ];
-      path = [ pkgs.pulseaudio ];
+      path = [ pkgs.pulseaudio pkgs.wireplumber pkgs.coreutils ];
       unitConfig.ConditionEnvironment = "WAYLAND_DISPLAY";
       serviceConfig = {
         Type = "simple";
@@ -33,6 +33,10 @@ in
         ReadWritePaths = [ "%t/waybar-data" ];
         RestrictAddressFamilies = [ "AF_UNIX" ];
         Environment = [
+          "WAYBAR_AUDIO_SINK=${cfg.data.audio.sink}"
+          "WAYBAR_INTERVAL_AUDIO=${toString cfg.data.intervals.audio}"
+          "WAYBAR_INTERVAL_BLUETOOTH=${toString cfg.data.intervals.bluetooth}"
+          "WAYBAR_INTERVAL_BACKLIGHT=${toString cfg.data.intervals.backlight}"
           "WAYBAR_INTERVAL_CPU=${toString cfg.data.intervals.cpu}"
           "WAYBAR_INTERVAL_MEMORY=${toString cfg.data.intervals.memory}"
           "WAYBAR_INTERVAL_NETWORK=${toString cfg.data.intervals.network}"

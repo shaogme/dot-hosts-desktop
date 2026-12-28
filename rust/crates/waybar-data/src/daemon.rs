@@ -5,7 +5,7 @@ use crate::{
 use libc::geteuid;
 use std::{
     env, fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     os::unix::{
         fs::{FileTypeExt, MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -57,7 +57,7 @@ fn serve_client(stream: UnixStream, hub: Arc<Hub>) -> Result<(), String> {
         .set_read_timeout(Some(Duration::from_secs(3)))
         .and_then(|()| stream.set_write_timeout(Some(Duration::from_secs(5))))
         .map_err(|error| error.to_string())?;
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream).take(4097);
     let mut request_line = String::new();
     let read = reader
         .read_line(&mut request_line)
@@ -65,18 +65,32 @@ fn serve_client(stream: UnixStream, hub: Arc<Hub>) -> Result<(), String> {
     if read == 0 || request_line.len() > 4096 {
         return Err("invalid or oversized subscription request".to_owned());
     }
-    let module = Protocol::parse_request(request_line.trim_end())?;
-    let mut stream = reader.into_inner();
+    let request = Protocol::parse_request(request_line.trim_end())?;
+    let module = request.module;
+    let mut stream = reader.into_inner().into_inner();
     let (state, mut revision) = hub
         .current(&module)
         .ok_or_else(|| "module snapshot is missing".to_owned())?;
     write_snapshot(&mut stream, &state)?;
+    if request.once {
+        return Ok(());
+    }
     loop {
         if let Some((state, next_revision)) =
-            hub.wait_for_change(&module, revision, Duration::from_secs(30))
+            hub.wait_for_change(&module, revision, Duration::from_secs(5))
         {
             write_snapshot(&mut stream, &state)?;
             revision = next_revision;
+        } else {
+            stream.set_nonblocking(true).map_err(|e| e.to_string())?;
+            let probe = stream.read(&mut [0]);
+            stream.set_nonblocking(false).map_err(|e| e.to_string())?;
+            match probe {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Ok(0) => return Ok(()),
+                Ok(_) => return Err("unexpected subscription data".to_owned()),
+                Err(e) => return Err(e.to_string()),
+            }
         }
     }
 }

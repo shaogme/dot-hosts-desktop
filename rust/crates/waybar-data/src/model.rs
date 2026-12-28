@@ -23,6 +23,8 @@ pub const MODULES: &[&str] = &[
 pub struct SubscribeRequest {
     pub version: u32,
     pub module: String,
+    #[serde(default)]
+    pub once: bool,
 }
 
 pub(super) struct Protocol;
@@ -50,23 +52,32 @@ impl Protocol {
         Ok(&request.module)
     }
 
-    pub(super) fn request_line(module: &str) -> Result<Vec<u8>, String> {
+    pub(super) fn request_line(module: &str, once: bool) -> Result<Vec<u8>, String> {
         if !Self::supports(module) {
             return Err(format!("unknown module '{module}'"));
         }
         let request = SubscribeRequest {
             version: Self::version(),
             module: module.to_owned(),
+            once,
         };
         let mut encoded = to_vec(&request).map_err(|error| error.to_string())?;
         encoded.push(b'\n');
         Ok(encoded)
     }
 
-    pub(super) fn parse_request(input: &str) -> Result<String, String> {
+    pub(super) fn parse_request(input: &str) -> Result<SubscribeRequest, String> {
         let request: SubscribeRequest = from_str(input).map_err(|error| error.to_string())?;
-        Self::validate(&request).map(str::to_owned)
+        Self::validate(&request)?;
+        Ok(request)
     }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(untagged)]
+enum Classes {
+    Single(String),
+    Multiple(Vec<String>),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -75,7 +86,7 @@ pub struct ModuleState {
     #[serde(skip_serializing_if = "Option::is_none")]
     tooltip: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    class: Option<String>,
+    class: Option<Classes>,
     #[serde(skip_serializing_if = "Option::is_none")]
     alt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -93,10 +104,25 @@ impl ModuleState {
         Self {
             text,
             tooltip,
-            class,
+            class: class.map(|value| {
+                if value.contains(' ') {
+                    Classes::Multiple(value.split_whitespace().map(str::to_owned).collect())
+                } else {
+                    Classes::Single(value)
+                }
+            }),
             alt,
             percentage,
         }
+    }
+
+    pub(super) fn with_target(mut self, target: &str) -> Self {
+        self.alt = Some(target.to_owned());
+        self
+    }
+
+    pub(super) fn target(&self) -> Option<&str> {
+        self.alt.as_deref()
     }
 
     pub(super) fn json_line(&self) -> Result<Vec<u8>, String> {
@@ -128,10 +154,26 @@ mod tests {
         assert_eq!(Protocol::module_count(), 14);
         assert_eq!(Protocol::validate(&request).unwrap(), "cpu");
         assert_eq!(
-            Protocol::parse_request(r#"{"version":1,"module":"cpu"}"#).unwrap(),
+            Protocol::parse_request(r#"{"version":1,"module":"cpu"}"#)
+                .unwrap()
+                .module,
             "cpu"
         );
-        assert!(Protocol::request_line("missing").is_err());
+        assert!(Protocol::request_line("missing", false).is_err());
+    }
+
+    #[test]
+    fn power_classes_round_trip_as_an_array() {
+        let state = ModuleState::new(
+            "80W".to_owned(),
+            None,
+            Some("discharging high".to_owned()),
+            None,
+            None,
+        );
+        let line = to_string(&state).unwrap();
+        assert_eq!(line, r#"{"text":"80W","class":["discharging","high"]}"#);
+        assert_eq!(ModuleState::parse_json_line(&line).unwrap(), state);
     }
 
     #[test]

@@ -18,6 +18,22 @@ const MAX_RETRY: Duration = Duration::from_secs(5);
 pub(super) struct Client;
 
 impl Client {
+    pub(super) fn target(module: &str) -> Result<(), String> {
+        let mut reader = subscribe(&socket_path()?, module, true)?;
+        reader
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .map_err(|e| e.to_string())?;
+        let mut line = String::new();
+        reader.read_line(&mut line).map_err(|e| e.to_string())?;
+        let state = ModuleState::parse_json_line(&line)?;
+        let target = state
+            .target()
+            .ok_or_else(|| format!("no active {module} target"))?;
+        println!("{target}");
+        Ok(())
+    }
+
     pub(super) fn run(module: &str) -> Result<(), String> {
         if !Protocol::supports(module) {
             return Err(format!("unknown module '{module}'"));
@@ -26,7 +42,7 @@ impl Client {
         let mut output = io::stdout().lock();
         let mut retry = MIN_RETRY;
         loop {
-            match stream_once(&socket, module, &mut output) {
+            match stream_once(&socket, module, &mut output, &mut retry) {
                 Ok(()) => retry = MIN_RETRY,
                 Err(error) => {
                     write_state(&mut output, &Formatter::unavailable(&error))?;
@@ -39,16 +55,25 @@ impl Client {
     }
 }
 
-fn stream_once(socket: &Path, module: &str, output: &mut impl Write) -> Result<(), String> {
+fn subscribe(socket: &Path, module: &str, once: bool) -> Result<BufReader<UnixStream>, String> {
     let stream = UnixStream::connect(socket).map_err(|error| error.to_string())?;
     let mut writer = stream.try_clone().map_err(|error| error.to_string())?;
-    let request_line = Protocol::request_line(module)?;
+    let request_line = Protocol::request_line(module, once)?;
     writer
         .write_all(&request_line)
         .and_then(|()| writer.flush())
         .map_err(|error| error.to_string())?;
 
-    let mut reader = BufReader::new(stream);
+    Ok(BufReader::new(stream))
+}
+
+fn stream_once(
+    socket: &Path,
+    module: &str,
+    output: &mut impl Write,
+    retry: &mut Duration,
+) -> Result<(), String> {
+    let mut reader = subscribe(socket, module, false)?;
     let mut line = String::new();
     loop {
         line.clear();
@@ -60,6 +85,7 @@ fn stream_once(socket: &Path, module: &str, output: &mut impl Write) -> Result<(
         }
         let state = ModuleState::parse_json_line(line.trim_end())?;
         write_state(output, &state)?;
+        *retry = MIN_RETRY;
     }
 }
 

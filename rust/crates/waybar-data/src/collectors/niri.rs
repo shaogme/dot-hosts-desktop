@@ -2,7 +2,7 @@ use crate::{format::Formatter, hub::Hub};
 use niri_ipc::{
     socket::Socket,
     state::{EventStreamState, EventStreamStatePart},
-    Request, Response,
+    Event, Request, Response,
 };
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
@@ -20,7 +20,7 @@ impl NiriCollector {
             .spawn(move || {
                 let mut retry = Duration::from_millis(250);
                 loop {
-                    match event_stream(&hub) {
+                    match event_stream(&hub, &mut retry) {
                         Ok(()) => retry = Duration::from_millis(250),
                         Err(error) => {
                             eprintln!(
@@ -38,7 +38,7 @@ impl NiriCollector {
     }
 }
 
-fn event_stream(hub: &Hub) -> Result<(), String> {
+fn event_stream(hub: &Hub, retry: &mut Duration) -> Result<(), String> {
     let mut socket = Socket::connect().map_err(|error| error.to_string())?;
     let response = socket
         .send(Request::EventStream)
@@ -50,13 +50,29 @@ fn event_stream(hub: &Hub) -> Result<(), String> {
     let mut next_event = socket.read_events();
     loop {
         let event = next_event().map_err(|error| error.to_string())?;
+        let window_changed = matches!(
+            event,
+            Event::WindowsChanged { .. }
+                | Event::WindowOpenedOrChanged { .. }
+                | Event::WindowClosed { .. }
+                | Event::WindowFocusChanged { .. }
+        );
+        let workspaces_changed = matches!(
+            event,
+            Event::WorkspacesChanged { .. } | Event::WorkspaceActivated { .. }
+        );
         if catch_unwind(AssertUnwindSafe(|| state.apply(event))).is_err() {
             return Err(
                 "Niri event sequence could not be applied; requesting a fresh snapshot".to_owned(),
             );
         }
-        publish_window(hub, &state);
-        publish_workspaces(hub, &state);
+        *retry = Duration::from_millis(250);
+        if window_changed {
+            publish_window(hub, &state);
+        }
+        if workspaces_changed {
+            publish_workspaces(hub, &state);
+        }
     }
 }
 

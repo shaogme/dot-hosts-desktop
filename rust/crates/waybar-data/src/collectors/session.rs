@@ -1,5 +1,5 @@
 use crate::{format::Formatter, model::ModuleState};
-use std::{collections::HashMap, fs, process::Command, time::Duration};
+use std::{collections::HashMap, fs, time::Duration};
 use zbus::{
     block_on,
     connection::Builder,
@@ -13,38 +13,42 @@ const NM_INTERFACE: &str = "org.freedesktop.NetworkManager";
 const BLUEZ_INTERFACE_ADAPTER: &str = "org.bluez.Adapter1";
 const BLUEZ_INTERFACE_DEVICE: &str = "org.bluez.Device1";
 
-pub(super) struct SessionCollectors;
+#[derive(Default)]
+pub(super) struct SessionCollectors {
+    bus: Option<Connection>,
+}
 
 impl SessionCollectors {
     pub(super) fn new() -> Self {
-        Self
+        Self::default()
     }
 
-    pub(super) fn network(&self) -> Result<ModuleState, String> {
-        match block_on(network_manager_state()) {
-            Ok(state) => Ok(state),
-            Err(error) => Ok(kernel_network_fallback(&error)),
+    fn connection(&mut self, system: bool) -> Result<&Connection, String> {
+        if self.bus.as_ref().is_none_or(Connection::is_closed) {
+            self.bus = Some(if system {
+                block_on(system_connection())?
+            } else {
+                block_on(session_connection())?
+            });
         }
+        self.bus
+            .as_ref()
+            .ok_or_else(|| "D-Bus connection missing".to_owned())
     }
 
-    pub(super) fn bluetooth(&self) -> Result<ModuleState, String> {
-        block_on(bluetooth_state())
+    pub(super) fn network(&mut self) -> Result<ModuleState, String> {
+        let result = self
+            .connection(true)
+            .and_then(|bus| block_on(network_manager_state(bus)));
+        Ok(result.unwrap_or_else(|error| kernel_network_fallback(&error)))
     }
 
-    pub(super) fn audio(&self) -> Result<ModuleState, String> {
-        pulse_state()
+    pub(super) fn bluetooth(&mut self) -> Result<ModuleState, String> {
+        block_on(bluetooth_state(self.connection(true)?))
     }
 
-    pub(super) fn media(&self) -> Result<ModuleState, String> {
-        block_on(media_state())
-    }
-
-    pub(super) fn parse_volume(output: &str) -> Result<f64, String> {
-        let percentage = output
-            .split_whitespace()
-            .find_map(|token| token.strip_suffix('%')?.parse::<f64>().ok())
-            .ok_or_else(|| "PulseAudio returned no valid volume percentage".to_owned())?;
-        Ok(percentage.clamp(0.0, 150.0))
+    pub(super) fn media(&mut self) -> Result<ModuleState, String> {
+        block_on(media_state(self.connection(false)?))
     }
 
     pub(super) fn truncate(value: &str, maximum: usize) -> String {
@@ -64,18 +68,17 @@ impl SessionCollectors {
     }
 }
 
-async fn network_manager_state() -> Result<ModuleState, String> {
-    let connection = system_connection().await?;
-    let manager = Proxy::new(&connection, NM_NAME, NM_PATH, NM_INTERFACE)
+async fn network_manager_state(connection: &Connection) -> Result<ModuleState, String> {
+    let manager = Proxy::new(connection, NM_NAME, NM_PATH, NM_INTERFACE)
         .await
         .map_err(|error| error.to_string())?;
-    let active: Vec<OwnedObjectPath> = manager
-        .get_property("ActiveConnections")
+    let path: OwnedObjectPath = manager
+        .get_property("PrimaryConnection")
         .await
         .map_err(|error| error.to_string())?;
-    if let Some(path) = active.into_iter().next() {
+    if path.as_str() != "/" {
         let active_connection = Proxy::new(
-            &connection,
+            connection,
             NM_NAME,
             path.to_string(),
             "org.freedesktop.NetworkManager.Connection.Active",
@@ -99,7 +102,7 @@ async fn network_manager_state() -> Result<ModuleState, String> {
         let mut strength = 0_u8;
         for device in devices {
             if wireless {
-                let (name, signal) = wireless_access_point(&connection, &device).await?;
+                let (name, signal) = wireless_access_point(connection, &device).await?;
                 ssid = name;
                 strength = signal;
                 break;
@@ -230,9 +233,8 @@ fn wifi_icon(strength: u8) -> &'static str {
     }
 }
 
-async fn bluetooth_state() -> Result<ModuleState, String> {
-    let connection = system_connection().await?;
-    let manager = ObjectManagerProxy::new(&connection, "org.bluez", "/")
+async fn bluetooth_state(connection: &Connection) -> Result<ModuleState, String> {
+    let manager = ObjectManagerProxy::new(connection, "org.bluez", "/")
         .await
         .map_err(|error| error.to_string())?;
     let objects = manager
@@ -289,86 +291,39 @@ fn property_bool(properties: &HashMap<String, OwnedVariant>, key: &str) -> Optio
         .and_then(|value| bool::try_from(value).ok())
 }
 
-fn pulse_state() -> Result<ModuleState, String> {
-    let sink = command_output("pactl", &["get-default-sink"])?;
-    let sink = sink.trim();
-    if sink.is_empty() {
-        return Err("PulseAudio has no default sink".to_owned());
-    }
-    let volume = command_output("pactl", &["get-sink-volume", sink])?;
-    let percentage = SessionCollectors::parse_volume(&volume)?;
-    let muted = command_output("pactl", &["get-sink-mute", sink])?
-        .to_lowercase()
-        .contains("yes");
-    let icon = if muted {
-        ""
-    } else if percentage < 34.0 {
-        ""
-    } else if percentage < 67.0 {
-        ""
-    } else {
-        ""
-    };
-    Ok(Formatter::state(
-        if muted {
-            "<span></span>".to_owned()
-        } else {
-            format!("{icon} {percentage:.0}%")
-        },
-        format!(
-            "Volume: {percentage:.0}%\nDefault sink: {}",
-            Formatter::escape_pango(sink)
-        ),
-        if muted { "muted" } else { "normal" },
-        Some(percentage),
-    ))
-}
-
-fn command_output(program: &str, arguments: &[&str]) -> Result<String, String> {
-    let output = Command::new(program)
-        .args(arguments)
-        .output()
-        .map_err(|error| format!("could not start {program}: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "{program} exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    String::from_utf8(output.stdout).map_err(|error| error.to_string())
-}
-
-async fn media_state() -> Result<ModuleState, String> {
-    let connection = session_connection().await?;
-    let dbus = DBusProxy::new(&connection)
+async fn media_state(connection: &Connection) -> Result<ModuleState, String> {
+    let dbus = DBusProxy::new(connection)
         .await
         .map_err(|error| error.to_string())?;
-    let names = dbus.list_names().await.map_err(|error| error.to_string())?;
+    let mut names = dbus.list_names().await.map_err(|error| error.to_string())?;
+    names.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     let mut paused = None;
     for name in names
         .into_iter()
         .filter(|name| name.as_str().starts_with("org.mpris.MediaPlayer2."))
     {
-        let player = Proxy::new(
-            &connection,
+        let Ok(player) = Proxy::new(
+            connection,
             name.as_str(),
             "/org/mpris/MediaPlayer2",
             "org.mpris.MediaPlayer2.Player",
         )
         .await
-        .map_err(|error| error.to_string())?;
-        let playback: String = player
-            .get_property("PlaybackStatus")
-            .await
-            .map_err(|error| error.to_string())?;
-        if playback == "Stopped" {
+        else {
+            continue;
+        };
+        let Ok(playback) = player.get_property::<String>("PlaybackStatus").await else {
+            continue;
+        };
+        if !matches!(playback.as_str(), "Playing" | "Paused") {
             continue;
         }
-        let metadata: HashMap<String, OwnedVariant> = player
-            .get_property("Metadata")
+        let Ok(metadata) = player
+            .get_property::<HashMap<String, OwnedVariant>>("Metadata")
             .await
-            .map_err(|error| error.to_string())?;
+        else {
+            continue;
+        };
         let title = metadata
             .get("xesam:title")
             .and_then(|value| String::try_from(value.try_clone().ok()?).ok())
@@ -401,7 +356,7 @@ async fn media_state() -> Result<ModuleState, String> {
             ),
             &playback.to_lowercase(),
             None,
-        );
+        ).with_target(name.as_str().trim_start_matches("org.mpris.MediaPlayer2."));
         if playback == "Playing" {
             return Ok(result);
         }
@@ -431,19 +386,6 @@ async fn session_connection() -> Result<Connection, String> {
 #[cfg(test)]
 mod tests {
     use super::SessionCollectors;
-
-    #[test]
-    fn pulse_volume_parser_reads_and_clamps_default_sink_volume() {
-        assert_eq!(
-            SessionCollectors::parse_volume("Volume: front-left: 65536 / 100% / 0.00 dB").unwrap(),
-            100.0
-        );
-        assert_eq!(
-            SessionCollectors::parse_volume("Volume: 172%\n").unwrap(),
-            150.0
-        );
-        assert!(SessionCollectors::parse_volume("no volume").is_err());
-    }
 
     #[test]
     fn media_title_truncation_respects_unicode_character_boundaries() {

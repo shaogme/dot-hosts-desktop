@@ -15,15 +15,18 @@ pub fn run() -> Result<(), String> {
             collectors::CollectorSet::start(Arc::clone(&hub));
             daemon::Daemon::run(hub)
         }
-        Some("stream") => {
+        Some(action @ ("stream" | "target")) => {
             let module = arguments.next().ok_or_else(usage)?;
             if arguments.next().is_some() {
                 return Err(usage());
             }
+            if action == "target" {
+                return client::Client::target(&module);
+            }
             client::Client::run(&module)
         }
         Some("--help") | Some("-h") | None => {
-            println!("Usage: waybar-data daemon | stream <module>");
+            println!("Usage: waybar-data daemon | stream <module> | target <module>");
             Ok(())
         }
         _ => Err(usage()),
@@ -31,5 +34,5 @@ pub fn run() -> Result<(), String> {
 }
 
 fn usage() -> String {
-    "usage: waybar-data daemon | stream <module>".to_owned()
+    "usage: waybar-data daemon | stream <module> | target <module>".to_owned()
 }

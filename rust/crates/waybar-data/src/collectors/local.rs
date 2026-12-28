@@ -2,7 +2,9 @@ use crate::{format::Formatter, model::ModuleState};
 use libc::{localtime_r, strftime, time_t, tm};
 use std::{
     collections::HashMap,
-    env, fs,
+    env,
+    ffi::CStr,
+    fs,
     mem::MaybeUninit,
     path::{Path, PathBuf},
     process::Command,
@@ -171,38 +173,44 @@ impl LocalCollectors {
         };
         Ok(Formatter::state(
             format!("{icon} {:.0}%", percentage),
-            format!("Screen brightness: {percentage:.0}% ({})", device.display()),
+            format!(
+                "Screen brightness: {percentage:.0}% ({})",
+                Formatter::escape_pango(&device.display().to_string())
+            ),
             "normal",
             Some(percentage),
+        )
+        .with_target(
+            &device
+                .file_name()
+                .ok_or("invalid device")?
+                .to_string_lossy(),
         ))
     }
 
-    pub(super) fn battery_and_power(&mut self) -> Result<Vec<(String, ModuleState)>, String> {
-        let battery = read_battery();
-        let battery_power = battery
-            .as_ref()
+    pub(super) fn battery() -> Result<ModuleState, String> {
+        Self::battery_at(Path::new("/sys/class/power_supply"))
+    }
+
+    pub(super) fn battery_at(root: &Path) -> Result<ModuleState, String> {
+        read_battery(root)?
+            .map(|reading| reading.state)
+            .ok_or_else(|| "no system battery was found".to_owned())
+    }
+
+    pub(super) fn power(&mut self) -> ModuleState {
+        let battery = read_battery(Path::new("/sys/class/power_supply"))
             .ok()
-            .and_then(Option::as_ref)
+            .flatten();
+        let power = battery
+            .as_ref()
             .and_then(|reading| reading.power_watts)
-            .filter(|power| *power > 0.0);
-        let battery_status = battery
+            .filter(|w| *w > 0.0);
+        let status = battery
             .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
             .map(|reading| reading.status.as_str())
             .unwrap_or_default();
-        let power = self.read_power(battery_power, battery_status);
-        let battery_state = match battery {
-            Ok(Some(reading)) => reading.state,
-            Ok(None) => {
-                Formatter::unavailable("no battery was found under /sys/class/power_supply")
-            }
-            Err(error) => Formatter::unavailable(&error),
-        };
-        Ok(vec![
-            ("battery".to_owned(), battery_state),
-            ("power".to_owned(), power),
-        ])
+        self.read_power(power, status)
     }
 
     pub(super) fn clock(&mut self) -> Result<ModuleState, String> {
@@ -216,9 +224,9 @@ impl LocalCollectors {
             return Err("localtime_r could not convert the current time".to_owned());
         }
         let local = unsafe { local.assume_init() };
-        let time_text = format_time(&local, "%I:%M %p")?;
-        let date_text = format_time(&local, "%A, %d/%m")?;
-        let tooltip = format_time(&local, "%Y年%m月%d日 %A")?;
+        let time_text = format_time(&local, c"%I:%M %p")?;
+        let date_text = format_time(&local, c"%A, %d/%m")?;
+        let tooltip = format_time(&local, c"%Y年%m月%d日 %A")?;
         Ok(Formatter::state(
             format!("{time_text}\n{date_text}"),
             tooltip,
@@ -249,21 +257,17 @@ impl LocalCollectors {
         }
         let cpu_reading = self.rapl_watts().or_else(read_cpu_hwmon_watts);
         let gpu_reading = read_nvidia_watts().or_else(read_gpu_hwmon_watts);
-        let discharging = battery_status == "Discharging" && battery_power.is_some();
-        let has_measurement = if discharging {
-            battery_power.is_some()
-        } else {
-            cpu_reading.is_some() || gpu_reading.is_some()
-        };
-        if !has_measurement {
-            return Formatter::unavailable(
-                "no readable RAPL, hwmon, battery, or NVIDIA power sensor",
-            );
-        }
-        let total = if discharging {
-            battery_power.unwrap_or_default()
-        } else {
-            cpu_reading.unwrap_or_default() + gpu_reading.unwrap_or_default()
+        let discharging = battery_status == "Discharging";
+        let total = match battery_power.filter(|_| discharging) {
+            Some(watts) => watts,
+            None if cpu_reading.is_some() || gpu_reading.is_some() => {
+                cpu_reading.unwrap_or_default() + gpu_reading.unwrap_or_default()
+            }
+            None => {
+                return Formatter::unavailable(
+                    "no readable RAPL, hwmon, battery, or NVIDIA power sensor",
+                )
+            }
         };
         let mut classes = if discharging {
             "discharging".to_owned()
@@ -412,14 +416,24 @@ impl LocalCollectors {
 }
 
 fn matches_pattern(interface: &str, pattern: &str) -> bool {
-    match (pattern.strip_prefix('*'), pattern.strip_suffix('*')) {
-        (Some(prefix), Some(suffix)) if prefix != suffix => {
-            interface.starts_with(prefix) && interface.ends_with(suffix)
-        }
-        (Some(prefix), _) => interface.ends_with(prefix),
-        (_, Some(prefix)) => interface.starts_with(prefix),
-        _ => interface == pattern,
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(last) = parts.next_back() else {
+        return interface == first;
+    };
+    let Some(mut rest) = interface
+        .strip_prefix(first)
+        .and_then(|s| s.strip_suffix(last))
+    else {
+        return false;
+    };
+    for part in parts {
+        let Some((_, tail)) = rest.split_once(part) else {
+            return false;
+        };
+        rest = tail;
     }
+    true
 }
 
 fn network_exclusions() -> Vec<String> {
@@ -432,7 +446,6 @@ fn network_exclusions() -> Vec<String> {
                 .map(str::to_owned)
                 .collect()
         })
-        .filter(|patterns: &Vec<String>| !patterns.is_empty())
         .unwrap_or_else(|| {
             ["lo", "docker*", "veth*", "br-*", "virbr*"]
                 .into_iter()
@@ -456,8 +469,9 @@ fn selected_backlight_device() -> Result<PathBuf, String> {
         }
     }
     let entries = fs::read_dir(root).map_err(|error| error.to_string())?;
-    for entry in entries.flatten() {
-        let path = entry.path();
+    let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
         if path.join("brightness").is_file() && path.join("max_brightness").is_file() {
             return Ok(path);
         }
@@ -473,25 +487,30 @@ fn read_number(path: &Path) -> Result<u64, String> {
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn read_battery() -> Result<Option<BatteryReading>, String> {
-    let entries = fs::read_dir("/sys/class/power_supply").map_err(|error| error.to_string())?;
+fn read_battery(root: &Path) -> Result<Option<BatteryReading>, String> {
+    let entries = fs::read_dir(root).map_err(|error| error.to_string())?;
     let mut batteries = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(kind) = fs::read_to_string(path.join("type")) else {
             continue;
         };
-        if kind.trim() == "Battery" {
+        if kind.trim() == "Battery"
+            && !fs::read_to_string(path.join("scope")).is_ok_and(|s| s.trim() == "Device")
+            && read_number(&path.join("present")).ok() != Some(0)
+        {
             batteries.push(path);
         }
     }
     if batteries.is_empty() {
         return Ok(None);
     }
-    let mut total_now = 0_u64;
-    let mut total_full = 0_u64;
+    let mut total_now = 0.0;
+    let mut percentages = Vec::new();
+    let mut complete_energy = true;
+    let mut total_full = 0.0;
     let mut total_power = 0.0_f64;
-    let mut has_power = false;
+    let mut has_power = true;
     let mut status = String::from("Unknown");
     for battery in &batteries {
         if let Ok(value) = fs::read_to_string(battery.join("status")) {
@@ -500,33 +519,37 @@ fn read_battery() -> Result<Option<BatteryReading>, String> {
                 status = candidate.to_owned();
             }
         }
-        let (now, full) = read_energy_pair(battery);
-        total_now += now;
-        total_full += full;
+        if let Some((now, full)) = read_energy_pair(battery) {
+            percentages.push(now * 100.0 / full);
+            total_now += now;
+            total_full += full;
+        } else if let Some(percent) = charge_percent(battery) {
+            complete_energy = false;
+            percentages.push(percent);
+        } else {
+            return Err("battery capacity and energy values are unreadable".to_owned());
+        }
         if let Some(power) = read_battery_power(battery) {
             total_power += power;
-            has_power = true;
+        } else {
+            has_power = false;
         }
     }
-    let percent = if total_full == 0 {
-        batteries
-            .iter()
-            .filter_map(|path| fs::read_to_string(path.join("capacity")).ok())
-            .filter_map(|value| value.trim().parse::<u64>().ok())
-            .map(|value| value as f64)
-            .next()
-            .ok_or_else(|| "battery capacity and energy values are unreadable".to_owned())?
+    let percent = if complete_energy {
+        total_now * 100.0 / total_full
     } else {
-        (total_now as f64 * 100.0 / total_full as f64).clamp(0.0, 100.0)
-    };
+        // Without voltage, only the per-battery percentages are comparable.
+        percentages.iter().sum::<f64>() / percentages.len() as f64
+    }
+    .clamp(0.0, 100.0);
     let battery_power = has_power.then_some(total_power);
-    let eta = if total_full > total_now && has_power && total_power > 0.0 {
-        let remaining_wh = total_full.saturating_sub(total_now) as f64 / 1_000_000.0;
-        Some(if status == "Charging" {
-            (remaining_wh / total_power * 3600.0) as u64
-        } else {
-            (total_now as f64 / 1_000_000.0 / total_power * 3600.0) as u64
-        })
+    let eta = if complete_energy && has_power && total_power > 0.0 {
+        let wh = match status.as_str() {
+            "Charging" => Some((total_full - total_now).max(0.0)),
+            "Discharging" => Some(total_now),
+            _ => None,
+        };
+        wh.map(|value| (value / total_power * 3600.0) as u64)
     } else {
         None
     };
@@ -559,16 +582,32 @@ fn read_battery() -> Result<Option<BatteryReading>, String> {
     }))
 }
 
-fn read_energy_pair(path: &Path) -> (u64, u64) {
-    let energy_now = read_number(&path.join("energy_now")).ok();
-    let energy_full = read_number(&path.join("energy_full")).ok();
-    match (energy_now, energy_full) {
-        (Some(now), Some(full)) if full > 0 => (now, full),
-        _ => (
-            read_number(&path.join("charge_now")).unwrap_or_default(),
-            read_number(&path.join("charge_full")).unwrap_or_default(),
-        ),
+fn read_energy_pair(path: &Path) -> Option<(f64, f64)> {
+    // sysfs reports µWh or µAh. Normalize both to Wh before summing batteries.
+    if let (Ok(now), Ok(full)) = (
+        read_number(&path.join("energy_now")),
+        read_number(&path.join("energy_full")),
+    ) {
+        if full > 0 {
+            return Some((now as f64 / 1e6, full as f64 / 1e6));
+        }
     }
+    let now = read_number(&path.join("charge_now")).ok()?;
+    let full = read_number(&path.join("charge_full")).ok()?;
+    let voltage = ["voltage_min_design", "voltage_now"]
+        .iter()
+        .find_map(|name| read_number(&path.join(name)).ok().filter(|v| *v > 0))?;
+    let factor = voltage as f64 / 1e12;
+    (full > 0).then_some((now as f64 * factor, full as f64 * factor))
+}
+
+fn charge_percent(path: &Path) -> Option<f64> {
+    if let Ok(capacity) = read_number(&path.join("capacity")) {
+        return Some(capacity as f64);
+    }
+    let now = read_number(&path.join("charge_now")).ok()?;
+    let full = read_number(&path.join("charge_full")).ok()?;
+    (full > 0).then(|| now as f64 * 100.0 / full as f64)
 }
 
 fn read_battery_power(path: &Path) -> Option<f64> {
@@ -663,7 +702,8 @@ fn read_nvidia_watts() -> Option<f64> {
     if binary.is_empty() {
         return None;
     }
-    let output = Command::new(binary)
+    let output = Command::new("timeout")
+        .args(["-k", "1s", "3s", &binary])
         .args(["--query-gpu=power.draw", "--format=csv,noheader,nounits"])
         .output()
         .ok()?;
@@ -677,14 +717,13 @@ fn read_nvidia_watts() -> Option<f64> {
     (!values.is_empty()).then(|| values.into_iter().sum())
 }
 
-fn format_time(local: &tm, format: &str) -> Result<String, String> {
+fn format_time(local: &tm, format: &CStr) -> Result<String, String> {
     let mut output = [0_u8; 128];
-    let format = format.as_bytes();
     let written = unsafe {
         strftime(
             output.as_mut_ptr().cast(),
             output.len(),
-            format.as_ptr().cast(),
+            format.as_ptr(),
             local,
         )
     };
@@ -697,6 +736,76 @@ fn format_time(local: &tm, format: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::LocalCollectors;
+    use serde_json::to_value;
+    use std::{env, fs, process};
+
+    #[test]
+    fn clock_has_two_lines_and_a_valid_date() {
+        let clock = to_value(LocalCollectors::new().clock().unwrap()).unwrap();
+        let text = clock["text"].as_str().unwrap();
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.starts_with(|c: char| c.is_ascii_digit()));
+        assert!(clock["tooltip"].as_str().unwrap().contains("年"));
+    }
+
+    #[test]
+    fn network_globs_match_whole_interface_names() {
+        for pattern in ["*eth*", "v*h0", "v*th*", "*0", "veth0", "*"] {
+            assert!(
+                LocalCollectors::parse_network_counters(
+                    "veth0: 1 0 0 0 0 0 0 0 2",
+                    &[pattern.to_owned()]
+                )
+                .is_empty(),
+                "{pattern}"
+            );
+        }
+        assert_eq!(
+            LocalCollectors::parse_network_counters("lo: 1 0 0 0 0 0 0 0 2", &[])["lo"],
+            (1, 2)
+        );
+    }
+
+    #[test]
+    fn battery_energy_units_and_external_devices() {
+        let root = env::temp_dir().join(format!("waybar-battery-{}", process::id()));
+        fs::create_dir(&root).unwrap();
+        let battery = root.join("BAT0");
+        fs::create_dir(&battery).unwrap();
+        for (key, value) in [
+            ("type", "Battery"),
+            ("status", "Discharging"),
+            ("charge_now", "4000000"),
+            ("charge_full", "8000000"),
+            ("voltage_now", "12000000"),
+            ("power_now", "12000000"),
+        ] {
+            fs::write(battery.join(key), value).unwrap();
+        }
+        for (name, (key, value)) in [("mouse", ("scope", "Device")), ("spare", ("present", "0"))] {
+            let path = root.join(name);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("type"), "Battery").unwrap();
+            fs::write(path.join(key), value).unwrap();
+        }
+        let snapshot = || to_value(LocalCollectors::battery_at(&root).unwrap()).unwrap();
+        assert_eq!(snapshot()["percentage"], 50.0);
+        assert!(snapshot()["tooltip"].as_str().unwrap().contains("4h 0m"));
+        let second = root.join("BAT1");
+        fs::create_dir(&second).unwrap();
+        for (key, value) in [
+            ("type", "Battery"),
+            ("energy_now", "24000000"),
+            ("energy_full", "24000000"),
+        ] {
+            fs::write(second.join(key), value).unwrap();
+        }
+        assert_eq!(snapshot()["percentage"], 60.0);
+        fs::remove_file(battery.join("voltage_now")).unwrap();
+        assert_eq!(snapshot()["percentage"], 75.0);
+        assert!(snapshot()["tooltip"].as_str().unwrap().contains("unknown"));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn cpu_usage_counters_exclude_guest_time_and_include_iowait() {

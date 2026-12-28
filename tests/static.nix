@@ -782,7 +782,7 @@ pkgs.runCommand "${name}-static-check" {
     grep -q "${cfg.desktop.theme.light.niri.focusRingActiveColor}" "${themeHookFile}" || { echo "错误: hook 未内联 light niri focusRingActiveColor"; exit 1; }
     grep -q "width ${toString cfg.desktop.theme.layout.focusRing.width}" "${themeHookFile}" || { echo "错误: hook 未内联 layout.focusRing.width (${toString cfg.desktop.theme.layout.focusRing.width})"; exit 1; }
     # Waybar / SwayNC 刷新
-    grep -q "pkill -SIGUSR2 waybar" "${themeHookFile}" || { echo "错误: hook 未包含 Waybar 热重载"; exit 1; }
+    grep -q "pkill -x -SIGUSR2 waybar" "${themeHookFile}" || { echo "错误: hook 未包含 Waybar 热重载"; exit 1; }
     grep -q "swaync-client" "${themeHookFile}" || { echo "错误: hook 未包含 SwayNC 刷新"; exit 1; }
     # 壁纸与 extraHooks（若配置了）
     ${lib.optionalString (cfg.desktop.theme.dark.wallpaper != null || cfg.desktop.theme.light.wallpaper != null) ''

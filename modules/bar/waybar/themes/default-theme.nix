@@ -18,6 +18,14 @@ let
   powerEnabled = dataCfg.power.enable;
   backlightEnabled = dataCfg.backlight.enable;
   stream = module: "${waybarDataPackage}/bin/waybar-data stream ${module}";
+  mediaAction = action: ''
+    player=$(${waybarDataPackage}/bin/waybar-data target media) || exit 1
+    exec ${pkgs.playerctl}/bin/playerctl --player="$player" ${action}
+  '';
+  brightnessAction = direction: ''
+    device=$(${waybarDataPackage}/bin/waybar-data target backlight) || exit 1
+    exec ${pkgs.brightnessctl}/bin/brightnessctl --device="$device" set ${toString dataCfg.backlight.scrollStep}%${direction}
+  '';
   swayncClient = "${config.desktop.notification.swaync.package}/bin/swaync-client";
 
   waybarGamemodeToggleScript = pkgs.writeShellScriptBin "waybar-gamemode-toggle" ''
@@ -159,9 +167,9 @@ let
     "custom/media" = {
       exec = stream "media";
       return-type = "json";
-      on-click = "${pkgs.playerctl}/bin/playerctl play-pause";
-      on-click-right = "${pkgs.playerctl}/bin/playerctl next";
-      on-click-middle = "${pkgs.playerctl}/bin/playerctl previous";
+      on-click = mediaAction "play-pause";
+      on-click-right = mediaAction "next";
+      on-click-middle = mediaAction "previous";
       tooltip = true;
     };
 
@@ -220,8 +228,8 @@ let
       exec = stream "backlight";
       return-type = "json";
       tooltip = true;
-      on-scroll-up = "${pkgs.brightnessctl}/bin/brightnessctl ${optionalString (dataCfg.backlight.device != "") "--device=${escapeShellArg dataCfg.backlight.device} "}set ${toString dataCfg.backlight.scrollStep}%+";
-      on-scroll-down = "${pkgs.brightnessctl}/bin/brightnessctl ${optionalString (dataCfg.backlight.device != "") "--device=${escapeShellArg dataCfg.backlight.device} "}set ${toString dataCfg.backlight.scrollStep}%-";
+      on-scroll-up = brightnessAction "+";
+      on-scroll-down = brightnessAction "-";
     } // optionalAttrs (cfg.commands.brightnessControl != "") {
       on-click = cfg.commands.brightnessControl;
     };

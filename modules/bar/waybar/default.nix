@@ -168,6 +168,9 @@ in
         battery = mkOption { type = types.ints.positive; default = 5; };
         power = mkOption { type = types.ints.positive; default = 2; };
         clock = mkOption { type = types.ints.positive; default = 1; };
+        audio = mkOption { type = types.ints.positive; default = 60; description = "音频事件订阅的兜底刷新间隔（秒）。"; };
+        bluetooth = mkOption { type = types.ints.positive; default = 5; };
+        backlight = mkOption { type = types.ints.positive; default = 2; };
         media = mkOption { type = types.ints.positive; default = 2; };
       };
 
@@ -201,7 +204,7 @@ in
         sink = mkOption {
           type = types.str;
           default = "@DEFAULT_AUDIO_SINK@";
-          description = "wpctl 音量滚轮使用的默认 sink 标识。";
+          description = "wpctl 显示和滚轮调节使用的 sink 标识。";
         };
 
         scrollStep = mkOption {
@@ -296,9 +299,9 @@ in
         # --- Waybar 主题联动 reload（由 modules/bar/waybar 注入，需 waybar 进程，seed 跳过） ---
         if pgrep -x waybar >/dev/null 2>&1; then
           if command -v pkill >/dev/null 2>&1; then
-            if ! pkill -SIGUSR2 waybar; then echo "[theme-switch] warn: waybar reload failed" >&2; fi
+            if ! pkill -x -SIGUSR2 waybar; then echo "[theme-switch] warn: waybar reload failed" >&2; fi
           elif [ -x "${pkgs.procps}/bin/pkill" ]; then
-            if ! ${pkgs.procps}/bin/pkill -SIGUSR2 waybar; then echo "[theme-switch] warn: waybar reload failed" >&2; fi
+            if ! ${pkgs.procps}/bin/pkill -x -SIGUSR2 waybar; then echo "[theme-switch] warn: waybar reload failed" >&2; fi
           fi
         else
           echo "[theme-switch] diag: waybar not running, skipping reload" >&2
@@ -332,7 +335,7 @@ in
         extraBinds = mkIf (cfg.niri.keybind != "") {
           "${cfg.niri.keybind}" = {
             _props.hotkey-overlay-title = "Toggle Waybar";
-            spawn-sh = [ "pkill -SIGUSR1 waybar" ];
+            spawn-sh = [ "pkill -x -SIGUSR1 waybar" ];
           };
         };
       };
