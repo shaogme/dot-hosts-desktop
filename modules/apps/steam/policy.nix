@@ -51,6 +51,7 @@ in
     ".local/share/Steam"
     ".steam"
     ".cache"
+    "Games"
   ];
 
   entries.app = steamEntry // {

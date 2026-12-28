@@ -47,6 +47,7 @@ let
     mode = "rw";
     share = "games-library";
     source = dataSource "games";
+    target.home = "Games";
     reason = "Steam 导入额外游戏库";
   };
   wineGamesGrant = {
@@ -54,6 +55,7 @@ let
     mode = "rw";
     share = "games-library";
     source = dataSource "games";
+    target.home = "Games";
     reason = "Wine 运行共享游戏目录中的游戏";
   };
   wineFilesGrant = {

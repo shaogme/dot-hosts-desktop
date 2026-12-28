@@ -58,6 +58,7 @@ let
         ../modules/apps
         ../modules/fileManager
         ../modules/terminal
+        ../modules/theme
         ../modules/portal
         ../modules/services/socks-tun.nix
         ../modules/storage
@@ -413,6 +414,7 @@ let
   configuredWeChatPlan = configuredWeChatPackage.passthru.plans.app.run;
   configuredV2RayNPlan = configuredData.desktop.apps.v2rayn.package.passthru.plans.app.run;
   configuredSteamPlan = configuredData.desktop.apps.steam.package.passthru.plans.app.run;
+  configuredSteamRunPlan = configuredData.desktop.apps.steam.package.passthru.plans."steam-run".run;
   configuredWineShell = configuredData.desktop.apps.wine.package.passthru.plans.shell.run;
   configuredWinePlan = configuredData.desktop.apps.wine.package.passthru.plans.app.run;
   configuredChatGPTApp = configuredData.desktop.apps.chatgpt.package.passthru.plans.app.run;
@@ -1108,6 +1110,12 @@ assert lib.any (
 assert niriWineProbe.desktop.windowManager.niri.autostart != [ ];
 assert configuredSteamPlan.grants.library.share == configuredWinePlan.grants.Games.share;
 assert configuredSteamPlan.grants.library.base == "/data";
+assert configuredSteamPlan.grants.library.target.home == "Games";
+assert configuredWinePlan.grants.Games.target.home == "Games";
+assert configuredSteamRunPlan.grants.library.target.home == "Games";
+assert lib.any (mount: mount.owner == "files.library" && mount.target == "/home/app/Games") configuredSteamPlan.mounts;
+assert lib.any (mount: mount.owner == "files.games" && mount.target == "/home/app/Games") configuredWinePlan.mounts;
+assert lib.any (mount: mount.owner == "files.library" && mount.target == "/home/app/Games") configuredSteamRunPlan.mounts;
 assert rejectProxy { extraBwrapArgs = [ ]; };
 assert rejectProxy { route = "bypass"; };
 assert rejectProxy { audio = "pulse"; };
