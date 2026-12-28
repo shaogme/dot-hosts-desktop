@@ -112,6 +112,8 @@ let
     pkgs.libxrandr
     pkgs.libxrender
     pkgs.libxtst
+    pkgs.libSM
+    pkgs.libICE
     pkgs.libxcb
     pkgs.libxi
     pkgs.libxcursor
@@ -159,9 +161,10 @@ let
   ];
 
   # FHS 构建补充指令：
-  # Steam 期望 /sbin/ldconfig 存在；如果在嵌套容器中使用软链接会导致循环软链接错误，故复制实体二进制文件
+  # SteamRT/pressure-vessel 会检查 /usr/sbin/ldconfig 的 ELF 架构；
+  # buildFHSEnv 的 /usr/bin/ldconfig 是 shell 包装器，因此这里安装真实的 glibc ELF。
   steamExtraCommands = [
-    "cp -f $out/usr/{bin,sbin}/ldconfig"
+    "install -m 0755 ${pkgs.glibc.bin}/bin/ldconfig $out/usr/sbin/ldconfig"
     "ln -s @UNPACKED@/bin/steam $out/usr/bin/steam"
   ];
 
