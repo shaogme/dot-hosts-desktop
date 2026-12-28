@@ -17,7 +17,12 @@ let
   dataCfg = cfg.data;
   powerEnabled = dataCfg.power.enable;
   backlightEnabled = dataCfg.backlight.enable;
-  stream = module: "${waybarDataPackage}/bin/waybar-data stream ${module}";
+  stream = module: {
+    exec = "${waybarDataPackage}/bin/waybar-data stream ${module}";
+    return-type = "json";
+    restart-interval = 3;
+    tooltip = true;
+  };
   mediaAction = action: ''
     player=$(${waybarDataPackage}/bin/waybar-data target media) || exit 1
     exec ${pkgs.playerctl}/bin/playerctl --player="$player" ${action}
@@ -29,22 +34,7 @@ let
   swayncClient = "${config.desktop.notification.swaync.package}/bin/swaync-client";
 
   waybarGamemodeToggleScript = pkgs.writeShellScriptBin "waybar-gamemode-toggle" ''
-    set -u
-    CACHE_FILE="''${XDG_CACHE_HOME:-$HOME/.cache}/niri_gamemode"
-    CONFIG_DIR="''${XDG_CONFIG_HOME:-$HOME/.config}/niri"
-
-    if [ ! -f "$CONFIG_DIR/config.kdl" ]; then
-      CONFIG_DIR="/etc/xdg/niri"
-    fi
-
-    if [ -f "$CACHE_FILE" ]; then
-      rm -f "$CACHE_FILE"
-      ${pkgs.niri}/bin/niri msg action load-config-file --path "$CONFIG_DIR/config.kdl" >/dev/null 2>&1 || true
-    else
-      mkdir -p "$(dirname "$CACHE_FILE")"
-      touch "$CACHE_FILE"
-      ${pkgs.niri}/bin/niri msg action load-config-file --path "$CONFIG_DIR/config-gamemode.kdl" >/dev/null 2>&1 || true
-    fi
+    exec ${pkgs.coreutils}/bin/timeout 5s ${waybarDataPackage}/bin/waybar-data toggle-gamemode
   '';
 
   settings = {
@@ -115,23 +105,12 @@ let
       on-click = cfg.commands.menu;
     };
 
-    "custom/window" = {
-      exec = stream "window";
-      return-type = "json";
-      tooltip = true;
-    };
+    "custom/window" = stream "window";
 
-    "custom/workspaces" = {
-      exec = stream "workspaces";
-      return-type = "json";
-      tooltip = true;
-    };
+    "custom/workspaces" = stream "workspaces";
 
-    "custom/gamemode" = {
-      exec = stream "gamemode";
+    "custom/gamemode" = stream "gamemode" // {
       on-click = "${waybarGamemodeToggleScript}/bin/waybar-gamemode-toggle";
-      return-type = "json";
-      tooltip = true;
     };
 
     "custom/notification" = {
@@ -164,88 +143,54 @@ let
       on-click-middle = "awww-restore";
     };
 
-    "custom/media" = {
-      exec = stream "media";
-      return-type = "json";
+    "custom/media" = stream "media" // {
       on-click = mediaAction "play-pause";
       on-click-right = mediaAction "next";
       on-click-middle = mediaAction "previous";
-      tooltip = true;
     };
 
-    "custom/clock" = {
-      exec = stream "clock";
-      return-type = "json";
-      tooltip = true;
-    };
+    "custom/clock" = stream "clock";
 
-    "custom/cpu" = {
-      exec = stream "cpu";
-      return-type = "json";
-      tooltip = true;
+    "custom/cpu" = stream "cpu" // {
       on-click = cfg.commands.cpu;
     };
 
-    "custom/memory" = {
-      exec = stream "memory";
-      return-type = "json";
-      tooltip = true;
+    "custom/memory" = stream "memory" // {
       on-click = cfg.commands.memory;
     };
 
-    "custom/network" = {
-      exec = stream "network";
-      return-type = "json";
-      tooltip = true;
+    "custom/network" = stream "network" // {
       on-click = cfg.commands.network;
     };
 
-    "custom/netspeed" = {
-      exec = stream "netspeed";
-      return-type = "json";
-      tooltip = true;
+    "custom/netspeed" = stream "netspeed" // {
       on-click = cfg.commands.networkSpeed;
     };
 
-    "custom/bluetooth" = {
-      exec = stream "bluetooth";
-      return-type = "json";
-      tooltip = true;
+    "custom/bluetooth" = stream "bluetooth" // {
       on-click = cfg.commands.bluetooth;
     };
 
-    "custom/audio" = {
-      exec = stream "audio";
-      return-type = "json";
-      tooltip = true;
+    "custom/audio" = stream "audio" // {
       on-click = cfg.commands.audioControl;
       on-click-right = cfg.commands.audioMuteToggle;
       on-scroll-up = "${pkgs.wireplumber}/bin/wpctl set-volume ${escapeShellArg dataCfg.audio.sink} ${toString dataCfg.audio.scrollStep}%+";
       on-scroll-down = "${pkgs.wireplumber}/bin/wpctl set-volume ${escapeShellArg dataCfg.audio.sink} ${toString dataCfg.audio.scrollStep}%-";
     };
 
-    "custom/backlight" = {
-      exec = stream "backlight";
-      return-type = "json";
-      tooltip = true;
+    "custom/backlight" = stream "backlight" // {
+      hide-empty-text = true;
       on-scroll-up = brightnessAction "+";
       on-scroll-down = brightnessAction "-";
     } // optionalAttrs (cfg.commands.brightnessControl != "") {
       on-click = cfg.commands.brightnessControl;
     };
 
-    "custom/battery" = {
-      exec = stream "battery";
-      return-type = "json";
-      tooltip = true;
-    } // optionalAttrs (cfg.commands.powerMenu != "") {
+    "custom/battery" = stream "battery" // { hide-empty-text = true; } // optionalAttrs (cfg.commands.powerMenu != "") {
       on-click = cfg.commands.powerMenu;
     };
 
-    "custom/power-consumption" = {
-      exec = stream "power";
-      return-type = "json";
-      tooltip = true;
+    "custom/power-consumption" = stream "power" // {
       on-click = cfg.commands.power;
     };
 
@@ -534,7 +479,6 @@ in
     waybarGamemodeToggleScript
     pkgs.playerctl
     pkgs.brightnessctl
-    pkgs.pamixer
     pkgs.pavucontrol
   ];
 }

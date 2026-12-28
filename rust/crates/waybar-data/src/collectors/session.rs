@@ -1,11 +1,25 @@
-use crate::{format::Formatter, model::ModuleState};
-use std::{collections::HashMap, fs, time::Duration};
+use crate::{format::Formatter, hub::Hub, model::ModuleState};
+use futures_util::{stream::select_all, StreamExt};
+use std::{
+    collections::HashMap,
+    fs,
+    path::Path,
+    sync::{
+        mpsc::{sync_channel, RecvTimeoutError},
+        Arc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
 use zbus::{
     block_on,
     connection::Builder,
-    fdo::{DBusProxy, ObjectManagerProxy},
-    Connection, OwnedObjectPath, OwnedVariant, Proxy,
+    fdo::{DBusProxy, ObjectManagerProxy, PropertiesChanged},
+    message::Type,
+    Connection, MatchRule, Message, MessageStream, OwnedObjectPath, OwnedVariant, Proxy,
+    Result as BusResult,
 };
+use zruntime::spawn;
 
 const NM_NAME: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
@@ -13,42 +27,209 @@ const NM_INTERFACE: &str = "org.freedesktop.NetworkManager";
 const BLUEZ_INTERFACE_ADAPTER: &str = "org.bluez.Adapter1";
 const BLUEZ_INTERFACE_DEVICE: &str = "org.bluez.Device1";
 
-#[derive(Default)]
-pub(super) struct SessionCollectors {
-    bus: Option<Connection>,
+const RETRY: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy)]
+pub(super) enum Source {
+    Network,
+    Bluetooth,
+    Media,
 }
 
-impl SessionCollectors {
-    pub(super) fn new() -> Self {
-        Self::default()
+impl Source {
+    pub(super) fn start(self, hub: Arc<Hub>, interval: Duration) {
+        let module = match self {
+            Self::Network => "network",
+            Self::Bluetooth => "bluetooth",
+            Self::Media => "media",
+        };
+        thread::Builder::new()
+            .name(format!("waybar-data-{module}"))
+            .spawn(move || {
+                let mut previous_error = None;
+                loop {
+                    let result = self.watch(&hub, module, interval);
+                    if let Err(error) = result {
+                        if previous_error.as_ref() != Some(&error) {
+                            eprintln!("waybar-data collector {module}: {error}");
+                            previous_error = Some(error.clone());
+                        }
+                        hub.publish(module, self.fallback(&error));
+                    }
+                    thread::sleep(RETRY.min(interval));
+                }
+            })
+            .expect("failed to start D-Bus collector");
     }
 
-    fn connection(&mut self, system: bool) -> Result<&Connection, String> {
-        if self.bus.as_ref().is_none_or(Connection::is_closed) {
-            self.bus = Some(if system {
-                block_on(system_connection())?
-            } else {
-                block_on(session_connection())?
-            });
+    fn fallback(self, error: &str) -> ModuleState {
+        match self {
+            Self::Network => kernel_network_fallback(error),
+            _ => Formatter::unavailable(error),
         }
-        self.bus
-            .as_ref()
-            .ok_or_else(|| "D-Bus connection missing".to_owned())
     }
 
-    pub(super) fn network(&mut self) -> Result<ModuleState, String> {
-        let result = self
-            .connection(true)
-            .and_then(|bus| block_on(network_manager_state(bus)));
-        Ok(result.unwrap_or_else(|error| kernel_network_fallback(&error)))
+    fn watch(self, hub: &Hub, module: &str, interval: Duration) -> Result<(), String> {
+        let bus = block_on(
+            match self {
+                Self::Media => Builder::session(),
+                _ => Builder::system(),
+            }
+            .method_timeout(Duration::from_secs(2))
+            .build(),
+        )
+        .map_err(|e| e.to_string())?;
+        let (send, changes) = sync_channel(1);
+        // Drain signals even during slow queries and coalesce bursts into one refresh.
+        let listener = match block_on(self.subscribe(&bus)) {
+            Ok(streams) => Some(spawn(async move {
+                let mut events = select_all(streams);
+                while let Some(Ok(message)) = events.next().await {
+                    if self.relevant(message) {
+                        let _ = send.try_send(());
+                    }
+                }
+            })),
+            Err(error) => {
+                eprintln!("waybar-data {module} subscription: {error}");
+                None
+            }
+        };
+        loop {
+            let result = block_on(async {
+                match self {
+                    Self::Network => network_manager_state(&bus).await,
+                    Self::Bluetooth => bluetooth_state(&bus).await,
+                    Self::Media => media_state(&bus).await,
+                }
+            });
+            let network_error = match result {
+                Ok(state) => {
+                    hub.publish(module, state);
+                    None
+                }
+                Err(error) => {
+                    hub.publish(module, self.fallback(&error));
+                    matches!(self, Self::Network).then_some(error)
+                }
+            };
+            if listener.is_none() || bus.is_closed() {
+                return Ok(());
+            }
+            // Keep route changes visible while NetworkManager is unavailable,
+            // without probing D-Bus again until an event or the full sync.
+            let synced = Instant::now();
+            loop {
+                let remaining = interval.saturating_sub(synced.elapsed());
+                let wait = if network_error.is_some() {
+                    remaining.min(RETRY)
+                } else {
+                    remaining
+                };
+                match changes.recv_timeout(wait) {
+                    Ok(()) => {
+                        thread::sleep(Duration::from_millis(80));
+                        let _ = changes.try_recv();
+                        break;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Err("D-Bus disconnected".to_owned())
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        if let Some(error) = network_error
+                            .as_deref()
+                            .filter(|_| synced.elapsed() < interval)
+                        {
+                            hub.publish(module, kernel_network_fallback(error));
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    pub(super) fn bluetooth(&mut self) -> Result<ModuleState, String> {
-        block_on(bluetooth_state(self.connection(true)?))
+    async fn subscribe(self, bus: &Connection) -> BusResult<Vec<MessageStream>> {
+        let signal = || MatchRule::builder().msg_type(Type::Signal);
+        let owners = signal()
+            .sender("org.freedesktop.DBus")
+            .interface("org.freedesktop.DBus")
+            .member("NameOwnerChanged");
+        let properties = signal()
+            .interface("org.freedesktop.DBus.Properties")
+            .member("PropertiesChanged");
+        let rules = match self {
+            Self::Network => vec![
+                owners.add_arg(NM_NAME).build()?,
+                properties.sender(NM_NAME).path_namespace(NM_PATH).build()?,
+            ],
+            Self::Bluetooth => vec![
+                owners.add_arg("org.bluez").build()?,
+                properties
+                    .sender("org.bluez")
+                    .path_namespace("/org/bluez")
+                    .build()?,
+                signal()
+                    .sender("org.bluez")
+                    .interface("org.freedesktop.DBus.ObjectManager")
+                    .build()?,
+            ],
+            Self::Media => vec![
+                owners.arg0ns("org.mpris.MediaPlayer2").build()?,
+                properties
+                    .path("/org/mpris/MediaPlayer2")
+                    .add_arg("org.mpris.MediaPlayer2.Player")
+                    .build()?,
+            ],
+        };
+        let mut streams = Vec::new();
+        for rule in rules {
+            streams.push(MessageStream::for_match_rule(rule, bus, None).await?);
+        }
+        Ok(streams)
     }
 
-    pub(super) fn media(&mut self) -> Result<ModuleState, String> {
-        block_on(media_state(self.connection(false)?))
+    fn relevant(self, message: Message) -> bool {
+        let Some(signal) = PropertiesChanged::from_message(message) else {
+            return true;
+        };
+        let Ok(args) = signal.args() else {
+            return false;
+        };
+        let keys: &[&str] = match (self, args.interface_name.as_str()) {
+            (Self::Bluetooth, BLUEZ_INTERFACE_DEVICE) => &["Connected"],
+            (Self::Bluetooth, BLUEZ_INTERFACE_ADAPTER) => &["Powered"],
+            (Self::Media, "org.mpris.MediaPlayer2.Player") => &["PlaybackStatus", "Metadata"],
+            (Self::Network, NM_INTERFACE) => &["PrimaryConnection", "State"],
+            (Self::Network, "org.freedesktop.NetworkManager.Connection.Active") => {
+                &["Id", "Type", "Devices", "State"]
+            }
+            (Self::Network, "org.freedesktop.NetworkManager.Device.Wireless") => {
+                &["ActiveAccessPoint"]
+            }
+            (Self::Network, "org.freedesktop.NetworkManager.AccessPoint") => &["Strength", "Ssid"],
+            _ => return false,
+        };
+        keys.iter().any(|key| {
+            args.changed_properties.contains_key(*key) || args.invalidated_properties.contains(key)
+        })
+    }
+
+    pub(super) fn has_default_route(ipv4: &str, ipv6: &str, active: impl Fn(&str) -> bool) -> bool {
+        let usable = |name: &str, flags: &str| {
+            // RTF_UP without RTF_REJECT. IPv6 includes unreachable defaults on lo.
+            name != "lo"
+                && u32::from_str_radix(flags, 16).is_ok_and(|bits| bits & 0x201 == 1)
+                && active(name)
+        };
+        ipv4.lines().any(|line| {
+            matches!(line.split_whitespace().collect::<Vec<_>>().as_slice(),
+                [name, "00000000", _, flags, _, _, _, "00000000", ..] if usable(name, flags))
+        }) || ipv6.lines().any(|line| {
+            matches!(line.split_whitespace().collect::<Vec<_>>().as_slice(),
+                ["00000000000000000000000000000000", "00", _, _, _, _, _, _, flags, name] if usable(name, flags))
+        })
     }
 
     pub(super) fn truncate(value: &str, maximum: usize) -> String {
@@ -188,27 +369,17 @@ fn network_state(connection_type: &str, id: &str, ssid: &str, strength: u8) -> M
 }
 
 fn kernel_network_fallback(reason: &str) -> ModuleState {
-    let default_route = fs::read_to_string("/proc/net/route")
-        .ok()
-        .is_some_and(|input| {
-            input.lines().skip(1).any(|line| {
-                let fields: Vec<_> = line.split_whitespace().collect();
-                fields.get(1) == Some(&"00000000")
-                    && fields
-                        .get(3)
-                        .and_then(|flags| u16::from_str_radix(flags, 16).ok())
-                        .is_some_and(|flags| flags & 1 == 1)
-            })
-        });
-    let active_link = fs::read_dir("/sys/class/net").ok().is_some_and(|entries| {
-        entries.flatten().any(|entry| {
-            let name = entry.file_name();
-            name != "lo"
-                && fs::read_to_string(entry.path().join("operstate"))
-                    .is_ok_and(|value| value.trim() == "up")
-        })
+    let ipv4 = fs::read_to_string("/proc/net/route").unwrap_or_default();
+    let ipv6 = fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default();
+    let connected = Source::has_default_route(&ipv4, &ipv6, |name| {
+        let device = Path::new("/sys/class/net").join(name);
+        let state = fs::read_to_string(device.join("operstate")).unwrap_or_default();
+        match state.trim() {
+            "up" => true,
+            "unknown" => fs::read_to_string(device.join("carrier")).is_ok_and(|v| v.trim() == "1"),
+            _ => false,
+        }
     });
-    let connected = default_route || active_link;
     let state = if connected {
         "connected"
     } else {
@@ -341,7 +512,7 @@ async fn media_state(connection: &Connection) -> Result<ModuleState, String> {
         } else {
             "󰏤"
         };
-        let shown_title = SessionCollectors::truncate(&title, 20);
+        let shown_title = Source::truncate(&title, 20);
         let tooltip_artist = if artist.is_empty() {
             String::new()
         } else {
@@ -367,29 +538,36 @@ async fn media_state(connection: &Connection) -> Result<ModuleState, String> {
     }))
 }
 
-async fn system_connection() -> Result<Connection, String> {
-    Builder::system()
-        .method_timeout(Duration::from_secs(2))
-        .build()
-        .await
-        .map_err(|error| error.to_string())
-}
-
-async fn session_connection() -> Result<Connection, String> {
-    Builder::session()
-        .method_timeout(Duration::from_secs(2))
-        .build()
-        .await
-        .map_err(|error| error.to_string())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::SessionCollectors;
+    use super::Source;
+
+    #[test]
+    fn fallback_requires_a_usable_default_route_on_the_active_link() {
+        let active = |name: &str| name == "eth0";
+        let route = "eth0 00000000 0100000A 0003 0 0 100 00000000";
+        assert!(Source::has_default_route(route, "", active));
+        assert!(!Source::has_default_route(route, "", |_| false));
+        for invalid in [
+            "eth0 00000000 00000000 0001 0 0 100 00000080",
+            "eth0 00000000 0100000A 0201 0 0 100 00000000",
+            "eth0 00000000 0100000A 0000 0 0 100 00000000",
+            "lo 00000000 0100000A 0001 0 0 100 00000000",
+        ] {
+            assert!(!Source::has_default_route(invalid, "", |_| true));
+        }
+        let v6 = "00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000064 0 0 00000003 eth0";
+        assert!(Source::has_default_route("", v6, active));
+        assert!(!Source::has_default_route(
+            "",
+            &v6.replace("00000003", "00200200"),
+            active
+        ));
+    }
 
     #[test]
     fn media_title_truncation_respects_unicode_character_boundaries() {
-        assert_eq!(SessionCollectors::truncate("a界bc", 3), "a界…");
-        assert_eq!(SessionCollectors::truncate("short", 8), "short");
+        assert_eq!(Source::truncate("a界bc", 3), "a界…");
+        assert_eq!(Source::truncate("short", 8), "short");
     }
 }

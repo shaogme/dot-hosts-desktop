@@ -94,6 +94,10 @@ pub struct ModuleState {
 }
 
 impl ModuleState {
+    pub(super) fn hidden() -> Self {
+        Self::new(String::new(), None, None, None, None)
+    }
+
     pub(super) fn new(
         text: String,
         tooltip: Option<String>,

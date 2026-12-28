@@ -30,26 +30,10 @@ impl CollectorSet {
             Arc::clone(&hub),
             move || speed.network_speed(),
         );
-        let mut network = session::SessionCollectors::new();
-        spawn_collector(
-            "network",
-            interval("network", 1),
-            Arc::clone(&hub),
-            move || network.network(),
-        );
-
-        let mut session = session::SessionCollectors::new();
-        spawn_collector(
-            "bluetooth",
-            interval("bluetooth", 5),
-            Arc::clone(&hub),
-            move || session.bluetooth(),
-        );
+        session::Source::Network.start(Arc::clone(&hub), interval("network_sync", 60));
+        session::Source::Bluetooth.start(Arc::clone(&hub), interval("bluetooth", 60));
+        session::Source::Media.start(Arc::clone(&hub), interval("media", 60));
         audio::Audio::start(Arc::clone(&hub), interval("audio", 60));
-        let mut session = session::SessionCollectors::new();
-        spawn_collector("media", interval("media", 2), Arc::clone(&hub), move || {
-            session.media()
-        });
 
         let mut backlight = local::LocalCollectors::new();
         spawn_collector(

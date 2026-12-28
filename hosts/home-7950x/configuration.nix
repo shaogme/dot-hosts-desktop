@@ -68,7 +68,11 @@ in
     "ttm.page_pool_size=524288"
   ];
 
+  # 仅允许本机桌面用户读取封装能量计数器，保留其他 RAPL 域的内核默认权限。
+  users.groups.waybar-rapl.members = [ hostConfig.user ];
   services.udev.extraRules = ''
+    ACTION=="add", SUBSYSTEM=="powercap", KERNEL=="intel-rapl:0", ATTR{name}=="package-0", RUN+="${pkgs.coreutils}/bin/chgrp waybar-rapl /sys%p/energy_uj", RUN+="${pkgs.coreutils}/bin/chmod 0440 /sys%p/energy_uj"
+
     # 禁用所有 PCI/PCIe 设备（含所有 USB 控制器、网卡、PCIe 桥）的唤醒能力
     # 使用 TEST=="power/wakeup" 避免对不支持唤醒的设备产生 udev 报错
     ACTION=="add|change", SUBSYSTEM=="pci", TEST=="power/wakeup", ATTR{power/wakeup}="disabled"
@@ -148,6 +152,7 @@ in
   };
 
   systemd.tmpfiles.rules = [
+    "z /sys/devices/virtual/powercap/intel-rapl/intel-rapl:0/energy_uj 0440 root waybar-rapl -"
     "w /sys/kernel/mm/ksm/run - - - - 1"
     "w /sys/kernel/mm/ksm/advisor_mode - - - - scan"
   ];

@@ -2,6 +2,7 @@ mod client;
 mod collectors;
 mod daemon;
 mod format;
+mod gamemode;
 mod hub;
 mod model;
 
@@ -12,9 +13,9 @@ pub fn run() -> Result<(), String> {
     match arguments.next().as_deref() {
         Some("daemon") if arguments.next().is_none() => {
             let hub = Arc::new(hub::Hub::new());
-            collectors::CollectorSet::start(Arc::clone(&hub));
             daemon::Daemon::run(hub)
         }
+        Some("toggle-gamemode") if arguments.next().is_none() => gamemode::GameMode::toggle(),
         Some(action @ ("stream" | "target")) => {
             let module = arguments.next().ok_or_else(usage)?;
             if arguments.next().is_some() {
@@ -26,7 +27,9 @@ pub fn run() -> Result<(), String> {
             client::Client::run(&module)
         }
         Some("--help") | Some("-h") | None => {
-            println!("Usage: waybar-data daemon | stream <module> | target <module>");
+            println!(
+                "Usage: waybar-data daemon | toggle-gamemode | stream <module> | target <module>"
+            );
             Ok(())
         }
         _ => Err(usage()),
@@ -34,5 +37,5 @@ pub fn run() -> Result<(), String> {
 }
 
 fn usage() -> String {
-    "usage: waybar-data daemon | stream <module> | target <module>".to_owned()
+    "usage: waybar-data daemon | toggle-gamemode | stream <module> | target <module>".to_owned()
 }

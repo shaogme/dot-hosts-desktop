@@ -117,7 +117,7 @@ in
 
       audioMuteToggle = mkOption {
         type = types.str;
-        default = "";
+        default = "${pkgs.wireplumber}/bin/wpctl set-mute ${escapeShellArg cfg.data.audio.sink} toggle";
         description = "右键音量控制模块执行的静音切换命令行。";
       };
 
@@ -164,14 +164,15 @@ in
       intervals = {
         cpu = mkOption { type = types.ints.positive; default = 2; };
         memory = mkOption { type = types.ints.positive; default = 2; };
-        network = mkOption { type = types.ints.positive; default = 1; };
+        network = mkOption { type = types.ints.positive; default = 1; description = "网速采样间隔（秒）。"; };
+        networkSync = mkOption { type = types.ints.positive; default = 60; description = "网络状态事件订阅的兜底刷新间隔（秒）。"; };
         battery = mkOption { type = types.ints.positive; default = 5; };
         power = mkOption { type = types.ints.positive; default = 2; };
         clock = mkOption { type = types.ints.positive; default = 1; };
         audio = mkOption { type = types.ints.positive; default = 60; description = "音频事件订阅的兜底刷新间隔（秒）。"; };
-        bluetooth = mkOption { type = types.ints.positive; default = 5; };
+        bluetooth = mkOption { type = types.ints.positive; default = 60; description = "蓝牙事件订阅的兜底刷新间隔（秒）。"; };
         backlight = mkOption { type = types.ints.positive; default = 2; };
-        media = mkOption { type = types.ints.positive; default = 2; };
+        media = mkOption { type = types.ints.positive; default = 60; description = "媒体事件订阅的兜底刷新间隔（秒）。"; };
       };
 
       network.excludeInterfaces = mkOption {
@@ -204,7 +205,7 @@ in
         sink = mkOption {
           type = types.str;
           default = "@DEFAULT_AUDIO_SINK@";
-          description = "wpctl 显示和滚轮调节使用的 sink 标识。";
+          description = "wpctl 显示、滚轮调节和默认静音切换使用的 sink 标识。";
         };
 
         scrollStep = mkOption {

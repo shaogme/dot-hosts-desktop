@@ -1,10 +1,12 @@
 use crate::{
+    collectors::CollectorSet,
     hub::Hub,
     model::{ModuleState, Protocol},
 };
 use libc::geteuid;
 use std::{
-    env, fs,
+    env,
+    fs::{self, File},
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::{
         fs::{FileTypeExt, MetadataExt, PermissionsExt},
@@ -21,10 +23,11 @@ pub(super) struct Daemon;
 impl Daemon {
     pub(super) fn run(hub: Arc<Hub>) -> Result<(), String> {
         let socket = socket_path()?;
-        prepare_socket_path(&socket)?;
+        let _lock = prepare_socket_path(&socket)?;
         let listener = UnixListener::bind(&socket).map_err(|error| error.to_string())?;
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))
             .map_err(|error| error.to_string())?;
+        CollectorSet::start(Arc::clone(&hub));
         eprintln!(
             "waybar-data daemon listening at {} for {} module streams",
             socket.display(),
@@ -113,7 +116,7 @@ fn socket_path() -> Result<PathBuf, String> {
     Ok(runtime_path.join("waybar-data").join("collector.sock"))
 }
 
-fn prepare_socket_path(socket: &Path) -> Result<(), String> {
+fn prepare_socket_path(socket: &Path) -> Result<File, String> {
     let parent = socket
         .parent()
         .ok_or_else(|| "socket path has no parent directory".to_owned())?;
@@ -125,13 +128,22 @@ fn prepare_socket_path(socket: &Path) -> Result<(), String> {
     }
     fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
         .map_err(|error| error.to_string())?;
+    // Lock the directory inode across replacement of a stale socket.
+    let lock = File::open(parent).map_err(|error| error.to_string())?;
+    lock.try_lock()
+        .map_err(|error| format!("cannot lock daemon directory: {error}"))?;
     match fs::symlink_metadata(socket) {
         Ok(metadata) if metadata.file_type().is_socket() && metadata.uid() == current_user => {
+            match UnixStream::connect(socket) {
+                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {}
+                Err(error) => return Err(error.to_string()),
+                Ok(_) => return Err("daemon is already listening".to_owned()),
+            }
             fs::remove_file(socket).map_err(|error| error.to_string())?;
         }
         Ok(_) => return Err("refusing to replace a non-owned socket path".to_owned()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.to_string()),
     }
-    Ok(())
+    Ok(lock)
 }

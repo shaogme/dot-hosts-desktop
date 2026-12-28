@@ -38,7 +38,6 @@ in
       networkSpeed = lib.mkDefault "${defaultTerminalExecutable} -e btop";
       bluetooth = lib.mkDefault "${defaultTerminalExecutable} -e bluetuith";
       audioControl = lib.mkDefault (lib.getExe pkgs.pavucontrol);
-      audioMuteToggle = lib.mkDefault "${lib.getExe pkgs.pamixer} -t";
       powerMenu = lib.mkDefault config.desktop.launcher.anyrun.integration.powerMenuCommand;
       power = lib.mkDefault "${defaultTerminalExecutable} -e btop";
     };

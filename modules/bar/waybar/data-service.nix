@@ -40,6 +40,7 @@ in
           "WAYBAR_INTERVAL_CPU=${toString cfg.data.intervals.cpu}"
           "WAYBAR_INTERVAL_MEMORY=${toString cfg.data.intervals.memory}"
           "WAYBAR_INTERVAL_NETWORK=${toString cfg.data.intervals.network}"
+          "WAYBAR_INTERVAL_NETWORK_SYNC=${toString cfg.data.intervals.networkSync}"
           "WAYBAR_INTERVAL_BATTERY=${toString cfg.data.intervals.battery}"
           "WAYBAR_INTERVAL_POWER=${toString cfg.data.intervals.power}"
           "WAYBAR_INTERVAL_CLOCK=${toString cfg.data.intervals.clock}"

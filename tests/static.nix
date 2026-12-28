@@ -81,6 +81,11 @@ let
       builtins.fromJSON (builtins.unsafeDiscardStringContext cfg.environment.etc."xdg/waybar/config.jsonc".text)
     else
       { };
+  waybarStreamsWithoutRestart = lib.attrNames (lib.filterAttrs
+    (_: module: lib.isAttrs module
+      && lib.hasInfix "/bin/waybar-data stream " (module.exec or "")
+      && (module.restart-interval or 0) <= 0)
+    waybarSettings);
   waybarMenuClick = waybarSettings."custom/menu"."on-click" or "";
   waybarTerminalClick = waybarSettings."custom/menu"."on-click-right" or "";
   waybarPowerClick = waybarSettings."custom/power-consumption"."on-click" or "";
@@ -702,6 +707,10 @@ pkgs.runCommand "${name}-static-check" {
     fi
     if [ "${if legacyWaybarModules == [ ] then "false" else "true"}" = "true" ]; then
       echo "错误: 原生 Waybar 模块仍在独立采集状态: ${lib.concatStringsSep ", " legacyWaybarModules}"
+      exit 1
+    fi
+    if [ "${if waybarStreamsWithoutRestart == [ ] then "false" else "true"}" = "true" ]; then
+      echo "错误: 以下 Waybar 数据客户端缺少自动重启配置 ${lib.concatStringsSep ", " waybarStreamsWithoutRestart}"
       exit 1
     fi
     for module in cpu memory network netspeed bluetooth audio backlight battery clock media gamemode window workspaces; do

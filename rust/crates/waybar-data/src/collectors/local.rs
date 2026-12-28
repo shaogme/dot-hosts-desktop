@@ -1,13 +1,15 @@
-use crate::{format::Formatter, model::ModuleState};
+mod gpu;
+
+use crate::{format::Formatter, gamemode::GameMode, model::ModuleState};
 use libc::{localtime_r, strftime, time_t, tm};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     env,
     ffi::CStr,
     fs,
+    io::ErrorKind,
     mem::MaybeUninit,
     path::{Path, PathBuf},
-    process::Command,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -17,7 +19,7 @@ struct CpuCounters {
     idle: u64,
 }
 
-struct RaplDomain {
+pub(super) struct RaplDomain {
     path: PathBuf,
     energy: u64,
     maximum: u64,
@@ -26,8 +28,9 @@ struct RaplDomain {
 #[derive(Default)]
 pub(super) struct LocalCollectors {
     cpu_previous: Option<CpuCounters>,
-    network_previous: HashMap<String, (u64, u64)>,
+    network_previous: BTreeMap<String, (u64, u64)>,
     network_sampled_at: Option<Instant>,
+    gpu: gpu::GpuPower,
     rapl_previous: HashMap<PathBuf, u64>,
     rapl_sampled_at: Option<Instant>,
 }
@@ -149,13 +152,18 @@ impl LocalCollectors {
 
     pub(super) fn backlight(&mut self) -> Result<ModuleState, String> {
         if env::var("WAYBAR_BACKLIGHT_ENABLED").is_ok_and(|value| value == "0") {
-            return Ok(Formatter::plain_state(
-                "󰃞",
-                "Backlight display is disabled",
-                "disabled",
-            ));
+            return Ok(ModuleState::hidden());
         }
-        let device = selected_backlight_device()?;
+        Self::backlight_at(
+            Path::new("/sys/class/backlight"),
+            &env::var("WAYBAR_BACKLIGHT_DEVICE").unwrap_or_default(),
+        )
+    }
+
+    pub(super) fn backlight_at(root: &Path, configured: &str) -> Result<ModuleState, String> {
+        let Some(device) = selected_backlight_device(root, configured)? else {
+            return Ok(ModuleState::hidden());
+        };
         let brightness = read_number(&device.join("brightness"))?;
         let maximum = read_number(&device.join("max_brightness"))?;
         if maximum == 0 {
@@ -193,9 +201,7 @@ impl LocalCollectors {
     }
 
     pub(super) fn battery_at(root: &Path) -> Result<ModuleState, String> {
-        read_battery(root)?
-            .map(|reading| reading.state)
-            .ok_or_else(|| "no system battery was found".to_owned())
+        Ok(read_battery(root)?.map_or_else(ModuleState::hidden, |reading| reading.state))
     }
 
     pub(super) fn power(&mut self) -> ModuleState {
@@ -236,11 +242,7 @@ impl LocalCollectors {
     }
 
     pub(super) fn gamemode(&mut self) -> Result<ModuleState, String> {
-        let cache = env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-            .ok_or_else(|| "XDG_CACHE_HOME and HOME are both unset".to_owned())?;
-        if cache.join("niri_gamemode").is_file() {
+        if GameMode::active()? {
             Ok(Formatter::plain_state("", "Game mode: enabled", "active"))
         } else {
             Ok(Formatter::plain_state(
@@ -256,17 +258,20 @@ impl LocalCollectors {
             return Formatter::plain_state("⚡ --W", "Power display is disabled", "disabled");
         }
         let cpu_reading = self.rapl_watts().or_else(read_cpu_hwmon_watts);
-        let gpu_reading = read_nvidia_watts().or_else(read_gpu_hwmon_watts);
         let discharging = battery_status == "Discharging";
-        let total = match battery_power.filter(|_| discharging) {
-            Some(watts) => watts,
-            None if cpu_reading.is_some() || gpu_reading.is_some() => {
-                cpu_reading.unwrap_or_default() + gpu_reading.unwrap_or_default()
-            }
-            None => {
-                return Formatter::unavailable(
-                    "no readable RAPL, hwmon, battery, or NVIDIA power sensor",
-                )
+        let gpu_reading = self.gpu.watts(discharging);
+        let (source, total) = if let Some(watts) = battery_power.filter(|_| discharging) {
+            ("Battery", watts)
+        } else {
+            match (cpu_reading, gpu_reading) {
+                (Some(cpu), Some(gpu)) => ("CPU+GPU", cpu + gpu),
+                (Some(cpu), None) => ("CPU", cpu),
+                (None, Some(gpu)) => ("GPU", gpu),
+                _ => {
+                    return Formatter::unavailable(
+                        "no readable CPU package, discrete GPU or battery power sensor",
+                    )
+                }
             }
         };
         let mut classes = if discharging {
@@ -287,13 +292,15 @@ impl LocalCollectors {
             "Battery discharging".to_owned()
         } else if battery_status == "Charging" {
             "Battery charging".to_owned()
+        } else if matches!(battery_status, "Mixed" | "Balanced" | "Unknown") {
+            format!("Battery: {battery_status}")
         } else {
             "AC power".to_owned()
         };
         Formatter::state(
-            format!("⚡ {total:.1}W"),
+            format!("⚡ {source} {total:.1}W"),
             format!(
-                "Hardware power: {total:.1} W\nCPU package: {}\nGPU: {}\nPower source: {state_line}",
+                "{source}: {total:.1} W\nCPU package: {}\nDiscrete GPU: {}\nPower source: {state_line}",
                 Self::format_power_sensor(cpu_reading),
                 Self::format_power_sensor(gpu_reading),
             ),
@@ -303,7 +310,7 @@ impl LocalCollectors {
     }
 
     fn rapl_watts(&mut self) -> Option<f64> {
-        let domains = rapl_domains();
+        let domains = RaplDomain::discover(Path::new("/sys/class/powercap"));
         if domains.is_empty() {
             return None;
         }
@@ -382,7 +389,7 @@ impl LocalCollectors {
     pub(super) fn parse_network_counters(
         input: &str,
         excluded: &[String],
-    ) -> HashMap<String, (u64, u64)> {
+    ) -> BTreeMap<String, (u64, u64)> {
         input
             .lines()
             .filter_map(|line| {
@@ -454,29 +461,37 @@ fn network_exclusions() -> Vec<String> {
         })
 }
 
-fn selected_backlight_device() -> Result<PathBuf, String> {
-    let root = Path::new("/sys/class/backlight");
-    if let Ok(configured) = env::var("WAYBAR_BACKLIGHT_DEVICE") {
-        if !configured.is_empty() {
-            let selected = root.join(&configured);
-            if selected.join("brightness").is_file() {
-                return Ok(selected);
-            }
-            return Err(format!(
-                "configured backlight device '{}' is unavailable",
-                configured
-            ));
-        }
-    }
-    let entries = fs::read_dir(root).map_err(|error| error.to_string())?;
-    let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+fn device_paths(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut paths = entries
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
     paths.sort();
-    for path in paths {
-        if path.join("brightness").is_file() && path.join("max_brightness").is_file() {
-            return Ok(path);
-        }
+    Ok(paths)
+}
+
+fn selected_backlight_device(root: &Path, configured: &str) -> Result<Option<PathBuf>, String> {
+    let paths = device_paths(root)?;
+    if paths.is_empty() {
+        return Ok(None);
     }
-    Err("no readable backlight device was found".to_owned())
+    if !configured.is_empty() {
+        return paths
+            .into_iter()
+            .find(|path| path.file_name().is_some_and(|name| name == configured))
+            .map(Some)
+            .ok_or_else(|| format!("configured backlight device '{configured}' is unavailable"));
+    }
+    paths
+        .into_iter()
+        .find(|path| path.join("brightness").is_file() && path.join("max_brightness").is_file())
+        .map(Some)
+        .ok_or_else(|| "no readable backlight device was found".to_owned())
 }
 
 fn read_number(path: &Path) -> Result<u64, String> {
@@ -488,10 +503,8 @@ fn read_number(path: &Path) -> Result<u64, String> {
 }
 
 fn read_battery(root: &Path) -> Result<Option<BatteryReading>, String> {
-    let entries = fs::read_dir(root).map_err(|error| error.to_string())?;
     let mut batteries = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
+    for path in device_paths(root)? {
         let Ok(kind) = fs::read_to_string(path.join("type")) else {
             continue;
         };
@@ -509,16 +522,31 @@ fn read_battery(root: &Path) -> Result<Option<BatteryReading>, String> {
     let mut percentages = Vec::new();
     let mut complete_energy = true;
     let mut total_full = 0.0;
-    let mut total_power = 0.0_f64;
-    let mut has_power = true;
-    let mut status = String::from("Unknown");
+    let mut net_watts = Some(0.0);
+    let mut charging = false;
+    let mut discharging = false;
+    let mut all_full = true;
+    let mut unknown = false;
     for battery in &batteries {
-        if let Ok(value) = fs::read_to_string(battery.join("status")) {
-            let candidate = value.trim();
-            if candidate == "Discharging" || candidate == "Charging" || status == "Unknown" {
-                status = candidate.to_owned();
+        let status = fs::read_to_string(battery.join("status")).unwrap_or_default();
+        all_full &= status.trim() == "Full";
+        // Positive power leaves the pack. Idle packs can report stale power.
+        let watts = match status.trim() {
+            "Discharging" => {
+                discharging = true;
+                read_battery_power(battery)
             }
-        }
+            "Charging" => {
+                charging = true;
+                read_battery_power(battery).map(|w| -w)
+            }
+            "Full" | "Not charging" => Some(0.0),
+            _ => {
+                unknown = true;
+                None
+            }
+        };
+        net_watts = net_watts.zip(watts).map(|(total, w)| total + w);
         if let Some((now, full)) = read_energy_pair(battery) {
             percentages.push(now * 100.0 / full);
             total_now += now;
@@ -529,12 +557,22 @@ fn read_battery(root: &Path) -> Result<Option<BatteryReading>, String> {
         } else {
             return Err("battery capacity and energy values are unreadable".to_owned());
         }
-        if let Some(power) = read_battery_power(battery) {
-            total_power += power;
-        } else {
-            has_power = false;
-        }
     }
+    // Round to sysfs power resolution before comparing opposing flows.
+    let net_watts = net_watts.map(|w| (w * 1e6).round() / 1e6);
+    let status = match (charging, discharging) {
+        (true, true) => match net_watts {
+            Some(w) if w > 0.0 => "Discharging",
+            Some(w) if w < 0.0 => "Charging",
+            Some(_) => "Balanced",
+            None => "Mixed",
+        },
+        (true, false) => "Charging",
+        (false, true) => "Discharging",
+        _ if all_full => "Full",
+        _ if unknown => "Unknown",
+        _ => "Not charging",
+    };
     let percent = if complete_energy {
         total_now * 100.0 / total_full
     } else {
@@ -542,9 +580,9 @@ fn read_battery(root: &Path) -> Result<Option<BatteryReading>, String> {
         percentages.iter().sum::<f64>() / percentages.len() as f64
     }
     .clamp(0.0, 100.0);
-    let battery_power = has_power.then_some(total_power);
-    let eta = if complete_energy && has_power && total_power > 0.0 {
-        let wh = match status.as_str() {
+    let battery_power = net_watts.map(f64::abs);
+    let eta = if let Some(total_power) = battery_power.filter(|w| complete_energy && *w > 0.0) {
+        let wh = match status {
             "Charging" => Some((total_full - total_now).max(0.0)),
             "Discharging" => Some(total_now),
             _ => None,
@@ -561,7 +599,7 @@ fn read_battery(root: &Path) -> Result<Option<BatteryReading>, String> {
     } else {
         "normal"
     };
-    let shown_icon = match status.as_str() {
+    let shown_icon = match status {
         "Charging" => "󰂄",
         "Full" => "󰂅",
         _ => icon,
@@ -577,7 +615,7 @@ fn read_battery(root: &Path) -> Result<Option<BatteryReading>, String> {
     );
     Ok(Some(BatteryReading {
         state,
-        status,
+        status: status.to_owned(),
         power_watts: battery_power,
     }))
 }
@@ -611,10 +649,18 @@ fn charge_percent(path: &Path) -> Option<f64> {
 }
 
 fn read_battery_power(path: &Path) -> Option<f64> {
-    if let Ok(power) = read_number(&path.join("power_now")) {
+    let magnitude = |name: &str| {
+        fs::read_to_string(path.join(name))
+            .ok()?
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .map(i64::unsigned_abs)
+    };
+    if let Some(power) = magnitude("power_now") {
         return Some(power as f64 / 1_000_000.0);
     }
-    let current = read_number(&path.join("current_now")).ok()?;
+    let current = magnitude("current_now")?;
     let voltage = read_number(&path.join("voltage_now")).ok()?;
     Some(current as f64 * voltage as f64 / 1_000_000_000_000.0)
 }
@@ -634,30 +680,39 @@ fn battery_icon(percent: f64) -> &'static str {
     }
 }
 
-fn rapl_domains() -> Vec<RaplDomain> {
-    let Ok(entries) = fs::read_dir("/sys/class/powercap") else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            let name = fs::read_to_string(path.join("name")).ok()?;
-            if name.to_lowercase().contains("core")
-                || name.to_lowercase().contains("dram")
-                || name.to_lowercase().contains("uncore")
-            {
-                return None;
-            }
-            let energy = read_number(&path.join("energy_uj")).ok()?;
+impl RaplDomain {
+    pub(super) fn discover(root: &Path) -> Vec<RaplDomain> {
+        let Ok(entries) = fs::read_dir(root) else {
+            return Vec::new();
+        };
+        // MSR and MMIO may export the same package. Keep one stable counter
+        // per physical package and never add platform or child domain energy.
+        let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        let mut domains = HashMap::new();
+        for path in paths {
+            let Ok(name) = fs::read_to_string(path.join("name")) else {
+                continue;
+            };
+            let Some(package) = name
+                .trim()
+                .strip_prefix("package-")
+                .and_then(|id| id.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            let Ok(energy) = read_number(&path.join("energy_uj")) else {
+                continue;
+            };
             let maximum = read_number(&path.join("max_energy_range_uj")).unwrap_or_default();
-            Some(RaplDomain {
+            domains.entry(package).or_insert(RaplDomain {
                 path,
                 energy,
                 maximum,
-            })
-        })
-        .collect()
+            });
+        }
+        domains.into_values().collect()
+    }
 }
 
 fn read_cpu_hwmon_watts() -> Option<f64> {
@@ -675,46 +730,6 @@ fn read_cpu_hwmon_watts() -> Option<f64> {
         }
     }
     None
-}
-
-fn read_gpu_hwmon_watts() -> Option<f64> {
-    let cards = fs::read_dir("/sys/class/drm").ok()?;
-    let readings: Vec<_> = cards
-        .flatten()
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with("card"))
-        .map(|entry| entry.path().join("device/hwmon"))
-        .filter_map(|root| fs::read_dir(root).ok())
-        .flatten()
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let path = entry.path();
-            read_number(&path.join("power1_average"))
-                .or_else(|_| read_number(&path.join("power1_input")))
-                .ok()
-        })
-        .map(|power| power as f64 / 1_000_000.0)
-        .collect();
-    (!readings.is_empty()).then(|| readings.into_iter().sum())
-}
-
-fn read_nvidia_watts() -> Option<f64> {
-    let binary = env::var("WAYBAR_NVIDIA_SMI").ok()?;
-    if binary.is_empty() {
-        return None;
-    }
-    let output = Command::new("timeout")
-        .args(["-k", "1s", "3s", &binary])
-        .args(["--query-gpu=power.draw", "--format=csv,noheader,nounits"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let values: Vec<_> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| line.trim().parse::<f64>().ok())
-        .collect();
-    (!values.is_empty()).then(|| values.into_iter().sum())
 }
 
 fn format_time(local: &tm, format: &CStr) -> Result<String, String> {
@@ -735,9 +750,35 @@ fn format_time(local: &tm, format: &CStr) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::LocalCollectors;
+    use super::{LocalCollectors, RaplDomain};
     use serde_json::to_value;
     use std::{env, fs, process};
+
+    #[test]
+    fn counts_each_rapl_package_once() {
+        let root = env::temp_dir().join(format!("waybar-rapl-{}", process::id()));
+        fs::create_dir(&root).unwrap();
+        for (index, name) in [
+            "package-0",
+            "package-0",
+            "package-1",
+            "psys",
+            "core",
+            "dram",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let path = root.join(index.to_string());
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("name"), name).unwrap();
+            fs::write(path.join("energy_uj"), (index + 1).to_string()).unwrap();
+        }
+        let domains = RaplDomain::discover(&root);
+        assert_eq!(domains.len(), 2);
+        assert_eq!(domains.iter().map(|domain| domain.energy).sum::<u64>(), 4);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn clock_has_two_lines_and_a_valid_date() {
@@ -764,6 +805,73 @@ mod tests {
             LocalCollectors::parse_network_counters("lo: 1 0 0 0 0 0 0 0 2", &[])["lo"],
             (1, 2)
         );
+    }
+
+    #[test]
+    fn network_counters_have_stable_interface_order() {
+        let counters = LocalCollectors::parse_network_counters(
+            "wlan0: 0 0 0 0 0 0 0 0 0\neth0: 0 0 0 0 0 0 0 0 0",
+            &[],
+        );
+        assert_eq!(counters.into_keys().collect::<Vec<_>>(), ["eth0", "wlan0"]);
+    }
+
+    #[test]
+    fn absent_devices_hide_and_backlight_can_reappear() {
+        let root = env::temp_dir().join(format!("waybar-absent-{}", process::id()));
+        assert_eq!(
+            to_value(LocalCollectors::battery_at(&root).unwrap()).unwrap()["text"],
+            ""
+        );
+        fs::create_dir(&root).unwrap();
+        let backlight = || LocalCollectors::backlight_at(&root, "");
+        assert_eq!(to_value(backlight().unwrap()).unwrap()["text"], "");
+        assert_eq!(
+            to_value(LocalCollectors::battery_at(&root).unwrap()).unwrap()["text"],
+            ""
+        );
+        let device = root.join("panel");
+        fs::create_dir(&device).unwrap();
+        fs::write(device.join("brightness"), "30").unwrap();
+        fs::write(device.join("max_brightness"), "0").unwrap();
+        assert!(backlight().is_err());
+        fs::write(device.join("max_brightness"), "100").unwrap();
+        assert_eq!(backlight().unwrap().target(), Some("panel"));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(backlight().unwrap().target(), None);
+    }
+
+    #[test]
+    fn mixed_batteries_use_net_power_for_direction_and_time() {
+        let root = env::temp_dir().join(format!("waybar-mixed-{}", process::id()));
+        fs::create_dir(&root).unwrap();
+        for (name, status) in [("BAT0", "Discharging"), ("BAT1", "Charging")] {
+            let path = root.join(name);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("type"), "Battery").unwrap();
+            fs::write(path.join("status"), status).unwrap();
+            fs::write(path.join("energy_now"), "12000000").unwrap();
+            fs::write(path.join("energy_full"), "30000000").unwrap();
+        }
+        let tooltip = || {
+            to_value(LocalCollectors::battery_at(&root).unwrap()).unwrap()["tooltip"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        fs::write(root.join("BAT0/power_now"), "-10000000").unwrap();
+        let charging = root.join("BAT1/power_now");
+        assert!(tooltip().contains("Mixed · time remaining: unknown"));
+        fs::write(&charging, "4000000").unwrap();
+        assert!(tooltip().contains("Discharging · time remaining: 4h 0m"));
+        fs::write(&charging, "10000000").unwrap();
+        assert!(tooltip().contains("Balanced · time remaining: unknown"));
+        fs::write(&charging, "16000000").unwrap();
+        assert!(tooltip().contains("Charging · time remaining: 6h 0m"));
+        fs::write(root.join("BAT0/status"), "Not charging").unwrap();
+        fs::remove_file(root.join("BAT0/power_now")).unwrap();
+        assert!(tooltip().contains("Charging · time remaining: 2h 15m"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
