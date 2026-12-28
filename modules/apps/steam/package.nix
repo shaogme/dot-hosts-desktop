@@ -97,6 +97,7 @@ let
     # 图形驱动与硬件加速基础设施
     pkgs.mesa
     pkgs.libGL
+    pkgs.SDL2 # ubuntu12_{32,64}/gldriverquery
     pkgs.libGLU
     pkgs.libdrm
     pkgs.libgbm

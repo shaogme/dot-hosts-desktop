@@ -1075,6 +1075,29 @@ assert configuredWineShell.command == [
   (builtins.head configuredWinePlan.command)
   "wine-shell"
 ];
+assert lib.all (
+  plan:
+  let
+    inherit (plan.busProxy) policy;
+    launcher = {
+      kind = "namespace";
+      base = "com.steampowered.PressureVessel.LaunchAlongsideSteam";
+    };
+    a11yBus = { kind = "exact"; base = "org.a11y.Bus"; };
+  in
+  lib.elem launcher policy.own
+  && lib.elem launcher policy.talk
+  && !(lib.elem a11yBus policy.talk)
+  && lib.elem {
+    name = a11yBus;
+    path = { kind = "exact"; value = "/org/a11y/bus"; };
+    interface = "org.a11y.Bus";
+    member = "GetAddress";
+  } policy.calls
+) [ configuredSteamPlan configuredSteamRunPlan ];
+assert lib.all (
+  p: hasPkg p.SDL2 (configuredData.desktop.apps.steam.package.passthru.fhsBase.multiPkgsList p)
+) [ pkgs pkgs.pkgsi686Linux ];
 assert configuredSteamPlan.permissions.tray == "status-notifier";
 assert configuredQQPlan.permissions.tray == "status-notifier";
 assert configuredWeChatPlan.permissions.tray == "status-notifier";

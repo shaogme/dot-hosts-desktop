@@ -1,9 +1,22 @@
 let
+  launcher = {
+    kind = "namespace";
+    base = "com.steampowered.PressureVessel.LaunchAlongsideSteam";
+  };
+  a11yBus = { kind = "exact"; base = "org.a11y.Bus"; };
+
   steamEntry = {
-    bus.own = [
+    # own 只允许注册服务名，SteamRT 客户端还需发现并调用启动服务。
+    bus.own = [ launcher ];
+    bus.talk = [ launcher ];
+
+    # pressure-vessel 仅需查询辅助功能总线地址。
+    bus.calls = [
       {
-        kind = "namespace";
-        base = "com.steampowered.PressureVessel.LaunchAlongsideSteam";
+        name = a11yBus;
+        path = { kind = "exact"; value = "/org/a11y/bus"; };
+        interface = "org.a11y.Bus";
+        member = "GetAddress";
       }
     ];
 
