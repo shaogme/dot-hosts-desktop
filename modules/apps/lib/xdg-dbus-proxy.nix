@@ -11,7 +11,7 @@ pkgs.rustPlatform.buildRustPackage {
   src = source;
   cargoLock.lockFile = "${source}/Cargo.lock";
   cargoBuildFlags = [ "--package" "xdg-dbus-proxy" ];
-  cargoTestFlags = [ "--package" "xdg-dbus-proxy" ];
+  cargoTestFlags = [ "--package" "xdg-dbus-proxy" "--package" "proxy-policy" ];
   postInstall = ''
     install -Dm644 ${source}/LICENSE "$out/share/licenses/xdg-dbus-proxy/LICENSE"
   '';
