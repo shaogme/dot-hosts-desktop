@@ -10,9 +10,11 @@ let
     bus.own = [ launcher ];
     bus.talk = [ launcher ];
     # SteamRT 会对尚未持有该名称的服务发起调用，代理要求显式授予启动权限。
-    bus.activation.start = [ launcher ];
+    # 它还会通过 ListActivatableNames 发现服务，因此只对这个服务族开放枚举。
+    bus.activation.start = [ launcher a11yBus ];
+    bus.activation.list = [ launcher ];
 
-    # pressure-vessel 仅需查询辅助功能总线地址。
+    # pressure-vessel 仅需查询辅助功能总线地址；GDBus 可能先按需启动该服务。
     bus.calls = [
       {
         name = a11yBus;

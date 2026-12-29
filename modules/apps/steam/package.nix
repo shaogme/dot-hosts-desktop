@@ -171,6 +171,10 @@ let
     # 将 32 位库放在 /usr/lib32，因此在此暴露 SDL2、GBM 等库的兼容路径。
     "mkdir -p $out/usr/lib64"
     "ln -s /usr/lib32 $out/usr/lib64/i386-linux-gnu"
+    # ubuntu12_32/gldriverquery 需要 SDL2。显式固定 SONAME 链接，确保
+    # pressure-vessel 的 i386 provider 扫描能从 /usr/lib/i386-linux-gnu 找到它。
+    "mkdir -p $out/usr/lib32"
+    "ln -sfn ${pkgs.pkgsi686Linux.SDL2}/lib/libSDL2-2.0.so.0 $out/usr/lib32/libSDL2-2.0.so.0"
     "ln -s @UNPACKED@/bin/steam $out/usr/bin/steam"
   ];
 
