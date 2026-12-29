@@ -1,6 +1,6 @@
 use crate::types::{
-    BusActivationRule, BusBackendAddress, BusInboundRule, BusMethodRule, BusNamePattern,
-    BusNameSelector, BusPathPattern, BusProxyPlan,
+    BusActivationRule, BusBackendAddress, BusClientBroadcastSignalRule, BusInboundRule,
+    BusMethodRule, BusNamePattern, BusNameSelector, BusPathPattern, BusProxyPlan,
 };
 use std::collections::BTreeSet;
 
@@ -81,14 +81,22 @@ impl BusProxyValidator {
         for pattern in &proxy.policy.own {
             Self::validate_name_pattern(pattern)?;
         }
-        for rule in proxy.policy.calls.iter().chain(&proxy.policy.broadcasts) {
+        for rule in proxy
+            .policy
+            .client_calls
+            .iter()
+            .chain(&proxy.policy.backend_broadcast_signals)
+        {
             Self::validate_method_rule(rule)?;
+        }
+        for rule in &proxy.policy.client_broadcast_signals {
+            Self::validate_client_broadcast_signal_rule(rule)?;
         }
         for rule in proxy
             .policy
-            .callbacks
+            .backend_callbacks
             .iter()
-            .chain(&proxy.policy.unicast_signals)
+            .chain(&proxy.policy.backend_unicast_signals)
         {
             Self::validate_inbound_rule(rule)?;
         }
@@ -140,6 +148,19 @@ impl BusProxyValidator {
         if !Self::valid_dotted_identifier(&rule.interface) || !Self::valid_identifier(&rule.member)
         {
             return Err("bus proxy contains an invalid inbound interface or method".to_owned());
+        }
+        if let Some(path) = &rule.path {
+            Self::validate_path_pattern(path)?;
+        }
+        Ok(())
+    }
+
+    fn validate_client_broadcast_signal_rule(
+        rule: &BusClientBroadcastSignalRule,
+    ) -> Result<(), String> {
+        if !Self::valid_dotted_identifier(&rule.interface) || !Self::valid_identifier(&rule.member)
+        {
+            return Err("bus proxy contains an invalid client broadcast signal".to_owned());
         }
         if let Some(path) = &rule.path {
             Self::validate_path_pattern(path)?;

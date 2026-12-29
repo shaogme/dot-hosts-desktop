@@ -265,18 +265,23 @@ mod tests {
                     "list": [{"kind": "namespace", "base": "org.example.Container", "backend": "container"}]
                 },
                 "own": [],
-                "calls": [],
-                "broadcasts": [{
+                "client_calls": [],
+                "backend_broadcast_signals": [{
                     "name": {"kind": "namespace", "base": "org.example.Event"}
                 }],
-                "callbacks": [{
+                "client_broadcast_signals": [{
+                    "path": {"kind": "exact", "value": "/com/canonical/dbusmenu"},
+                    "interface": "com.canonical.dbusmenu",
+                    "member": "LayoutUpdated"
+                }],
+                "backend_callbacks": [{
                     "sender": {"kind": "unique"},
                     "destination": {"kind": "namespace", "base": "org.example.Client"},
                     "path": {"kind": "exact", "value": "/org/example/Client"},
                     "interface": "org.example.Client",
                     "member": "OpenURL"
                 }],
-                "unicast_signals": [{
+                "backend_unicast_signals": [{
                     "sender": {"kind": "exact", "base": "org.example.Service"},
                     "destination": {"kind": "unique"},
                     "interface": "org.example.Service",
@@ -323,23 +328,29 @@ mod tests {
             "org.example.Container"
         );
         assert_eq!(
-            config["proxies"][0]["policy"]["callbacks"][0]["sender"],
+            config["proxies"][0]["policy"]["backend_callbacks"][0]["sender"],
             json!({"kind": "unique"})
         );
         assert_eq!(
-            config["proxies"][0]["policy"]["callbacks"][0]["destination"]["base"],
+            config["proxies"][0]["policy"]["backend_callbacks"][0]["destination"]["base"],
             "org.example.Client"
         );
         assert_eq!(
-            config["proxies"][0]["policy"]["unicast_signals"][0]["destination"],
+            config["proxies"][0]["policy"]["backend_unicast_signals"][0]["destination"],
             json!({"kind": "unique"})
         );
-        assert!(config["proxies"][0]["policy"]["unicast_signals"][0]
+        assert!(config["proxies"][0]["policy"]["backend_unicast_signals"][0]
             .get("path")
             .is_none());
-        assert!(config["proxies"][0]["policy"]["broadcasts"][0]
-            .get("interface")
-            .is_none());
+        assert!(
+            config["proxies"][0]["policy"]["backend_broadcast_signals"][0]
+                .get("interface")
+                .is_none()
+        );
+        assert_eq!(
+            config["proxies"][0]["policy"]["client_broadcast_signals"][0]["member"],
+            "LayoutUpdated"
+        );
     }
 
     #[test]
@@ -355,10 +366,11 @@ mod tests {
                 "talk": [],
                 "activation": {"start": [], "list": []},
                 "own": [{"kind": "pid_id", "base": "org.kde.StatusNotifierItem"}],
-                "calls": [],
-                "broadcasts": [],
-                "callbacks": [],
-                "unicast_signals": []
+                "client_calls": [],
+                "backend_broadcast_signals": [],
+                "client_broadcast_signals": [],
+                "backend_callbacks": [],
+                "backend_unicast_signals": []
             }
         }))
         .expect("typed bus proxy plan");

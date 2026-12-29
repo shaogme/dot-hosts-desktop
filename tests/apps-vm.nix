@@ -96,6 +96,24 @@ let
             ${trayProbePython}/bin/python3 ${./status-notifier-app-probe.py}
             exit 0
           fi
+          if [ "''${1-}" = tray-event ]; then
+            case "''${2-}" in
+              unique|pid-id) ;;
+              *) exit 2 ;;
+            esac
+            case "''${3-}" in
+              Event|EventGroup) ;;
+              *) exit 2 ;;
+            esac
+            exec ${trayProbePython}/bin/python3 ${./status-notifier-app-probe.py} "event-$2-$3"
+          fi
+          if [ "''${1-}" = tray-signal ]; then
+            case "''${2-}" in
+              unique|pid-id) ;;
+              *) exit 2 ;;
+            esac
+            exec ${trayProbePython}/bin/python3 ${./status-notifier-app-probe.py} "signal-$2"
+          fi
           if [ "''${1-}" = bus-activation-denied ]; then
             ${trayProbePython}/bin/python3 ${./bus-start-service-probe.py} org.kde.StatusNotifierWatcher
             exit 0
@@ -1004,6 +1022,7 @@ let
               cat filechooser.log
               cat portal.log.filechooser || true
               cat "$HOME/.local/state/managed-apps/clash-verge/app.log" || true
+              cat "$HOME/.sandboxes/clash-verge/filechooser-terminal-invocations" || true
               cat "$terminal_report" || true
               exit 1
             fi
@@ -1194,6 +1213,46 @@ let
               sleep .1
             done
             grep -E '^org\.kde\.StatusNotifierItem-[0-9]+-[0-9]+$' watcher.registered
+            for tray_identity in unique pid-id; do
+              for tray_member in Event EventGroup; do
+                tray_test="$tray_identity-$tray_member"
+                rm -f watcher.registered "$HOME/.sandboxes/v2rayn/status-notifier-menu-event"
+                ${vTray}/bin/v2rayn tray-event "$tray_identity" "$tray_member" >"tray-event-$tray_test.log" 2>&1 &
+                tray_app_pid=$!
+                for i in {1..100}; do
+                  if test -s watcher.registered; then break; fi
+                  sleep .1
+                done
+                test -s watcher.registered || { cat "tray-event-$tray_test.log"; exit 1; }
+                tray_item_name="$(tail -n1 watcher.registered)"
+                if ! ${trayProbePython}/bin/python3 ${./status-notifier-event-probe.py} "$tray_item_name" "$tray_member" >"tray-event-request-$tray_test.log" 2>&1; then
+                  cat "tray-event-request-$tray_test.log" "tray-event-$tray_test.log"
+                  kill "$tray_app_pid" 2>/dev/null || true
+                  wait "$tray_app_pid" 2>/dev/null || true
+                  exit 1
+                fi
+                wait "$tray_app_pid" || { cat "tray-event-$tray_test.log"; exit 1; }
+                grep -F '1 clicked quit 0' "$HOME/.sandboxes/v2rayn/status-notifier-menu-event"
+              done
+            done
+            for tray_identity in unique pid-id; do
+              tray_test="signal-$tray_identity"
+              rm -f watcher.registered watcher.layout-updated
+              ${vTray}/bin/v2rayn tray-signal "$tray_identity" >"tray-$tray_test.log" 2>&1 &
+              tray_app_pid=$!
+              for i in {1..100}; do
+                if test -s watcher.registered && test -s watcher.layout-updated; then break; fi
+                sleep .1
+              done
+              if ! test -s watcher.layout-updated; then
+                cat "tray-$tray_test.log" watcher.log
+                kill "$tray_app_pid" 2>/dev/null || true
+                wait "$tray_app_pid" 2>/dev/null || true
+                exit 1
+              fi
+              grep -F '/com/canonical/dbusmenu com.canonical.dbusmenu LayoutUpdated' watcher.layout-updated
+              wait "$tray_app_pid" || { cat "tray-$tray_test.log"; exit 1; }
+            done
             kill "$watcher_pid"
             wait "$watcher_pid" || true
             trap - EXIT

@@ -125,7 +125,7 @@ def policy(name, *, calls=False, start=False, listing=False, see=False, backend=
     rule = dict(exact(name), backend=backend)
     return {
         "activation": {"start": [rule] if start else [], "list": [rule] if listing else []},
-        "calls": [
+        "client_calls": [
             {
                 "name": exact(name),
                 "member": "Identify",
@@ -188,7 +188,7 @@ async def exercise(stack, directory, binary, dbus, policies):
     ]
     policies.update(
         {
-            "calls": policy(ordinary, calls=True),
+            "client_calls": policy(ordinary, calls=True),
             "start": policy(explicit, start=True),
             "both": policy(implicit, start=True, calls=True),
             "list": policy(listed, listing=True),
@@ -326,7 +326,7 @@ async def exercise(stack, directory, binary, dbus, policies):
         await start(client, name, deny=True)
         print(name, method[0], "cold=AccessDenied warm=success explicit=AccessDenied", flush=True)
 
-    await ordinary_only(clients["calls"], ordinary, "Identify")
+    await ordinary_only(clients["client_calls"], ordinary, "Identify")
     await call(clients["start"], explicit, "Identify", deny=True)
     await check(explicit, 0)
     await start(clients["start"], explicit)

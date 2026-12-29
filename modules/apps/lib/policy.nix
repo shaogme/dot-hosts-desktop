@@ -174,6 +174,7 @@ let
       "own"
       "calls"
       "broadcasts"
+      "client_broadcast_signals"
       "callbacks"
       "unicast_signals"
     ] (_: default (types.listOf types.attrs) [ ]) // {

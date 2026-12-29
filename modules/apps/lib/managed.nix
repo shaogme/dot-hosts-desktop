@@ -539,6 +539,13 @@ let
           }) interfacePolicy.members
         ) traySignalInterfaces
       ) trayItemNames;
+      trayClientBroadcasts = lib.concatMap (
+        interfacePolicy:
+        map (member: {
+          inherit (interfacePolicy) interface;
+          inherit member;
+        }) interfacePolicy.members
+      ) traySignalInterfaces;
       repeatOpen = policy.repeatOpen;
       reuseSandbox = repeatOpen.strategy == "reuse-sandbox";
       fileManager = entryFileManagerRuntimes.${entry};
@@ -658,6 +665,9 @@ let
         ++ lib.optionals fcitxEnabled fcitxBroadcasts
         ++ lib.optionals ibusEnabled ibusBroadcasts
         ++ lib.optionals trayEnabled trayBroadcasts;
+      busClientBroadcasts =
+        policy.bus.client_broadcast_signals
+        ++ lib.optionals trayEnabled trayClientBroadcasts;
       busCallbacks =
         policy.bus.callbacks
         ++ lib.optionals trayEnabled trayCallbacks;
@@ -682,10 +692,11 @@ let
         inherit (policy.bus) see;
         talk = busTalk;
         own = busOwn;
-        calls = busCalls;
-        broadcasts = busBroadcasts;
-        callbacks = busCallbacks;
-        unicast_signals = busUnicastSignals;
+        client_calls = busCalls;
+        backend_broadcast_signals = busBroadcasts;
+        client_broadcast_signals = busClientBroadcasts;
+        backend_callbacks = busCallbacks;
+        backend_unicast_signals = busUnicastSignals;
         activation = {
           start = policy.bus.activation.start
             ++ lib.optional ((p ? portal) || fileChooserEnabled || xdgOpen)

@@ -706,21 +706,26 @@ mod tests {
                     "list": [{"kind": "namespace", "base": "org.example.Firefox", "backend": "container"}]
                 },
                 "own": [{"kind": "pid_id", "base": "org.example.StatusNotifierItem"}],
-                "calls": [{
+                "client_calls": [{
                     "name": {"kind": "exact", "base": "org.freedesktop.portal.Desktop"},
                     "path": {"kind": "exact", "value": "/org/freedesktop/portal/desktop"},
                     "interface": "org.freedesktop.portal.OpenURI",
                     "member": "OpenURI"
                 }],
-                "broadcasts": [],
-                "callbacks": [{
+                "backend_broadcast_signals": [],
+                "client_broadcast_signals": [{
+                    "path": {"kind": "exact", "value": "/com/canonical/dbusmenu"},
+                    "interface": "com.canonical.dbusmenu",
+                    "member": "LayoutUpdated"
+                }],
+                "backend_callbacks": [{
                     "sender": {"kind": "unique"},
                     "destination": {"kind": "namespace", "base": "org.example.Client"},
                     "path": {"kind": "exact", "value": "/org/example/Client"},
                     "interface": "org.example.Client",
                     "member": "OpenURL"
                 }],
-                "unicast_signals": [{
+                "backend_unicast_signals": [{
                     "sender": {"kind": "exact", "base": "org.example.Service"},
                     "destination": {"kind": "unique"},
                     "interface": "org.example.Service",
@@ -817,22 +822,30 @@ mod tests {
         assert!(ManifestValidator::parse_json(&malformed_pid_id.to_string()).is_err());
 
         let mut invalid_method = input.clone();
-        invalid_method["run"]["busProxy"]["policy"]["calls"][0]["member"] = json!("Bad-Method");
+        invalid_method["run"]["busProxy"]["policy"]["client_calls"][0]["member"] =
+            json!("Bad-Method");
         assert!(ManifestValidator::parse_json(&invalid_method.to_string()).is_err());
 
         let mut invalid_path = input;
-        invalid_path["run"]["busProxy"]["policy"]["calls"][0]["path"]["value"] =
+        invalid_path["run"]["busProxy"]["policy"]["client_calls"][0]["path"]["value"] =
             json!("/bad//path");
         assert!(ManifestValidator::parse_json(&invalid_path.to_string()).is_err());
 
         let mut invalid_callback = run_manifest();
         invalid_callback["run"]["busProxy"] = multi_backend_proxy();
-        invalid_callback["run"]["busProxy"]["policy"]["callbacks"][0]["member"] = json!("Open-URL");
+        invalid_callback["run"]["busProxy"]["policy"]["backend_callbacks"][0]["member"] =
+            json!("Open-URL");
         assert!(ManifestValidator::parse_json(&invalid_callback.to_string()).is_err());
+
+        let mut invalid_client_broadcast = run_manifest();
+        invalid_client_broadcast["run"]["busProxy"] = multi_backend_proxy();
+        invalid_client_broadcast["run"]["busProxy"]["policy"]["client_broadcast_signals"][0]
+            ["member"] = json!("Layout-Updated");
+        assert!(ManifestValidator::parse_json(&invalid_client_broadcast.to_string()).is_err());
 
         let mut invalid_signal_destination = run_manifest();
         invalid_signal_destination["run"]["busProxy"] = multi_backend_proxy();
-        invalid_signal_destination["run"]["busProxy"]["policy"]["unicast_signals"][0]
+        invalid_signal_destination["run"]["busProxy"]["policy"]["backend_unicast_signals"][0]
             ["destination"] = json!({"kind": "unique", "base": "org.example.Client"});
         assert!(ManifestValidator::parse_json(&invalid_signal_destination.to_string()).is_err());
     }

@@ -234,6 +234,8 @@ async def main():
                     "home-target-save": "/home/app/filechooser-home-target-save",
                 }.get(title, "/home/app")
                 options["current_folder"] = Variant("ay", initial_path.encode() + b"\0")
+                with open(log_path + ".filechooser", "a", encoding="utf-8") as log:
+                    log.write(f"BACKEND start method={method} title={title} app={app_id}\n")
                 reply = await bus.call(
                     Message(
                         destination="org.freedesktop.impl.portal.desktop.termfilechooser_rs",

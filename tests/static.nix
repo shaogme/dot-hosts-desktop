@@ -537,6 +537,20 @@ let
             member = "LayoutUpdated";
           }
         ]) trayItemNames;
+        trayClientBroadcasts = [
+          {
+            interface = "org.kde.StatusNotifierItem";
+            member = "NewStatus";
+          }
+          {
+            interface = "org.freedesktop.StatusNotifierItem";
+            member = "NewStatus";
+          }
+          {
+            interface = "com.canonical.dbusmenu";
+            member = "LayoutUpdated";
+          }
+        ];
     in portalEnabled && !(run ? bus) && run.grants == {} && proxy != null && proxy.backends == [
       { name = "session"; address.kind = "session"; }
     ] && proxy.defaultBackend == "session" && proxy.routes == [] && proxy.deny == [] && proxy.aliases == []
@@ -548,7 +562,7 @@ let
         { kind = "pid_id"; base = "org.kde.StatusNotifierItem"; }
         { kind = "pid_id"; base = "org.freedesktop.StatusNotifierItem"; }
       ]
-      && proxy.policy.calls == (lib.optionals portalEnabled [
+      && proxy.policy.client_calls == (lib.optionals portalEnabled [
         (settingsCall "Read")
         (settingsCall "ReadOne")
         (settingsCall "ReadAll")
@@ -568,9 +582,12 @@ let
         ]
         ++ lib.optional (portalEnabled || fileChooserEnabled) propertiesGet
         ++ lib.optional fileChooserEnabled requestClose)
-      && lib.all (rule: lib.elem rule proxy.policy.broadcasts) (
+      && lib.all (rule: lib.elem rule proxy.policy.backend_broadcast_signals) (
         lib.optional portalEnabled (settingsCall "SettingChanged")
         ++ lib.optionals trayEnabled trayBroadcasts
+      )
+      && lib.all (rule: lib.elem rule proxy.policy.client_broadcast_signals) (
+        lib.optionals trayEnabled trayClientBroadcasts
       )
       && proxy.policy.activation == {
         start = lib.optional (portalEnabled || fileChooserEnabled || xdgOpenEnabled)
@@ -579,11 +596,11 @@ let
       }
       && (
         if trayEnabled then
-          lib.all (rule: lib.elem rule proxy.policy.callbacks) trayCallbacks
+          lib.all (rule: lib.elem rule proxy.policy.backend_callbacks) trayCallbacks
         else
-          proxy.policy.callbacks == [ ]
+          proxy.policy.backend_callbacks == [ ]
       )
-      && proxy.policy.unicast_signals == (lib.optional fileChooserEnabled chooserResponse)
+      && proxy.policy.backend_unicast_signals == (lib.optional fileChooserEnabled chooserResponse)
       && run.permissions.network == "host"
       && (!xdgOpenEnabled || (
         (run.environment.GIO_USE_PORTALS or null) == (

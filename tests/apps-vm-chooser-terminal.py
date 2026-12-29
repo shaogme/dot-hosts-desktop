@@ -135,6 +135,9 @@ def run_latency_probe(master, slave, child, path, original):
 
 def main():
     command = sys.argv[1:]
+    invocation_path = os.path.join(os.environ.get("HOME", "/tmp"), "filechooser-terminal-invocations")
+    with open(invocation_path, "a", encoding="utf-8") as invocations:
+        invocations.write(repr(command) + "\n")
     if len(command) < 5 or command[:3] != [
         "--app-id=termfilechooser",
         "--title-placeholder=termfilechooser",

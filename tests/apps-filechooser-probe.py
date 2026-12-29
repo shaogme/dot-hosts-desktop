@@ -26,6 +26,23 @@ async def main():
     )
     Path.home().joinpath("filechooser-app-namespaces").write_text(namespace_report + "\n", encoding="utf-8")
     bus = await MessageBus().connect()
+    response_waiters = {}
+    early_responses = {}
+
+    def receive_response(message):
+        if (
+            message.message_type == MessageType.SIGNAL
+            and message.interface == "org.freedesktop.portal.Request"
+            and message.member == "Response"
+        ):
+            waiter = response_waiters.get(message.path)
+            if waiter is None:
+                early_responses[message.path] = message.body
+            elif not waiter.done():
+                waiter.set_result(message.body)
+        return False
+
+    bus.add_message_handler(receive_response)
     try:
         version = await bus.call(
             Message(
@@ -56,19 +73,13 @@ async def main():
             request_path = reply.body[0]
             loop = asyncio.get_running_loop()
             response = loop.create_future()
-
-            def receive(message):
-                if (
-                    message.message_type == MessageType.SIGNAL
-                    and message.path == request_path
-                    and message.interface == "org.freedesktop.portal.Request"
-                    and message.member == "Response"
-                ):
-                    response.set_result(message.body)
-                return False
-
-            bus.add_message_handler(receive)
-            result = await asyncio.wait_for(response, timeout=10)
+            response_waiters[request_path] = response
+            if request_path in early_responses:
+                response.set_result(early_responses.pop(request_path))
+            try:
+                result = await asyncio.wait_for(response, timeout=10)
+            finally:
+                response_waiters.pop(request_path, None)
             close_reply = await bus.call(
                 Message(
                     destination="org.freedesktop.portal.Desktop",

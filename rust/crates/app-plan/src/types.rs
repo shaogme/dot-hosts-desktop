@@ -160,6 +160,15 @@ pub struct BusMethodRule {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct BusClientBroadcastSignalRule {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<BusPathPattern>,
+    pub interface: String,
+    pub member: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct BusInboundRule {
     pub sender: BusNameSelector,
     pub destination: BusNameSelector,
@@ -176,10 +185,11 @@ pub struct BusProxyPolicy {
     pub talk: Vec<BusNameSelector>,
     pub activation: BusActivation,
     pub own: Vec<BusNamePattern>,
-    pub calls: Vec<BusMethodRule>,
-    pub broadcasts: Vec<BusMethodRule>,
-    pub callbacks: Vec<BusInboundRule>,
-    pub unicast_signals: Vec<BusInboundRule>,
+    pub client_calls: Vec<BusMethodRule>,
+    pub backend_broadcast_signals: Vec<BusMethodRule>,
+    pub client_broadcast_signals: Vec<BusClientBroadcastSignalRule>,
+    pub backend_callbacks: Vec<BusInboundRule>,
+    pub backend_unicast_signals: Vec<BusInboundRule>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

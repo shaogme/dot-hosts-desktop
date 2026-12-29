@@ -385,7 +385,7 @@ let
     && !(lib.any (mount: mount.kind == "document-portal") run.mounts)
     && !(lib.any (
       rule: rule.interface == "org.freedesktop.portal.FileChooser"
-    ) run.busProxy.policy.calls)
+    ) run.busProxy.policy.client_calls)
     && !(lib.any (mount: mount.target == "/run/app-filechooser") run.mounts)
     && !(bypassData.desktop.fileChooser.managedEntries ? "managed-app-filechooser-${id}-app");
   disabledFileManagerData = evaluateWithDataDefaults {
@@ -724,7 +724,7 @@ assert lib.all (value: !(builtins.tryEval (testBus value)).success) [
 assert lib.all
   (
     member:
-    lib.elem (portalRule "org.freedesktop.portal.Settings" member) portalOnlyPlan.busProxy.policy.calls
+    lib.elem (portalRule "org.freedesktop.portal.Settings" member) portalOnlyPlan.busProxy.policy.client_calls
   )
   [
     "Read"
@@ -732,20 +732,20 @@ assert lib.all
     "ReadAll"
   ];
 assert lib.elem (portalRule "org.freedesktop.DBus.Properties" "Get")
-  portalOnlyPlan.busProxy.policy.calls;
+  portalOnlyPlan.busProxy.policy.client_calls;
 assert lib.elem (portalRule "org.freedesktop.portal.Settings" "SettingChanged")
-  portalOnlyPlan.busProxy.policy.broadcasts;
+  portalOnlyPlan.busProxy.policy.backend_broadcast_signals;
 assert
   !(lib.any (
     rule: rule.interface == "org.freedesktop.portal.Settings"
-  ) fileChooserOnlyPlan.busProxy.policy.calls);
+  ) fileChooserOnlyPlan.busProxy.policy.client_calls);
 assert lib.elem (portalRule "org.freedesktop.DBus.Properties" "Get")
-  fileChooserOnlyPlan.busProxy.policy.calls;
-assert fileChooserOnlyPlan.busProxy.policy.broadcasts == [ ];
+  fileChooserOnlyPlan.busProxy.policy.client_calls;
+assert fileChooserOnlyPlan.busProxy.policy.backend_broadcast_signals == [ ];
 assert
   !(lib.any (
     rule: rule.interface == "org.freedesktop.portal.Settings"
-  ) fileChooserOnlyPlan.busProxy.policy.calls);
+  ) fileChooserOnlyPlan.busProxy.policy.client_calls);
 assert noPortalCapabilitiesPlan.busProxy == null;
 assert deniedPortalDefaultsRejected;
 assert configuredData.desktop.appPolicy.active.firefox.app.permissions.fileChooser == "desktop";
@@ -815,23 +815,23 @@ assert lib.any (
   && rule.member == "OpenFile"
   && rule.path.kind == "exact"
   && rule.path.value == "/org/freedesktop/portal/desktop"
-) configuredFirefoxPlan.busProxy.policy.calls;
+) configuredFirefoxPlan.busProxy.policy.client_calls;
 assert lib.any (
   rule:
   rule.interface == "org.freedesktop.portal.FileChooser"
   && rule.member == "SaveFile"
   && rule.path.kind == "exact"
   && rule.path.value == "/org/freedesktop/portal/desktop"
-) configuredFirefoxPlan.busProxy.policy.calls;
+) configuredFirefoxPlan.busProxy.policy.client_calls;
 assert lib.any (
   rule:
   rule.interface == "org.freedesktop.portal.Request"
   && rule.member == "Close"
   && rule.path.kind == "namespace"
   && rule.path.value == "/org/freedesktop/portal/desktop/request"
-) configuredFirefoxPlan.busProxy.policy.calls;
+) configuredFirefoxPlan.busProxy.policy.client_calls;
 assert
-  !(lib.any (rule: rule.member == "OpenDirectory") configuredFirefoxPlan.busProxy.policy.calls);
+  !(lib.any (rule: rule.member == "OpenDirectory") configuredFirefoxPlan.busProxy.policy.client_calls);
 assert lib.any (
   rule:
   rule.sender == {
@@ -843,7 +843,7 @@ assert lib.any (
   && rule.path.value == "/org/freedesktop/portal/desktop/request"
   && rule.interface == "org.freedesktop.portal.Request"
   && rule.member == "Response"
-) configuredFirefoxPlan.busProxy.policy.unicast_signals;
+) configuredFirefoxPlan.busProxy.policy.backend_unicast_signals;
 assert
   disabledFileManagerData.desktop.apps.firefox.package.passthru.plans.app.run.environment.GIO_USE_PORTALS
   == "1";
@@ -855,11 +855,11 @@ assert lib.any (
 ) configuredFirefoxPlan.mounts;
 assert lib.any (
   rule: rule.interface == "org.freedesktop.portal.OpenURI" && rule.member == "OpenURI"
-) configuredFirefoxPlan.busProxy.policy.calls;
+) configuredFirefoxPlan.busProxy.policy.client_calls;
 assert
   !(lib.any (
     rule: rule.interface == "org.freedesktop.portal.OpenURI" && rule.member == "OpenFile"
-  ) configuredFirefoxPlan.busProxy.policy.calls);
+  ) configuredFirefoxPlan.busProxy.policy.client_calls);
 assert
   !(lib.any (
     mount: mount.kind == "executable" && mount.target == "/run/app-bin/yazi-default-open"
@@ -867,7 +867,7 @@ assert
 assert customNoMetadataPlan.environment.GIO_USE_PORTALS == "1";
 assert lib.any (
   rule: rule.interface == "org.freedesktop.portal.OpenURI" && rule.member == "OpenFile"
-) customNoMetadataPlan.busProxy.policy.calls;
+) customNoMetadataPlan.busProxy.policy.client_calls;
 assert !(lib.any (mount: mount.target == "/run/app-defaults") customNoMetadataPlan.mounts);
 assert lib.all (
   entry: entry.run.repeatOpen.strategy == "independent" && entry.run.instance == null
@@ -914,7 +914,7 @@ assert lib.any (
     }
   && rule.interface == "org.mozilla.firefox"
   && rule.member == "OpenURL"
-) configuredFirefoxPlan.busProxy.policy.calls;
+) configuredFirefoxPlan.busProxy.policy.client_calls;
 assert configuredFirefoxPlan.busProxy.policy.activation == {
   start = [ (firefoxStart "org.mozilla.firefox") portalStart ];
   list = [ ];
@@ -928,9 +928,9 @@ assert lib.any (
   && rule.interface == null
   && rule.member == null
   && rule.path == null
-) configuredFirefoxPlan.busProxy.policy.broadcasts;
+) configuredFirefoxPlan.busProxy.policy.backend_broadcast_signals;
 assert
-  configuredFirefoxPlan.busProxy.policy.callbacks == [
+  configuredFirefoxPlan.busProxy.policy.backend_callbacks == [
     {
       sender = {
         kind = "unique";
@@ -961,7 +961,7 @@ assert
       member = "OpenURL";
     }
   ];
-assert builtins.length configuredFirefoxPlan.busProxy.policy.unicast_signals == 1;
+assert builtins.length configuredFirefoxPlan.busProxy.policy.backend_unicast_signals == 1;
 assert
   configuredFirefoxDeveloperPlan.busProxy.policy.talk == [
     {
@@ -993,7 +993,7 @@ assert lib.all
         }
       && rule.interface == "org.mozilla.firefox"
       && rule.member == "OpenURL"
-    ) configuredFirefoxDeveloperPlan.busProxy.policy.calls
+    ) configuredFirefoxDeveloperPlan.busProxy.policy.client_calls
   )
   [
     "org.mozilla.firefox_dev"
@@ -1011,14 +1011,14 @@ assert lib.all
       && rule.interface == null
       && rule.member == null
       && rule.path == null
-    ) configuredFirefoxDeveloperPlan.busProxy.policy.broadcasts
+    ) configuredFirefoxDeveloperPlan.busProxy.policy.backend_broadcast_signals
   )
   [
     "org.mozilla.firefox_dev"
     "org.mozilla.firefox"
   ];
 assert
-  configuredFirefoxDeveloperPlan.busProxy.policy.callbacks == [
+  configuredFirefoxDeveloperPlan.busProxy.policy.backend_callbacks == [
     {
       sender = {
         kind = "unique";
@@ -1064,7 +1064,7 @@ assert
       member = "OpenURL";
     }
   ];
-assert builtins.length configuredFirefoxDeveloperPlan.busProxy.policy.unicast_signals == 1;
+assert builtins.length configuredFirefoxDeveloperPlan.busProxy.policy.backend_unicast_signals == 1;
 assert configuredChatGPTApp.grants == configuredChatGPTShell.grants;
 assert configuredChatGPTApp.permissions.tray == "status-notifier";
 assert
@@ -1089,6 +1089,14 @@ assert
       base = "org.freedesktop.StatusNotifierItem";
     }
   ];
+assert lib.elem {
+  interface = "com.canonical.dbusmenu";
+  member = "LayoutUpdated";
+} configuredChatGPTApp.busProxy.policy.client_broadcast_signals;
+assert lib.elem {
+  interface = "org.kde.StatusNotifierItem";
+  member = "NewStatus";
+} configuredChatGPTApp.busProxy.policy.client_broadcast_signals;
 assert configuredChatGPTShell.permissions.fileChooser == "desktop";
 assert configuredChatGPTShell.permissions == configuredChatGPTApp.permissions;
 assert configuredChatGPTShell.busProxy.policy == configuredChatGPTApp.busProxy.policy;
@@ -1122,14 +1130,14 @@ assert lib.all (
     path = { kind = "exact"; value = "/com/steampowered/PressureVessel/Launcher1"; };
     interface = "com.steampowered.PressureVessel.Launcher1";
     member = "ProcessExited";
-  } policy.broadcasts
+  } policy.backend_broadcast_signals
   && !(lib.elem a11yBus policy.talk)
   && lib.elem {
     name = a11yBus;
     path = { kind = "exact"; value = "/org/a11y/bus"; };
     interface = "org.a11y.Bus";
     member = "GetAddress";
-  } policy.calls
+  } policy.client_calls
 ) [ configuredSteamPlan configuredSteamRunPlan ];
 assert lib.all (
   p: hasPkg p.SDL2 (configuredData.desktop.apps.steam.package.passthru.fhsBase.multiPkgsList p)
@@ -1149,7 +1157,7 @@ assert !(configuredWeChatPlan.environment ? QT_IM_MODULES);
 assert
   !(lib.any (
     rule: rule.name.base == "org.fcitx.Fcitx5" || rule.name.base == "org.freedesktop.IBus"
-  ) configuredWeChatPlan.busProxy.policy.calls);
+  ) configuredWeChatPlan.busProxy.policy.client_calls);
 assert configuredV2RayNPlan.permissions.tray == "status-notifier";
 assert configuredTelegramPlan.permissions.tray == "status-notifier";
 assert configuredClashPlan.permissions.tray == "status-notifier";
@@ -1253,10 +1261,10 @@ assert onlyofficeHybrid.environment.QT_IM_MODULE == "ibus";
 assert onlyofficeHybrid.environment.GTK_IM_MODULE == "fcitx";
 assert onlyofficeHybrid.environment.XMODIFIERS == "@im=fcitx";
 assert onlyofficeHybrid.environment ? GTK_IM_MODULE_FILE;
-assert lib.any (rule: rule.name.base == "org.fcitx.Fcitx5") onlyofficeHybrid.busProxy.policy.calls;
+assert lib.any (rule: rule.name.base == "org.fcitx.Fcitx5") onlyofficeHybrid.busProxy.policy.client_calls;
 assert lib.any (
   rule: rule.name.base == "org.freedesktop.IBus"
-) onlyofficeHybrid.busProxy.policy.calls;
+) onlyofficeHybrid.busProxy.policy.client_calls;
 assert onlyofficeIbus.permissions.inputMethod == "ibus";
 assert hasPkg pkgs.ibus (onlyofficeIbusPackage.passthru.fhsBase.pkgsList pkgs);
 assert !(hasPkg pkgs.fcitx5-gtk (onlyofficeIbusPackage.passthru.fhsBase.pkgsList pkgs));

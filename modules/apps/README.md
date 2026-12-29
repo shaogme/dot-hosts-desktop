@@ -59,7 +59,7 @@
 | `portal` | `desktop` | 通过 D-Bus 代理开放 Settings `Read`、`ReadOne`、`ReadAll`、`SettingChanged` 和 Portal `Properties.Get`，用于读取桌面配色并接收动态切换。 |
 | `xdgOpen` | `host` | 通过 XDG Desktop Portal 调用宿主默认程序；URL 使用 `OpenURI`，本地文件以文件描述符交给 `OpenFile`。 |
 | `notifications` | `notify` | 通过 D-Bus 代理开放通知发送方法。 |
-| `tray` | `status-notifier` | 通过过滤后的用户会话 D-Bus 代理注册 StatusNotifierItem。公共策略统一开放两个精确 watcher 名称，并允许应用以 PID-ID 形式拥有 `org.kde.StatusNotifierItem` 或 `org.freedesktop.StatusNotifierItem` 名称；代理核对名称 PID 与 owner PID。托盘宿主可从任意会话总线唯一名称调用当前应用 unique name 或经 PID 校验的 item 名称上的标准 StatusNotifierItem、DBusMenu、只读 Properties 和 Introspect 方法；应用只可从经过 PID 校验的 item 名称发出标准状态与菜单更新信号。 |
+| `tray` | `status-notifier` | 通过过滤后的用户会话 D-Bus 代理注册 StatusNotifierItem。公共策略统一开放两个精确 watcher 名称，并允许应用以 PID-ID 形式拥有 `org.kde.StatusNotifierItem` 或 `org.freedesktop.StatusNotifierItem` 名称；代理核对名称 PID 与 owner PID。托盘宿主可从任意会话总线唯一名称调用当前应用 unique name 或经 PID 校验的 item 名称上的标准 StatusNotifierItem、DBusMenu、只读 Properties 和 Introspect 方法。应用发出的托盘更新信号仅在名称属于当前应用连接且接口、成员符合标准托盘更新列表时放行；名称可为当前应用 unique name 或经 PID 校验的 PID-ID item 名称。 |
 | `inputMethod` | `fcitx`、`ibus`、`fcitx-ibus`、`fcitx-xim`、`wayland-text-v3` | `fcitx` 始终加入 GTK 客户端模块；Qt 5 / Qt 6 应用只加入匹配主版本的 Fcitx Qt 模块，并设置对应版本的 `QT_PLUGIN_PATH`；非 Qt 应用不加入 Qt Fcitx 模块，也不设置 `QT_PLUGIN_PATH`。`ibus` 加入 IBus 客户端；`fcitx-ibus` 加入 GTK Fcitx 和 IBus 客户端，GTK 使用 Fcitx，Qt 使用 IBus；`fcitx-xim` 不开放输入法 D-Bus 接口、不设置 `QT_IM_MODULE`，改用 GTK 的 XIM 模块和 `XMODIFIERS`，并提供 Fcitx XIM 要求的 UTF-8 `LC_CTYPE`；`wayland-text-v3` 设置 `QT_IM_MODULE=text-input-unstable-v3`，由应用通过 Wayland 原生协议接入输入法，不注入 GTK/X11 输入法模块。 |
 | `seccomp` | `development` | 加载开发工具使用的 seccomp 规则。 |
 | `cgroup` | `read` | 只读挂载 cgroup 信息。 |
@@ -69,7 +69,7 @@
 
 **路由与文件选择器的组合限制：** `route = "bypass"` 通过 `sg proxy-bypass` 改变进程的 GID；宿主的 XDG Document Portal 是未启用 `allow_other` 的 FUSE 文件系统，要求调用者的 UID/GID 与挂载者一致。两者不能同时使用，策略编译器会拒绝该组合。基础配置在 v2rayN 和 Clash Verge 启用 bypass 时不默认开启 FileChooser；关闭入口的 bypass 后，原有 FileChooser 默认值自动恢复。Portal Settings、托盘、宿主 URI 打开、显式 grant 以及 `--app-import` 不受此限制。不要通过开放 FUSE 的 `allow_other` 或取消代理路由来绕过此限制。
 
-应用专属的 D-Bus 规则在对应的 `policy.nix` 文件中声明为 `entries.<entry>.bus`，包括 `see`、`talk`、`own`、`calls`、`broadcasts`、`callbacks`、`unicast_signals` 和 `activation.{start,list}`。公共策略编译器合并这些规则与由通用权限（例如 Portal、FileChooser、托盘）生成的规则。两组激活规则各自默认空数组并独立去重。每条规则以 `exact` 或 `namespace` 匹配 well-known 名称，`backend` 仅允许 `session`，省略时自动补齐。显式启动始终要求 start，无 owner 的普通调用同时要求 start 和普通方法权限。枚举只看 list，现有入口均不允许枚举；入口设置不能覆盖应用策略里的这组规则。
+应用专属的 D-Bus 规则在对应的 `policy.nix` 文件中声明为 `entries.<entry>.bus`，包括 `see`、`talk`、`own`、`calls`、`broadcasts`、`client_broadcast_signals`、`callbacks`、`unicast_signals` 和 `activation.{start,list}`。公共策略编译器合并这些规则与由通用权限（例如 Portal、FileChooser、托盘）生成的规则。两组激活规则各自默认空数组并独立去重。每条规则以 `exact` 或 `namespace` 匹配 well-known 名称，`backend` 仅允许 `session`，省略时自动补齐。显式启动始终要求 start，无 owner 的普通调用同时要求 start 和普通方法权限。枚举只看 list，现有入口均不允许枚举；入口设置不能覆盖应用策略里的这组规则。
 
 ### 各应用入口的默认策略
 
@@ -212,7 +212,7 @@ desktop.apps.vscode.entries.app.grants.repo = {
 
 本地默认处理器的入口不开放 `org.freedesktop.portal.OpenFile`。应用直接调用该 Portal 方法会被拒绝；经 `xdg-open` 打开的本地路径仍沿用当前入口已有的 HOME 和文件授权。入口未选择带默认打开能力的 backend，或将 `fileManager` 设为 `null` 时，保留原有 Portal `OpenFile` 行为。宿主 MIME 默认项、宿主 `applications` 目录和 URI scheme handler 不会进入沙箱。
 
-Firefox 还需要通过 `dbus` 代理自身的会话名称，才能在同构建共享沙箱中接收后续链接。计划使用代理 v1 的 `callbacks` 规则，限定唯一发送方发往客户端 unique name 或 Firefox 自有名称的 `/org/mozilla/firefox/Remote.OpenURL`；稳定版的 start 允许 `org.mozilla.firefox` 名称空间，Developer Edition 另允许 `org.mozilla.firefox_dev`，均包含基名及点分子名；`unicast_signals` 也由类型化计划支持，未配置时不增加入站信号权限。稳定版使用 `firefox`，Developer Edition 使用 `firefox-developer-edition`；两者都不开放宿主会话总线的其他服务。
+Firefox 还需要通过 `dbus` 代理自身的会话名称，才能在同构建共享沙箱中接收后续链接。计划使用代理 v1 的 `backend_callbacks` 规则，限定唯一发送方发往客户端 unique name 或 Firefox 自有名称的 `/org/mozilla/firefox/Remote.OpenURL`；稳定版的 start 允许 `org.mozilla.firefox` 名称空间，Developer Edition 另允许 `org.mozilla.firefox_dev`，均包含基名及点分子名；`backend_unicast_signals` 也由类型化计划支持，未配置时不增加入站信号权限。稳定版使用 `firefox`，Developer Edition 使用 `firefox-developer-edition`；两者都不开放宿主会话总线的其他服务。
 
 app→app 的本地文件交接要求目标入口声明并启用 `files.import`；启动器会把 Portal 文档中的普通文件复制为沙箱内只读文件。目录授权仍应使用 grant。此权限不会把宿主 XDG 配置目录或完整用户会话总线挂入沙箱。若要关闭某个入口的宿主程序调用，可覆盖：
 
