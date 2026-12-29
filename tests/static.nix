@@ -470,6 +470,73 @@ let
           interface = "org.freedesktop.portal.Request";
           member = "Response";
         };
+        trayEnabled = (run.permissions.tray or null) == "status-notifier";
+        pidId = base: { kind = "pid_id"; inherit base; };
+        trayItemNames = map pidId [
+          "org.kde.StatusNotifierItem"
+          "org.freedesktop.StatusNotifierItem"
+        ];
+        trayCallbacks = [
+          {
+            sender.kind = "unique";
+            destination.kind = "unique";
+            interface = "org.kde.StatusNotifierItem";
+            member = "ContextMenu";
+          }
+          {
+            sender.kind = "unique";
+            destination.kind = "unique";
+            interface = "org.freedesktop.StatusNotifierItem";
+            member = "ContextMenu";
+          }
+          {
+            sender.kind = "unique";
+            destination.kind = "unique";
+            interface = "com.canonical.dbusmenu";
+            member = "Event";
+          }
+          {
+            sender.kind = "unique";
+            destination = {
+              kind = "pid_id";
+              base = "org.kde.StatusNotifierItem";
+            };
+            interface = "com.canonical.dbusmenu";
+            member = "Event";
+          }
+          {
+            sender.kind = "unique";
+            destination = {
+              kind = "pid_id";
+              base = "org.freedesktop.StatusNotifierItem";
+            };
+            interface = "com.canonical.dbusmenu";
+            member = "Event";
+          }
+          {
+            sender.kind = "unique";
+            destination.kind = "unique";
+            interface = "org.freedesktop.DBus.Properties";
+            member = "Get";
+          }
+        ];
+        trayBroadcasts = lib.concatMap (itemName: [
+          {
+            name = itemName;
+            interface = "org.kde.StatusNotifierItem";
+            member = "NewStatus";
+          }
+          {
+            name = itemName;
+            interface = "org.freedesktop.StatusNotifierItem";
+            member = "NewStatus";
+          }
+          {
+            name = itemName;
+            interface = "com.canonical.dbusmenu";
+            member = "LayoutUpdated";
+          }
+        ]) trayItemNames;
     in portalEnabled && !(run ? bus) && run.grants == {} && proxy != null && proxy.backends == [
       { name = "session"; address.kind = "session"; }
     ] && proxy.defaultBackend == "session" && proxy.routes == [] && proxy.deny == [] && proxy.aliases == []
@@ -501,13 +568,21 @@ let
         ]
         ++ lib.optional (portalEnabled || fileChooserEnabled) propertiesGet
         ++ lib.optional fileChooserEnabled requestClose)
-      && proxy.policy.broadcasts == (lib.optional portalEnabled (settingsCall "SettingChanged"))
+      && lib.all (rule: lib.elem rule proxy.policy.broadcasts) (
+        lib.optional portalEnabled (settingsCall "SettingChanged")
+        ++ lib.optionals trayEnabled trayBroadcasts
+      )
       && proxy.policy.activation == {
         start = lib.optional (portalEnabled || fileChooserEnabled || xdgOpenEnabled)
           (portalName // { backend = "session"; });
         list = [ ];
       }
-      && proxy.policy.callbacks == []
+      && (
+        if trayEnabled then
+          lib.all (rule: lib.elem rule proxy.policy.callbacks) trayCallbacks
+        else
+          proxy.policy.callbacks == [ ]
+      )
       && proxy.policy.unicast_signals == (lib.optional fileChooserEnabled chooserResponse)
       && run.permissions.network == "host"
       && (!xdgOpenEnabled || (

@@ -428,6 +428,117 @@ let
     let
       inherit (policy) domain permissions reasons;
       p = permissions;
+      trayEnabled = (p.tray or null) == "status-notifier";
+      trayItemBases = [
+        "org.kde.StatusNotifierItem"
+        "org.freedesktop.StatusNotifierItem"
+      ];
+      trayItemNames = map pidIdName trayItemBases;
+      trayWatcherNames = map exactName [
+        "org.kde.StatusNotifierWatcher"
+        "org.freedesktop.StatusNotifierWatcher"
+      ];
+      trayMethodInterfaces = [
+        {
+          interface = "org.kde.StatusNotifierItem";
+          members = [
+            "Activate"
+            "ContextMenu"
+            "Scroll"
+            "SecondaryActivate"
+          ];
+        }
+        {
+          interface = "org.freedesktop.StatusNotifierItem";
+          members = [
+            "Activate"
+            "ContextMenu"
+            "Scroll"
+            "SecondaryActivate"
+          ];
+        }
+        {
+          interface = "com.canonical.dbusmenu";
+          members = [
+            "AboutToShow"
+            "AboutToShowGroup"
+            "Event"
+            "EventGroup"
+            "GetGroupProperties"
+            "GetLayout"
+            "GetProperty"
+          ];
+        }
+        {
+          interface = "org.freedesktop.DBus.Properties";
+          members = [
+            "Get"
+            "GetAll"
+          ];
+        }
+        {
+          interface = "org.freedesktop.DBus.Introspectable";
+          members = [ "Introspect" ];
+        }
+      ];
+      traySignalInterfaces = [
+        {
+          interface = "org.kde.StatusNotifierItem";
+          members = [
+            "NewAttentionIcon"
+            "NewIcon"
+            "NewOverlayIcon"
+            "NewStatus"
+            "NewTitle"
+            "NewToolTip"
+          ];
+        }
+        {
+          interface = "org.freedesktop.StatusNotifierItem";
+          members = [
+            "NewAttentionIcon"
+            "NewIcon"
+            "NewOverlayIcon"
+            "NewStatus"
+            "NewTitle"
+            "NewToolTip"
+          ];
+        }
+        {
+          interface = "com.canonical.dbusmenu";
+          members = [
+            "ItemsPropertiesUpdated"
+            "LayoutUpdated"
+          ];
+        }
+        {
+          interface = "org.freedesktop.DBus.Properties";
+          members = [ "PropertiesChanged" ];
+        }
+      ];
+      trayCallbacks = lib.concatMap (
+        destination:
+        lib.concatMap (
+          interfacePolicy:
+          map (member: {
+            sender.kind = "unique";
+            inherit destination;
+            inherit (interfacePolicy) interface;
+            inherit member;
+          }) interfacePolicy.members
+        ) trayMethodInterfaces
+      ) ([ { kind = "unique"; } ] ++ trayItemNames);
+      trayBroadcasts = lib.concatMap (
+        itemName:
+        lib.concatMap (
+          interfacePolicy:
+          map (member: {
+            name = itemName;
+            inherit (interfacePolicy) interface;
+            inherit member;
+          }) interfacePolicy.members
+        ) traySignalInterfaces
+      ) trayItemNames;
       repeatOpen = policy.repeatOpen;
       reuseSandbox = repeatOpen.strategy == "reuse-sandbox";
       fileManager = entryFileManagerRuntimes.${entry};
@@ -545,8 +656,11 @@ let
           )
         )
         ++ lib.optionals fcitxEnabled fcitxBroadcasts
-        ++ lib.optionals ibusEnabled ibusBroadcasts;
-      busCallbacks = policy.bus.callbacks;
+        ++ lib.optionals ibusEnabled ibusBroadcasts
+        ++ lib.optionals trayEnabled trayBroadcasts;
+      busCallbacks =
+        policy.bus.callbacks
+        ++ lib.optionals trayEnabled trayCallbacks;
       busUnicastSignals =
         policy.bus.unicast_signals
         ++ lib.optional fileChooserEnabled {
@@ -560,16 +674,10 @@ let
         };
       busTalk =
         policy.bus.talk
-        ++ lib.optionals ((p.tray or null) == "status-notifier") [
-          (exactName "org.kde.StatusNotifierWatcher")
-          (exactName "org.freedesktop.StatusNotifierWatcher")
-        ];
+        ++ lib.optionals trayEnabled trayWatcherNames;
       busOwn =
         policy.bus.own
-        ++ lib.optionals ((p.tray or null) == "status-notifier") [
-          (pidIdName "org.kde.StatusNotifierItem")
-          (pidIdName "org.freedesktop.StatusNotifierItem")
-        ];
+        ++ lib.optionals trayEnabled trayItemNames;
       busProxy = policyLib.mkBusProxy {
         inherit (policy.bus) see;
         talk = busTalk;
