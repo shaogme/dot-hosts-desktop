@@ -167,6 +167,10 @@ let
   # buildFHSEnv 的 /usr/bin/ldconfig 是 shell 包装器，因此这里安装真实的 glibc ELF。
   steamExtraCommands = [
     "install -m 0755 ${pkgs.glibc.bin}/bin/ldconfig $out/usr/sbin/ldconfig"
+    # SteamRT/pressure-vessel 按 Debian 多架构路径查找 provider；buildFHSEnv
+    # 将 32 位库放在 /usr/lib32，因此在此暴露 SDL2、GBM 等库的兼容路径。
+    "mkdir -p $out/usr/lib64"
+    "ln -s /usr/lib32 $out/usr/lib64/i386-linux-gnu"
     "ln -s @UNPACKED@/bin/steam $out/usr/bin/steam"
   ];
 
@@ -174,6 +178,10 @@ let
   steamProfile = ''
     # 防止 SteamRT GTK 尝试加载宿主机 GIO 模块导致错误日志刷屏
     unset GIO_EXTRA_MODULES
+
+    # pressure-vessel 按 PATH 查找 ldconfig；优先使用 /usr/sbin 下的 ELF，
+    # 避免 buildFHSEnv 的 /usr/bin/ldconfig shell 包装器破坏架构探测。
+    export PATH="/usr/sbin:$PATH"
 
     # 容器内 udev 事件通知不稳定，引导 SDL2 回退为基于 inotify 扫描设备
     export SDL_JOYSTICK_DISABLE_UDEV=1

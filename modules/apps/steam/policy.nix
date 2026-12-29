@@ -9,6 +9,8 @@ let
     # own 只允许注册服务名，SteamRT 客户端还需发现并调用启动服务。
     bus.own = [ launcher ];
     bus.talk = [ launcher ];
+    # SteamRT 会对尚未持有该名称的服务发起调用，代理要求显式授予启动权限。
+    bus.activation.start = [ launcher ];
 
     # pressure-vessel 仅需查询辅助功能总线地址。
     bus.calls = [
