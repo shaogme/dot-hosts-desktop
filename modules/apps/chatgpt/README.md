@@ -31,7 +31,7 @@ in {
 | `chatgpt` | `desktop.apps.chatgpt.enable = true` | Wayland、宿主网络、嵌套用户命名空间、单个渲染节点、KVM、只读 cgroup、TUN、受过滤的桌面 Portal、开发 seccomp 规则；默认 FileChooser、宿主 URI 打开、通知、StatusNotifier 托盘、Fcitx 输入法和系统字体 | `chatgpt` |
 | `chatgpt-shell` | 随主应用安装 | 与图形入口使用相同的必需权限和默认可选权限 | 与应用共享 `chatgpt` |
 
-两个入口均提供 KVM、只读 cgroup 和 TUN 权限，QEMU 与 rootless Podman 可以在同一沙箱内运行。使用 KVM 需要当前用户能访问宿主 `/dev/kvm`，通常需要加入 `kvm` 组。app 与 shell 共用 HOME、私有 Store、工作区和授权。启动 Shell 也需要可用的 Wayland socket 和渲染设备。最终权限可以通过包的 `passthru.plans.<entry>.run` 检查。
+两个入口均提供 KVM、只读 cgroup 和 TUN 权限，QEMU 与 rootless Podman 可以在同一沙箱内运行。Podman 的 `policy.json` 和 VFS `storage.conf` 位于私有 HOME 的 `~/.config/containers`，不需要改写只读的沙箱 `/etc`。使用 KVM 需要当前用户能访问宿主 `/dev/kvm`，通常需要加入 `kvm` 组。app 与 shell 共用 HOME、私有 Store、工作区和授权。启动 Shell 也需要可用的 Wayland socket 和渲染设备。最终权限可以通过包的 `passthru.plans.<entry>.run` 检查。
 
 ## 私有数据和启动阶段
 

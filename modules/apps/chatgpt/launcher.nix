@@ -43,10 +43,10 @@ let
     export LANG=C.UTF-8
     # Bubblewrap maps a single host UID. VFS can unpack multi-owner layers
     # without delegating host subuid ranges or mounting host container storage.
-    if [[ $1 == app ]]; then
-    mkdir -p /var/tmp /etc/containers
-    ln -s ${pkgs.skopeo.policy}/default-policy.json /etc/containers/policy.json
-    cat > /etc/containers/storage.conf <<'EOF'
+    containers_config="$HOME/.config/containers"
+    mkdir -p /var/tmp "$containers_config"
+    ln -sfn ${pkgs.skopeo.policy}/default-policy.json "$containers_config/policy.json"
+    cat > "$containers_config/storage.conf" <<'EOF'
     [storage]
     driver = "vfs"
     runroot = "/tmp/storage"
@@ -54,7 +54,7 @@ let
     [storage.options.vfs]
     ignore_chown_errors = "true"
     EOF
-    fi
+    export CONTAINERS_STORAGE_CONF="$containers_config/storage.conf"
     mkdir -p /nix/var/nix/gcroots
     ln -sfn "$0" /nix/var/nix/gcroots/chatgpt
     # Keep the FHS tree reachable even though it is mounted at /usr.
