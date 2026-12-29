@@ -163,14 +163,23 @@ let
   ];
 
   # FHS 构建补充指令：
-  # SteamRT/pressure-vessel 会检查 /usr/sbin/ldconfig 的 ELF 架构；
-  # buildFHSEnv 的 /usr/bin/ldconfig 是 shell 包装器，因此这里安装真实的 glibc ELF。
+  # SteamRT/pressure-vessel 会从 PATH、/sbin 和 /usr/sbin 找 ldconfig 并检查 ELF 架构；
+  # buildFHSEnv 默认暴露的是 shell 包装器，因此在这些入口安装真实的 glibc ELF。
   steamExtraCommands = [
+    # 让 PATH 和 /sbin 找到的 ldconfig 都是 ELF，避免 provider 架构探测读到包装脚本。
+    "install -m 0755 ${pkgs.glibc.bin}/bin/ldconfig $out/usr/bin/ldconfig"
     "install -m 0755 ${pkgs.glibc.bin}/bin/ldconfig $out/usr/sbin/ldconfig"
     # SteamRT/pressure-vessel 按 Debian 多架构路径查找 provider；buildFHSEnv
-    # 将 32 位库放在 /usr/lib32，因此在此暴露 SDL2、GBM 等库的兼容路径。
+    # 将 32 位库放在 /usr/lib32。pressure-vessel 从 /run/host 访问 provider，
+    # 因此这里的目录链接必须相对，避免绝对链接跳回 SteamRT 容器根目录。
+    "ln -sfn usr/bin $out/bin"
+    "ln -sfn usr/sbin $out/sbin"
+    "ln -sfn usr/lib $out/lib"
+    "ln -sfn usr/lib64 $out/lib64"
+    "ln -sfn usr/lib32 $out/lib32"
+    "ln -sfn lib64 $out/usr/lib"
     "mkdir -p $out/usr/lib64"
-    "ln -s /usr/lib32 $out/usr/lib64/i386-linux-gnu"
+    "ln -sfn ../lib32 $out/usr/lib64/i386-linux-gnu"
     # ubuntu12_32/gldriverquery 需要 SDL2。显式固定 SONAME 链接，确保
     # pressure-vessel 的 i386 provider 扫描能从 /usr/lib/i386-linux-gnu 找到它。
     "mkdir -p $out/usr/lib32"

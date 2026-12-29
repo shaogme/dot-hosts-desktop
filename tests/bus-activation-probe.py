@@ -19,10 +19,33 @@ TEST = "org.example.Activation"
 
 
 async def serve(name):
-    bus = await MessageBus(bus_address=os.environ["DBUS_STARTER_ADDRESS"]).connect()
+    bus = await MessageBus(
+        bus_address=os.environ["DBUS_STARTER_ADDRESS"], negotiate_unix_fd=True
+    ).connect()
 
     def reply(message):
         if message.message_type == MessageType.METHOD_CALL:
+            if message.member == "Launch":
+                pid = 4242
+                for fd in message.unix_fds:
+                    os.close(fd)
+
+                async def process_exited():
+                    await asyncio.sleep(0.1)
+                    await bus.send(
+                        Message.new_signal(
+                            "/com/steampowered/PressureVessel/Launcher1",
+                            "com.steampowered.PressureVessel.Launcher1",
+                            "ProcessExited",
+                            "uu",
+                            [pid, 0],
+                        )
+                    )
+
+                asyncio.create_task(process_exited())
+                return Message.new_method_return(message, "u", [pid])
+            if message.member == "Terminate":
+                return Message.new_method_return(message)
             return Message.new_method_return(message, "s", [name])
 
     bus.add_message_handler(reply)
@@ -136,7 +159,7 @@ def run_proxy(stack, directory, binary, addresses, policies, routed):
     command = [binary, f"--config={config}"]
     data = {
         "version": 1,
-        "limits": {"max_connections": len(proxies)},
+        "limits": {"max_connections": len(proxies) * 2},
         "proxies": proxies,
         "backends": [{"name": k, "address": v} for k, v in addresses.items()],
     }
@@ -230,9 +253,69 @@ async def exercise(stack, directory, binary, dbus, policies):
     clients = {}
     for label in policies:
         client = clients[label] = await connect(f"unix:path={directory / label}")
-        expected = {"list": [listed], "right": [routed]}.get(label, [])
+        expected = {
+            "list": [listed],
+            "right": [routed],
+            "steam": ["com.steampowered.PressureVessel.LaunchAlongsideSteam"],
+        }.get(label, [])
         result = await driver(client, "ListActivatableNames")
         assert result == [expected], (label, result)
+
+    # Steam Runtime Tools discovers and addresses the launcher service through
+    # org.freedesktop.DBus before calling it. Exercise those exact management
+    # calls through the same filtered proxy used by Steam.
+    launcher = "com.steampowered.PressureVessel.LaunchAlongsideSteam"
+    assert await driver(clients["steam"], "RequestName", "su", [launcher, 0]) == [1]
+    launch_client = os.environ.get("SRT_LAUNCH_CLIENT")
+    if launch_client:
+        environment = os.environ.copy()
+        environment["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={directory / 'steam'}"
+        result = subprocess.run(
+            [launch_client, "--list"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+            timeout=10,
+        )
+        assert result.returncode == 0, result.stderr
+        assert f"--bus-name={launcher}" in result.stdout, result.stdout
+    owner = (await driver(clients["steam"], "GetNameOwner", "s", [launcher]))[0]
+    assert owner.startswith(":"), owner
+    pid = (await driver(clients["steam"], "GetConnectionUnixProcessID", "s", [owner]))[0]
+    assert pid > 0, pid
+    assert await driver(clients["steam"], "ReleaseName", "s", [launcher]) == [1]
+    await start(clients["steam"], launcher)
+    if launch_client:
+        environment = os.environ.copy()
+        environment["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={directory / 'steam'}"
+        environment["G_MESSAGES_DEBUG"] = "all"
+        try:
+            result = subprocess.run(
+                [launch_client, "--alongside-steam", "--", "/bin/true"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=environment,
+                timeout=10,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise AssertionError(
+                f"steam-runtime-launch-client timed out: stdout={error.stdout!r} "
+                f"stderr={error.stderr!r}"
+            ) from error
+        assert result.returncode == 0, result.stderr
+    owner = (await driver(clients["steam"], "GetNameOwner", "s", [launcher]))[0]
+    assert owner.startswith(":"), owner
+    pid = (await driver(clients["steam"], "GetConnectionUnixProcessID", "s", [owner]))[0]
+    assert pid > 0, pid
+    assert await call(clients["steam"], launcher, "Identify") == [launcher]
+    await check(launcher, 1)
+
+    a11y = "org.a11y.Bus"
+    await start(clients["steam"], a11y)
+    await check(a11y, 1)
+    assert await call(clients["steam"], a11y, "GetAddress", "/org/a11y/bus", "org.a11y.Bus") == [a11y]
 
     async def ordinary_only(client, name, *method):
         await call(client, name, *method, deny=True)
@@ -261,6 +344,8 @@ async def exercise(stack, directory, binary, dbus, policies):
     await start(clients["right"], routed)
     await check(routed, 1)
     for label, name, *method in services:
+        if name in {launcher, a11y}:
+            continue
         await ordinary_only(clients[label], name, *method)
     await start(clients["firefox"], families[1], deny=True)
     await check(families[1], 0)

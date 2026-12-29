@@ -13,6 +13,16 @@ let
     # 它还会通过 ListActivatableNames 发现服务，因此只对这个服务族开放枚举。
     bus.activation.start = [ launcher a11yBus ];
     bus.activation.list = [ launcher ];
+    # steam-runtime-launch-client subscribes to this after Launch(); allow the
+    # result signal so it does not wait forever for the launched process.
+    bus.broadcasts = [
+      {
+        name = launcher;
+        path = { kind = "exact"; value = "/com/steampowered/PressureVessel/Launcher1"; };
+        interface = "com.steampowered.PressureVessel.Launcher1";
+        member = "ProcessExited";
+      }
+    ];
 
     # pressure-vessel 仅需查询辅助功能总线地址；GDBus 可能先按需启动该服务。
     bus.calls = [

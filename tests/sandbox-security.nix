@@ -139,6 +139,18 @@ let
       entry:
       let
         r = entries.${entry}.run;
+        launcher = {
+          kind = "namespace";
+          base = "com.steampowered.PressureVessel.LaunchAlongsideSteam";
+          backend = "session";
+        };
+        activationListOK =
+          if r.busProxy == null then
+            id != "steam"
+          else if id == "steam" then
+            r.busProxy.policy.activation.list == [ launcher ]
+          else
+            r.busProxy.policy.activation.list == [ ];
         closureMounts = lib.filter (mount: mount.kind == "closure") r.mounts;
       in
       r.id == id
@@ -146,7 +158,7 @@ let
       && (!(entries.${entry} ? bootstrap) || (
         entries.${entry}.bootstrap.version == 10 && entries.${entry}.bootstrap.busProxy == null
       ))
-      && (r.busProxy == null || r.busProxy.policy.activation.list == [ ])
+      && activationListOK
       && r.entry == entry
       && !(r ? bus)
       && !(r ? fileManager)
@@ -1096,10 +1108,21 @@ assert lib.all (
       kind = "namespace";
       base = "com.steampowered.PressureVessel.LaunchAlongsideSteam";
     };
+    launcherActivation = launcher // { backend = "session"; };
     a11yBus = { kind = "exact"; base = "org.a11y.Bus"; };
+    a11yActivation = a11yBus // { backend = "session"; };
   in
   lib.elem launcher policy.own
   && lib.elem launcher policy.talk
+  && lib.elem launcherActivation policy.activation.start
+  && policy.activation.list == [ launcherActivation ]
+  && lib.elem a11yActivation policy.activation.start
+  && lib.elem {
+    name = launcher;
+    path = { kind = "exact"; value = "/com/steampowered/PressureVessel/Launcher1"; };
+    interface = "com.steampowered.PressureVessel.Launcher1";
+    member = "ProcessExited";
+  } policy.broadcasts
   && !(lib.elem a11yBus policy.talk)
   && lib.elem {
     name = a11yBus;
