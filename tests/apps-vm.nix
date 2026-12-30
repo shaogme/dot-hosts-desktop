@@ -1355,6 +1355,12 @@ let
             done
             test -S "$XDG_RUNTIME_DIR/pulse/native"
             test ! -e .sandboxes/steam-run/.steam
+            steam-shell -ec '
+              test "$GBM_BACKENDS_PATH" = /usr/lib64/gbm:/usr/lib32/gbm
+              for bits in 64 32; do
+                file -Lb "/usr/lib$bits/gbm/dri_gbm.so" | grep -F "ELF $bits-bit"
+              done
+            '
             steam-shell -c 'test -s /usr/lib32/libc.so.6 && test -s /usr/lib64/libc.so.6 && test -x "$(command -v steam)" && test ! -d /grants && test -c /dev/dri/renderD128 && test "$1" = first && test "$2" = "second word"' steam-shell-probe first 'second word'
             printf '%s\n' 'command -v steam >/dev/null && echo STEAM_SHELL_INTERACTIVE_OK' 'exit' \
               | script -q -e -c steam-shell /dev/null >steam-shell-tty.log 2>&1

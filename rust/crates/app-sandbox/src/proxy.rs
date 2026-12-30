@@ -274,19 +274,34 @@ mod tests {
                     "interface": "com.canonical.dbusmenu",
                     "member": "LayoutUpdated"
                 }],
-                "backend_callbacks": [{
-                    "sender": {"kind": "unique"},
-                    "destination": {"kind": "namespace", "base": "org.example.Client"},
-                    "path": {"kind": "exact", "value": "/org/example/Client"},
-                    "interface": "org.example.Client",
-                    "member": "OpenURL"
-                }],
-                "backend_unicast_signals": [{
-                    "sender": {"kind": "exact", "base": "org.example.Service"},
-                    "destination": {"kind": "unique"},
-                    "interface": "org.example.Service",
-                    "member": "Changed"
-                }]
+                "inbound": {
+                    "backend": {
+                        "method_calls": [{
+                            "sender": {"kind": "unique"},
+                            "destination": {"kind": "namespace", "base": "org.example.Client"},
+                            "path": {"kind": "exact", "value": "/org/example/Client"},
+                            "interface": "org.example.Client",
+                            "member": "OpenURL"
+                        }],
+                        "unicast_signals": [{
+                            "sender": {"kind": "exact", "base": "org.example.Service"},
+                            "destination": {"kind": "unique"},
+                            "interface": "org.example.Service",
+                            "member": "Changed"
+                        }]
+                    },
+                    "peer": {
+                        "method_calls": [{
+                            "sender": {"kind": "unique"},
+                            "destination": {"kind": "namespace", "base": "org.example.Peer"},
+                            "path": {"kind": "exact", "value": "/org/example/Peer"},
+                            "interface": "org.example.Peer1",
+                            "member": "Launch",
+                            "signature": "a{sv}"
+                        }],
+                        "unicast_signals": []
+                    }
+                }
             }
         }))
         .expect("typed bus proxy plan");
@@ -328,20 +343,28 @@ mod tests {
             "org.example.Container"
         );
         assert_eq!(
-            config["proxies"][0]["policy"]["backend_callbacks"][0]["sender"],
+            config["proxies"][0]["policy"]["inbound"]["backend"]["method_calls"][0]["sender"],
             json!({"kind": "unique"})
         );
         assert_eq!(
-            config["proxies"][0]["policy"]["backend_callbacks"][0]["destination"]["base"],
+            config["proxies"][0]["policy"]["inbound"]["backend"]["method_calls"][0]["destination"]
+                ["base"],
             "org.example.Client"
         );
         assert_eq!(
-            config["proxies"][0]["policy"]["backend_unicast_signals"][0]["destination"],
+            config["proxies"][0]["policy"]["inbound"]["backend"]["unicast_signals"][0]
+                ["destination"],
             json!({"kind": "unique"})
         );
-        assert!(config["proxies"][0]["policy"]["backend_unicast_signals"][0]
-            .get("path")
-            .is_none());
+        assert!(
+            config["proxies"][0]["policy"]["inbound"]["backend"]["unicast_signals"][0]
+                .get("path")
+                .is_none()
+        );
+        assert_eq!(
+            config["proxies"][0]["policy"]["inbound"]["peer"]["method_calls"][0]["signature"],
+            "a{sv}"
+        );
         assert!(
             config["proxies"][0]["policy"]["backend_broadcast_signals"][0]
                 .get("interface")
@@ -369,8 +392,10 @@ mod tests {
                 "client_calls": [],
                 "backend_broadcast_signals": [],
                 "client_broadcast_signals": [],
-                "backend_callbacks": [],
-                "backend_unicast_signals": []
+                "inbound": {
+                    "backend": {"method_calls": [], "unicast_signals": []},
+                    "peer": {"method_calls": [], "unicast_signals": []}
+                }
             }
         }))
         .expect("typed bus proxy plan");

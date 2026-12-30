@@ -185,7 +185,7 @@ impl ManifestValidator {
     }
 
     fn validate_phase(phase: &PhasePlan, expected_kind: PhaseKind) -> Result<(), ManifestError> {
-        if phase.version != 10 {
+        if phase.version != 11 {
             return Err(ManifestError::Invalid(
                 "unsupported plan version".to_owned(),
             ));
@@ -624,7 +624,7 @@ mod tests {
     fn run_manifest() -> Value {
         json!({
             "run": {
-                "version": 10,
+                "version": 11,
                 "id": "fixture-app",
                 "entry": "app",
                 "domain": "fixture-app",
@@ -718,19 +718,34 @@ mod tests {
                     "interface": "com.canonical.dbusmenu",
                     "member": "LayoutUpdated"
                 }],
-                "backend_callbacks": [{
-                    "sender": {"kind": "unique"},
-                    "destination": {"kind": "namespace", "base": "org.example.Client"},
-                    "path": {"kind": "exact", "value": "/org/example/Client"},
-                    "interface": "org.example.Client",
-                    "member": "OpenURL"
-                }],
-                "backend_unicast_signals": [{
-                    "sender": {"kind": "exact", "base": "org.example.Service"},
-                    "destination": {"kind": "unique"},
-                    "interface": "org.example.Service",
-                    "member": "Changed"
-                }]
+                "inbound": {
+                    "backend": {
+                        "method_calls": [{
+                            "sender": {"kind": "unique"},
+                            "destination": {"kind": "namespace", "base": "org.example.Client"},
+                            "path": {"kind": "exact", "value": "/org/example/Client"},
+                            "interface": "org.example.Client",
+                            "member": "OpenURL"
+                        }],
+                        "unicast_signals": [{
+                            "sender": {"kind": "exact", "base": "org.example.Service"},
+                            "destination": {"kind": "unique"},
+                            "interface": "org.example.Service",
+                            "member": "Changed"
+                        }]
+                    },
+                    "peer": {
+                        "method_calls": [{
+                            "sender": {"kind": "unique"},
+                            "destination": {"kind": "namespace", "base": "org.example.Peer"},
+                            "path": {"kind": "exact", "value": "/org/example/Peer"},
+                            "interface": "org.example.Peer1",
+                            "member": "Launch",
+                            "signature": "a{sv}"
+                        }],
+                        "unicast_signals": []
+                    }
+                }
             }
         })
     }
@@ -833,8 +848,8 @@ mod tests {
 
         let mut invalid_callback = run_manifest();
         invalid_callback["run"]["busProxy"] = multi_backend_proxy();
-        invalid_callback["run"]["busProxy"]["policy"]["backend_callbacks"][0]["member"] =
-            json!("Open-URL");
+        invalid_callback["run"]["busProxy"]["policy"]["inbound"]["backend"]["method_calls"][0]
+            ["member"] = json!("Open-URL");
         assert!(ManifestValidator::parse_json(&invalid_callback.to_string()).is_err());
 
         let mut invalid_client_broadcast = run_manifest();
@@ -845,9 +860,72 @@ mod tests {
 
         let mut invalid_signal_destination = run_manifest();
         invalid_signal_destination["run"]["busProxy"] = multi_backend_proxy();
-        invalid_signal_destination["run"]["busProxy"]["policy"]["backend_unicast_signals"][0]
-            ["destination"] = json!({"kind": "unique", "base": "org.example.Client"});
+        invalid_signal_destination["run"]["busProxy"]["policy"]["inbound"]["backend"]
+            ["unicast_signals"][0]["destination"] =
+            json!({"kind": "unique", "base": "org.example.Client"});
         assert!(ManifestValidator::parse_json(&invalid_signal_destination.to_string()).is_err());
+
+        let mut invalid_peer_member = run_manifest();
+        invalid_peer_member["run"]["busProxy"] = multi_backend_proxy();
+        invalid_peer_member["run"]["busProxy"]["policy"]["inbound"]["peer"]["method_calls"][0]
+            ["member"] = json!("Launch-Bad");
+        assert!(ManifestValidator::parse_json(&invalid_peer_member.to_string()).is_err());
+
+        for signature in ["a{}", "{sv}", "a{vs}", "a{sv", "(s", "z"] {
+            let mut invalid_signature = run_manifest();
+            invalid_signature["run"]["busProxy"] = multi_backend_proxy();
+            invalid_signature["run"]["busProxy"]["policy"]["inbound"]["peer"]["method_calls"][0]
+                ["signature"] = json!(signature);
+            assert!(
+                ManifestValidator::parse_json(&invalid_signature.to_string()).is_err(),
+                "{signature}"
+            );
+        }
+
+        for depth in [20, 32] {
+            let mut valid_deep_signature = run_manifest();
+            valid_deep_signature["run"]["busProxy"] = multi_backend_proxy();
+            valid_deep_signature["run"]["busProxy"]["policy"]["inbound"]["peer"]["method_calls"]
+                [0]["signature"] = json!(format!(
+                "{}{}y{}",
+                "a".repeat(depth),
+                "(".repeat(depth),
+                ")".repeat(depth)
+            ));
+            assert!(
+                ManifestValidator::parse_json(&valid_deep_signature.to_string()).is_ok(),
+                "array and struct depths of {depth} should be accepted"
+            );
+        }
+
+        let mut too_long_signature = run_manifest();
+        too_long_signature["run"]["busProxy"] = multi_backend_proxy();
+        too_long_signature["run"]["busProxy"]["policy"]["inbound"]["peer"]["method_calls"][0]
+            ["signature"] = json!("y".repeat(256));
+        assert!(ManifestValidator::parse_json(&too_long_signature.to_string()).is_err());
+
+        let mut too_many_arrays_signature = run_manifest();
+        too_many_arrays_signature["run"]["busProxy"] = multi_backend_proxy();
+        too_many_arrays_signature["run"]["busProxy"]["policy"]["inbound"]["peer"]["method_calls"]
+            [0]["signature"] = json!(format!("{}y", "a".repeat(33)));
+        assert!(ManifestValidator::parse_json(&too_many_arrays_signature.to_string()).is_err());
+
+        let mut too_deep_signature = run_manifest();
+        too_deep_signature["run"]["busProxy"] = multi_backend_proxy();
+        too_deep_signature["run"]["busProxy"]["policy"]["inbound"]["peer"]["method_calls"][0]
+            ["signature"] = json!(format!("{}y{}", "(".repeat(33), ")".repeat(33)));
+        assert!(ManifestValidator::parse_json(&too_deep_signature.to_string()).is_err());
+
+        let mut invalid_peer_destination = run_manifest();
+        invalid_peer_destination["run"]["busProxy"] = multi_backend_proxy();
+        invalid_peer_destination["run"]["busProxy"]["policy"]["inbound"]["peer"]["method_calls"]
+            [0]["destination"] = json!({"kind": "pid_id", "base": "org.example.Peer"});
+        assert!(ManifestValidator::parse_json(&invalid_peer_destination.to_string()).is_err());
+
+        let mut legacy_inbound = run_manifest();
+        legacy_inbound["run"]["busProxy"] = multi_backend_proxy();
+        legacy_inbound["run"]["busProxy"]["policy"]["backend_callbacks"] = json!([]);
+        assert!(ManifestValidator::parse_json(&legacy_inbound.to_string()).is_err());
     }
 
     #[test]
@@ -905,8 +983,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pre_v10_plans_and_legacy_closure_file_sources() {
-        for version in [1, 2, 3, 4, 5, 6, 7, 8, 9] {
+    fn rejects_pre_v11_plans_and_legacy_closure_file_sources() {
+        for version in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] {
             let mut old_version = run_manifest();
             old_version["run"]["version"] = json!(version);
             assert!(ManifestValidator::parse_json(&old_version.to_string()).is_err());

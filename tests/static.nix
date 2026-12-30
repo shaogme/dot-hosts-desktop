@@ -418,7 +418,15 @@ let
   firefoxStartServicesOK =
     let
       selectors = id: cfg.desktop.apps.${id}.package.plans.app.run.busProxy.policy.activation.start;
+      peerMethods = id: cfg.desktop.apps.${id}.package.plans.app.run.busProxy.policy.inbound.peer.method_calls;
       namespace = base: { kind = "namespace"; inherit base; backend = "session"; };
+      remotePeerRule = base: {
+        sender = { kind = "unique"; };
+        destination = { kind = "namespace"; inherit base; };
+        path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+        interface = "org.mozilla.firefox";
+        member = "OpenURL";
+      };
       mozillaSelectors = values: lib.filter (selector: lib.hasPrefix "org.mozilla." selector.base) values;
     in
     mozillaSelectors (selectors "firefox") == [
@@ -427,6 +435,11 @@ let
     && mozillaSelectors (selectors "firefox-developer-edition") == [
       (namespace "org.mozilla.firefox_dev")
       (namespace "org.mozilla.firefox")
+    ]
+    && peerMethods "firefox" == [ (remotePeerRule "org.mozilla.firefox") ]
+    && peerMethods "firefox-developer-edition" == [
+      (remotePeerRule "org.mozilla.firefox_dev")
+      (remotePeerRule "org.mozilla.firefox")
     ];
   proxyPolicyOK = lib.all (id:
     let run = cfg.desktop.apps.${id}.package.plans.app.run;
@@ -596,11 +609,11 @@ let
       }
       && (
         if trayEnabled then
-          lib.all (rule: lib.elem rule proxy.policy.backend_callbacks) trayCallbacks
+          lib.all (rule: lib.elem rule proxy.policy.inbound.backend.method_calls) trayCallbacks
         else
-          proxy.policy.backend_callbacks == [ ]
+          proxy.policy.inbound.backend.method_calls == [ ]
       )
-      && proxy.policy.backend_unicast_signals == (lib.optional fileChooserEnabled chooserResponse)
+      && proxy.policy.inbound.backend.unicast_signals == (lib.optional fileChooserEnabled chooserResponse)
       && run.permissions.network == "host"
       && (!xdgOpenEnabled || (
         (run.environment.GIO_USE_PORTALS or null) == (

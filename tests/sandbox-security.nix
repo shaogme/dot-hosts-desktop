@@ -154,9 +154,9 @@ let
         closureMounts = lib.filter (mount: mount.kind == "closure") r.mounts;
       in
       r.id == id
-      && r.version == 10
+      && r.version == 11
       && (!(entries.${entry} ? bootstrap) || (
-        entries.${entry}.bootstrap.version == 10 && entries.${entry}.bootstrap.busProxy == null
+        entries.${entry}.bootstrap.version == 11 && entries.${entry}.bootstrap.busProxy == null
       ))
       && activationListOK
       && r.entry == entry
@@ -843,7 +843,7 @@ assert lib.any (
   && rule.path.value == "/org/freedesktop/portal/desktop/request"
   && rule.interface == "org.freedesktop.portal.Request"
   && rule.member == "Response"
-) configuredFirefoxPlan.busProxy.policy.backend_unicast_signals;
+) configuredFirefoxPlan.busProxy.policy.inbound.backend.unicast_signals;
 assert
   disabledFileManagerData.desktop.apps.firefox.package.passthru.plans.app.run.environment.GIO_USE_PORTALS
   == "1";
@@ -930,7 +930,7 @@ assert lib.any (
   && rule.path == null
 ) configuredFirefoxPlan.busProxy.policy.backend_broadcast_signals;
 assert
-  configuredFirefoxPlan.busProxy.policy.backend_callbacks == [
+  configuredFirefoxPlan.busProxy.policy.inbound.backend.method_calls == [
     {
       sender = {
         kind = "unique";
@@ -961,7 +961,16 @@ assert
       member = "OpenURL";
     }
   ];
-assert builtins.length configuredFirefoxPlan.busProxy.policy.backend_unicast_signals == 1;
+assert configuredFirefoxPlan.busProxy.policy.inbound.peer.method_calls == [
+  {
+    sender = { kind = "unique"; };
+    destination = { kind = "namespace"; base = "org.mozilla.firefox"; };
+    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+    interface = "org.mozilla.firefox";
+    member = "OpenURL";
+  }
+];
+assert builtins.length configuredFirefoxPlan.busProxy.policy.inbound.backend.unicast_signals == 1;
 assert
   configuredFirefoxDeveloperPlan.busProxy.policy.talk == [
     {
@@ -1018,7 +1027,7 @@ assert lib.all
     "org.mozilla.firefox"
   ];
 assert
-  configuredFirefoxDeveloperPlan.busProxy.policy.backend_callbacks == [
+  configuredFirefoxDeveloperPlan.busProxy.policy.inbound.backend.method_calls == [
     {
       sender = {
         kind = "unique";
@@ -1064,7 +1073,23 @@ assert
       member = "OpenURL";
     }
   ];
-assert builtins.length configuredFirefoxDeveloperPlan.busProxy.policy.backend_unicast_signals == 1;
+assert configuredFirefoxDeveloperPlan.busProxy.policy.inbound.peer.method_calls == [
+  {
+    sender = { kind = "unique"; };
+    destination = { kind = "namespace"; base = "org.mozilla.firefox_dev"; };
+    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+    interface = "org.mozilla.firefox";
+    member = "OpenURL";
+  }
+  {
+    sender = { kind = "unique"; };
+    destination = { kind = "namespace"; base = "org.mozilla.firefox"; };
+    path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+    interface = "org.mozilla.firefox";
+    member = "OpenURL";
+  }
+];
+assert builtins.length configuredFirefoxDeveloperPlan.busProxy.policy.inbound.backend.unicast_signals == 1;
 assert configuredChatGPTApp.grants == configuredChatGPTShell.grants;
 assert configuredChatGPTApp.permissions.tray == "status-notifier";
 assert
@@ -1119,18 +1144,44 @@ assert lib.all (
     launcherActivation = launcher // { backend = "session"; };
     a11yBus = { kind = "exact"; base = "org.a11y.Bus"; };
     a11yActivation = a11yBus // { backend = "session"; };
+    launcherPath = { kind = "exact"; value = "/com/steampowered/PressureVessel/Launcher1"; };
+    launcherInterface = "com.steampowered.PressureVessel.Launcher1";
   in
   lib.elem launcher policy.own
-  && lib.elem launcher policy.talk
+  && lib.elem launcher policy.see
+  && !(lib.elem launcher policy.talk)
   && lib.elem launcherActivation policy.activation.start
   && policy.activation.list == [ launcherActivation ]
   && lib.elem a11yActivation policy.activation.start
-  && lib.elem {
-    name = launcher;
-    path = { kind = "exact"; value = "/com/steampowered/PressureVessel/Launcher1"; };
-    interface = "com.steampowered.PressureVessel.Launcher1";
-    member = "ProcessExited";
-  } policy.backend_broadcast_signals
+  && policy.inbound.peer.method_calls == [
+    {
+      sender = { kind = "unique"; };
+      destination = launcher;
+      path = launcherPath;
+      interface = launcherInterface;
+      member = "Launch";
+      signature = "ayaaya{uh}a{ss}ua{sv}";
+    }
+    {
+      sender = { kind = "unique"; };
+      destination = launcher;
+      path = launcherPath;
+      interface = launcherInterface;
+      member = "SendSignal";
+      signature = "uub";
+    }
+  ]
+  && policy.inbound.peer.unicast_signals == [
+    {
+      sender = launcher;
+      destination = { kind = "unique"; };
+      path = launcherPath;
+      interface = launcherInterface;
+      member = "ProcessExited";
+      signature = "uu";
+    }
+  ]
+  && !(lib.any (rule: rule.member == "ProcessExited") policy.backend_broadcast_signals)
   && !(lib.elem a11yBus policy.talk)
   && lib.elem {
     name = a11yBus;
@@ -1142,6 +1193,10 @@ assert lib.all (
 assert lib.all (
   p: hasPkg p.SDL2 (configuredData.desktop.apps.steam.package.passthru.fhsBase.multiPkgsList p)
 ) [ pkgs pkgs.pkgsi686Linux ];
+assert configuredSteamPlan.packageEnvironment.GBM_BACKENDS_PATH == "/usr/lib64/gbm:/usr/lib32/gbm";
+assert lib.hasInfix
+  "export GBM_BACKENDS_PATH=${lib.escapeShellArg configuredSteamPlan.packageEnvironment.GBM_BACKENDS_PATH}"
+  (builtins.elemAt configuredSteamRunPlan.command 2);
 assert configuredSteamPlan.permissions.tray == "status-notifier";
 assert configuredQQPlan.permissions.tray == "status-notifier";
 assert configuredWeChatPlan.permissions.tray == "status-notifier";

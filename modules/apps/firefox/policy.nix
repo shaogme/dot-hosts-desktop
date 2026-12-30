@@ -10,7 +10,7 @@
       activation.start = [
         { kind = "namespace"; base = "org.mozilla.firefox"; }
       ];
-      calls = [
+      client_calls = [
         {
           name = { kind = "namespace"; base = "org.mozilla.firefox"; };
           path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
@@ -19,7 +19,7 @@
         }
       ];
       own = [ { kind = "namespace"; base = "org.mozilla.firefox"; } ];
-      broadcasts = [
+      backend_broadcast_signals = [
         {
           name = { kind = "namespace"; base = "org.mozilla.firefox"; };
           interface = null;
@@ -27,7 +27,7 @@
           path = null;
         }
       ];
-      callbacks = [
+      inbound.backend.method_calls = [
         {
           sender.kind = "unique";
           destination.kind = "unique";
@@ -35,6 +35,15 @@
           interface = "org.mozilla.firefox";
           member = "OpenURL";
         }
+        {
+          sender.kind = "unique";
+          destination = { kind = "namespace"; base = "org.mozilla.firefox"; };
+          path = { kind = "exact"; value = "/org/mozilla/firefox/Remote"; };
+          interface = "org.mozilla.firefox";
+          member = "OpenURL";
+        }
+      ];
+      inbound.peer.method_calls = [
         {
           sender.kind = "unique";
           destination = { kind = "namespace"; base = "org.mozilla.firefox"; };

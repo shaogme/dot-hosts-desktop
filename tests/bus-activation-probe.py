@@ -142,6 +142,17 @@ def policy(name, *, calls=False, start=False, listing=False, see=False, backend=
 def run_proxy(stack, directory, binary, addresses, policies, routed):
     proxies = []
     for label, rules in policies.items():
+        routes = []
+        if label in ("wrong", "right"):
+            routes.append({"name": exact(routed), "backend": "other"})
+        if label == "peer_cross_backend":
+            routes.append({
+                "name": {
+                    "kind": "namespace",
+                    "base": "com.steampowered.PressureVessel.LaunchAlongsideSteam",
+                },
+                "backend": "other",
+            })
         proxies.append(
             {
                 "name": label,
@@ -150,9 +161,7 @@ def run_proxy(stack, directory, binary, addresses, policies, routed):
                 "listener": {"kind": "path", "path": str(directory / label)},
                 "default_backend": "session",
                 "policy": rules,
-                "routes": [{"name": exact(routed), "backend": "other"}]
-                if label in ("wrong", "right")
-                else [],
+                "routes": routes,
             }
         )
     config = directory / "proxy.json"
@@ -182,12 +191,127 @@ def run_proxy(stack, directory, binary, addresses, policies, routed):
     assert old.returncode != 0 and b"start_services" in old.stderr, old.stderr
 
 
+async def steam_round_trip(service, client, host, other_client, launcher):
+    # SteamRT3 runs both peers behind one listener. The activation mock below
+    # lives on the host bus and cannot exercise the service side of the proxy.
+    path = "/com/steampowered/PressureVessel/Launcher1"
+    interface = "com.steampowered.PressureVessel.Launcher1"
+    instance = launcher + ".Instance79"
+    assert await driver(service, "RequestName", "su", [instance, 0]) == [1]
+    owner, = await driver(client, "GetNameOwner", "s", [instance])
+    other_owner, = await driver(other_client, "GetNameOwner", "s", [instance])
+    real_owner, = await driver(host, "GetNameOwner", "s", [instance])
+    exited = asyncio.Queue()
+    caller = None
+    target_disconnected = False
+
+    def handle(message):
+        nonlocal caller
+        if message.message_type == MessageType.METHOD_CALL and message.interface == interface:
+            if message.member == "Launch":
+                caller = message.sender
+                return Message.new_method_return(message, "u", [4242])
+            if message.member == "SendSignal":
+                return Message.new_method_return(message)
+
+    def receive(message):
+        if message.message_type == MessageType.SIGNAL and message.member == "ProcessExited":
+            exited.put_nowait(message)
+
+    service.add_message_handler(handle)
+    client.add_message_handler(receive)
+    try:
+        launch = ("Launch", path, interface, "ayaaya{uh}a{ss}ua{sv}",
+                  [b"/\0", [b"true\0"], {}, {}, 0, {}])
+        await call(host, real_owner, *launch, deny=True)
+        await call(other_client, other_owner, *launch, deny=True)
+        await call(client, owner, "Terminate", path, interface, deny=True)
+        await call(client, owner, "Launch", path + "/wrong", interface, launch[3], launch[4], deny=True)
+        await call(client, owner, "Launch", path, interface, "u", [4242], deny=True)
+        await call(client, owner, "SendSignal", path, interface, "u", [4242], deny=True)
+        assert await call(client, owner, *launch) == [4242]
+        assert caller
+        await call(client, owner, "SendSignal", path, interface, "uub", [4242, 15, False])
+        await service.send(Message(
+            message_type=MessageType.SIGNAL, destination=caller, path=path,
+            interface=interface, member="ProcessExited", signature="u", body=[4242],
+        ))
+        try:
+            await asyncio.wait_for(exited.get(), 0.2)
+            raise AssertionError("peer signal with the wrong signature was delivered")
+        except asyncio.TimeoutError:
+            pass
+        await service.send(Message(
+            message_type=MessageType.SIGNAL, destination=caller, path=path,
+            interface=interface, member="ProcessExited", signature="uu", body=[4242, 42 << 8],
+        ))
+        signal = await asyncio.wait_for(exited.get(), 5)
+        assert (signal.sender, signal.body, signal.path, signal.signature) == (
+            owner, [4242, 42 << 8], path, "uu"
+        )
+
+        assert await driver(service, "ReleaseName", "s", [instance]) == [1]
+        assert await driver(host, "RequestName", "su", [instance, 0]) == [1]
+        await call(client, instance, *launch, deny=True)
+
+        exit_name = launcher + ".Instance80"
+        assert await driver(service, "RequestName", "su", [exit_name, 0]) == [1]
+        exit_owner, = await driver(client, "GetNameOwner", "s", [exit_name])
+        assert await call(client, exit_owner, *launch) == [4242]
+        service.disconnect()
+        target_disconnected = True
+        closed = await asyncio.wait_for(
+            client.call(Message(
+                destination=exit_owner,
+                path=path,
+                interface=interface,
+                member="Launch",
+                signature=launch[3],
+                body=launch[4],
+            )),
+            5,
+        )
+        assert closed.message_type == MessageType.ERROR, closed
+    finally:
+        client.remove_message_handler(receive)
+        service.remove_message_handler(handle)
+        if not target_disconnected:
+            await driver(service, "ReleaseName", "s", [instance])
+
+
+async def cross_backend_peer_isolation(client, target_address, launcher):
+    # This owner lives directly on a second backend. It can be routed to, but
+    # it never completed Hello through this listener and therefore is not a
+    # peer registered by the proxy.
+    target = await asyncio.wait_for(MessageBus(bus_address=target_address).connect(), 5)
+    instance = launcher + ".CrossBackend"
+    path = "/com/steampowered/PressureVessel/Launcher1"
+    interface = "com.steampowered.PressureVessel.Launcher1"
+    try:
+        assert await driver(target, "RequestName", "su", [instance, 0]) == [1]
+        owner, = await driver(client, "GetNameOwner", "s", [instance])
+        await call(
+            client,
+            owner,
+            "Launch",
+            path,
+            interface,
+            "ayaaya{uh}a{ss}ua{sv}",
+            [b"/\0", [b"true\0"], {}, {}, 0, {}],
+            deny=True,
+        )
+    finally:
+        target.disconnect()
+
+
 async def exercise(stack, directory, binary, dbus, policies):
     ordinary, explicit, implicit, listed, visible, routed = [
         TEST + "." + suffix for suffix in ("Calls", "Start", "Both", "List", "See", "Routed")
     ]
     policies.update(
         {
+            "other_steam": policies["steam"],
+            "peer_cross_backend": policies["steam"],
             "client_calls": policy(ordinary, calls=True),
             "start": policy(explicit, start=True),
             "both": policy(implicit, start=True, calls=True),
@@ -257,6 +381,8 @@ async def exercise(stack, directory, binary, dbus, policies):
             "list": [listed],
             "right": [routed],
             "steam": ["com.steampowered.PressureVessel.LaunchAlongsideSteam"],
+            "other_steam": ["com.steampowered.PressureVessel.LaunchAlongsideSteam"],
+            "peer_cross_backend": ["com.steampowered.PressureVessel.LaunchAlongsideSteam"],
         }.get(label, [])
         result = await driver(client, "ListActivatableNames")
         assert result == [expected], (label, result)
@@ -265,6 +391,15 @@ async def exercise(stack, directory, binary, dbus, policies):
     # org.freedesktop.DBus before calling it. Exercise those exact management
     # calls through the same filtered proxy used by Steam.
     launcher = "com.steampowered.PressureVessel.LaunchAlongsideSteam"
+    await steam_round_trip(
+        await connect(f"unix:path={directory / 'steam'}"),
+        await connect(f"unix:path={directory / 'steam'}"),
+        host,
+        clients["other_steam"], launcher,
+    )
+    await cross_backend_peer_isolation(
+        clients["peer_cross_backend"], addresses["other"], launcher
+    )
     assert await driver(clients["steam"], "RequestName", "su", [launcher, 0]) == [1]
     launch_client = os.environ.get("SRT_LAUNCH_CLIENT")
     if launch_client:
@@ -284,8 +419,6 @@ async def exercise(stack, directory, binary, dbus, policies):
     assert owner.startswith(":"), owner
     pid = (await driver(clients["steam"], "GetConnectionUnixProcessID", "s", [owner]))[0]
     assert pid > 0, pid
-    assert await driver(clients["steam"], "ReleaseName", "s", [launcher]) == [1]
-    await start(clients["steam"], launcher)
     if launch_client:
         environment = os.environ.copy()
         environment["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={directory / 'steam'}"
@@ -309,7 +442,9 @@ async def exercise(stack, directory, binary, dbus, policies):
     assert owner.startswith(":"), owner
     pid = (await driver(clients["steam"], "GetConnectionUnixProcessID", "s", [owner]))[0]
     assert pid > 0, pid
-    assert await call(clients["steam"], launcher, "Identify") == [launcher]
+    assert await driver(clients["steam"], "ReleaseName", "s", [launcher]) == [1]
+    await start(clients["steam"], launcher)
+    await call(clients["steam"], launcher, "Identify", deny=True)
     await check(launcher, 1)
 
     a11y = "org.a11y.Bus"

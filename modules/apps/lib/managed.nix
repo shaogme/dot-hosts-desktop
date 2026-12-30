@@ -613,7 +613,7 @@ let
         else
           null;
       busCalls =
-        policy.bus.calls
+        policy.bus.client_calls
         ++ lib.optionals (p ? portal) (map (member:
           call portalName "org.freedesktop.portal.Settings" member (
             exactPath "/org/freedesktop/portal/desktop"
@@ -656,7 +656,7 @@ let
         ++ lib.optionals fcitxEnabled fcitxCalls
         ++ lib.optionals ibusEnabled ibusCalls;
       busBroadcasts =
-        policy.bus.broadcasts
+        policy.bus.backend_broadcast_signals
         ++ lib.optional (p ? portal) (
           call portalName "org.freedesktop.portal.Settings" "SettingChanged" (
             exactPath "/org/freedesktop/portal/desktop"
@@ -669,10 +669,10 @@ let
         policy.bus.client_broadcast_signals
         ++ lib.optionals trayEnabled trayClientBroadcasts;
       busCallbacks =
-        policy.bus.callbacks
+        policy.bus.inbound.backend.method_calls
         ++ lib.optionals trayEnabled trayCallbacks;
       busUnicastSignals =
-        policy.bus.unicast_signals
+        policy.bus.inbound.backend.unicast_signals
         ++ lib.optional fileChooserEnabled {
           sender = portalName;
           destination = {
@@ -695,8 +695,15 @@ let
         client_calls = busCalls;
         backend_broadcast_signals = busBroadcasts;
         client_broadcast_signals = busClientBroadcasts;
-        backend_callbacks = busCallbacks;
-        backend_unicast_signals = busUnicastSignals;
+        inbound = {
+          backend = {
+            method_calls = busCallbacks;
+            unicast_signals = busUnicastSignals;
+          };
+          peer = {
+            inherit (policy.bus.inbound.peer) method_calls unicast_signals;
+          };
+        };
         activation = {
           start = policy.bus.activation.start
             ++ lib.optional ((p ? portal) || fileChooserEnabled || xdgOpen)
@@ -958,7 +965,7 @@ let
         ++ lib.optional (p ? tun) (device "tun" "/dev/net/tun")
         ++ lib.optional (p ? cgroup) (resource "cgroup" "kernel" "cgroup" "/sys/fs/cgroup" "ro");
       common = {
-        version = 10;
+        version = 11;
         inherit id entry domain;
         capabilities = [ ];
         descriptors = [

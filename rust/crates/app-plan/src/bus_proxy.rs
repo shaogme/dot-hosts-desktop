@@ -1,8 +1,13 @@
 use crate::types::{
     BusActivationRule, BusBackendAddress, BusClientBroadcastSignalRule, BusInboundRule,
-    BusMethodRule, BusNamePattern, BusNameSelector, BusPathPattern, BusProxyPlan,
+    BusMethodRule, BusNamePattern, BusNameSelector, BusPathPattern, BusPeerMessageRule,
+    BusProxyPlan,
 };
 use std::collections::BTreeSet;
+
+const MAX_SIGNATURE_ARRAY_DEPTH: usize = 32;
+
+const MAX_SIGNATURE_STRUCT_DEPTH: usize = 32;
 
 pub(super) struct BusProxyValidator;
 
@@ -94,11 +99,23 @@ impl BusProxyValidator {
         }
         for rule in proxy
             .policy
-            .backend_callbacks
+            .inbound
+            .backend
+            .method_calls
             .iter()
-            .chain(&proxy.policy.backend_unicast_signals)
+            .chain(&proxy.policy.inbound.backend.unicast_signals)
         {
             Self::validate_inbound_rule(rule)?;
+        }
+        for rule in proxy
+            .policy
+            .inbound
+            .peer
+            .method_calls
+            .iter()
+            .chain(&proxy.policy.inbound.peer.unicast_signals)
+        {
+            Self::validate_peer_message_rule(rule)?;
         }
         Ok(())
     }
@@ -153,6 +170,118 @@ impl BusProxyValidator {
             Self::validate_path_pattern(path)?;
         }
         Ok(())
+    }
+
+    fn validate_peer_message_rule(rule: &BusPeerMessageRule) -> Result<(), String> {
+        Self::validate_name_selector(&rule.sender)?;
+        match &rule.destination {
+            BusNameSelector::Exact { base } => Self::validate_pattern("exact", base)?,
+            BusNameSelector::Namespace { base } => Self::validate_pattern("namespace", base)?,
+            BusNameSelector::Unique {} => {}
+            BusNameSelector::PidId { .. } => {
+                return Err("peer destination cannot use a pid_id selector".to_owned());
+            }
+        }
+        if !Self::valid_dotted_identifier(&rule.interface) || !Self::valid_identifier(&rule.member)
+        {
+            return Err("bus proxy contains an invalid peer interface or method".to_owned());
+        }
+        if let Some(path) = &rule.path {
+            Self::validate_path_pattern(path)?;
+        }
+        if rule
+            .signature
+            .as_deref()
+            .is_some_and(|signature| !Self::valid_signature(signature))
+        {
+            return Err("bus proxy contains an invalid D-Bus signature".to_owned());
+        }
+        Ok(())
+    }
+
+    fn valid_signature(signature: &str) -> bool {
+        let bytes = signature.as_bytes();
+        if bytes.len() > 255 {
+            return false;
+        }
+        let mut index = 0;
+        while index < bytes.len() {
+            if !Self::parse_signature_type(bytes, &mut index, 0, 0, false) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn parse_signature_type(
+        bytes: &[u8],
+        index: &mut usize,
+        array_depth: usize,
+        struct_depth: usize,
+        dict_entry_allowed: bool,
+    ) -> bool {
+        if array_depth > MAX_SIGNATURE_ARRAY_DEPTH || struct_depth > MAX_SIGNATURE_STRUCT_DEPTH {
+            return false;
+        }
+        let Some(kind) = bytes.get(*index).copied() else {
+            return false;
+        };
+        *index += 1;
+        match kind {
+            b'a' => Self::parse_signature_type(bytes, index, array_depth + 1, struct_depth, true),
+            b'(' => {
+                let mut fields = 0;
+                while bytes.get(*index) != Some(&b')') {
+                    if *index >= bytes.len()
+                        || !Self::parse_signature_type(
+                            bytes,
+                            index,
+                            array_depth,
+                            struct_depth + 1,
+                            false,
+                        )
+                    {
+                        return false;
+                    }
+                    fields += 1;
+                }
+                *index += 1;
+                fields > 0
+            }
+            b'{' if dict_entry_allowed => {
+                let Some(key) = bytes.get(*index).copied() else {
+                    return false;
+                };
+                if !matches!(
+                    key,
+                    b'y' | b'b'
+                        | b'n'
+                        | b'q'
+                        | b'i'
+                        | b'u'
+                        | b'x'
+                        | b't'
+                        | b'd'
+                        | b's'
+                        | b'o'
+                        | b'g'
+                        | b'h'
+                ) {
+                    return false;
+                }
+                *index += 1;
+                if !Self::parse_signature_type(bytes, index, array_depth, struct_depth, false)
+                    || bytes.get(*index) != Some(&b'}')
+                {
+                    return false;
+                }
+                *index += 1;
+                true
+            }
+            b'y' | b'b' | b'n' | b'q' | b'i' | b'u' | b'x' | b't' | b'd' | b's' | b'o' | b'g'
+            | b'v' | b'h' => true,
+            _ => false,
+        }
     }
 
     fn validate_client_broadcast_signal_rule(

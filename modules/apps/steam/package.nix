@@ -162,6 +162,9 @@ let
     pkgs.libudev0-shim
   ];
 
+  # libgbm 和 Mesa 后端位于不同的 store 输出，不能依赖解析加载器路径后查找相邻目录。
+  gbmBackends = "/usr/lib64/gbm:/usr/lib32/gbm";
+
   # FHS 构建补充指令：
   # SteamRT/pressure-vessel 会从 PATH、/sbin 和 /usr/sbin 找 ldconfig 并检查 ELF 架构；
   # buildFHSEnv 默认暴露的是 shell 包装器，因此在这些入口安装真实的 glibc ELF。
@@ -184,6 +187,9 @@ let
     # pressure-vessel 的 i386 provider 扫描能从 /usr/lib/i386-linux-gnu 找到它。
     "mkdir -p $out/usr/lib32"
     "ln -sfn ${pkgs.pkgsi686Linux.SDL2}/lib/libSDL2-2.0.so.0 $out/usr/lib32/libSDL2-2.0.so.0"
+    # 在 provider 内保留真实文件，避免 pressure-vessel 跟随绝对链接离开 /usr。
+    "install -Dm755 ${pkgs.mesa}/lib/gbm/dri_gbm.so $out/usr/lib64/gbm/dri_gbm.so"
+    "install -Dm755 ${pkgs.pkgsi686Linux.mesa}/lib/gbm/dri_gbm.so $out/usr/lib32/gbm/dri_gbm.so"
     "ln -s @UNPACKED@/bin/steam $out/usr/bin/steam"
   ];
 
@@ -229,11 +235,14 @@ mkSandboxedApp.base {
   entryCommands.steam-run = [
     "${pkgs.bash}/bin/bash"
     "-ec"
-    ''test "$#" -gt 0 && exec "$@"''
+    ''
+      export GBM_BACKENDS_PATH=${lib.escapeShellArg gbmBackends}
+      test "$#" -gt 0 && exec "$@"
+    ''
     "steam-run"
   ];
   preRunHooks = [ steamProfile ];
-  env = compatEnv;
+  env = compatEnv // { GBM_BACKENDS_PATH = gbmBackends; };
 
   desktop = {
     desktopName = "Steam";

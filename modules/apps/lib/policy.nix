@@ -167,17 +167,23 @@ let
       backend = default (types.enum [ "session" ]) "session";
     };
   };
+  inboundRuleGroup = types.submodule {
+    options = {
+      method_calls = default (types.listOf types.attrs) [ ];
+      unicast_signals = default (types.listOf types.attrs) [ ];
+    };
+  };
+  inboundPolicy = types.submodule {
+    options = {
+      backend = default inboundRuleGroup { };
+      peer = default inboundRuleGroup { };
+    };
+  };
   bus = types.submodule {
-    options = genAttrs [
-      "see"
-      "talk"
-      "own"
-      "calls"
-      "broadcasts"
-      "client_broadcast_signals"
-      "callbacks"
-      "unicast_signals"
-    ] (_: default (types.listOf types.attrs) [ ]) // {
+    options = genAttrs [ "see" "talk" "own" "client_calls" "client_broadcast_signals" "backend_broadcast_signals" ] (
+      _: default (types.listOf types.attrs) [ ]
+    ) // {
+      inbound = default inboundPolicy { };
       activation = default (types.submodule {
         options = {
           start = default (types.listOf activationRule) [ ];
@@ -188,7 +194,20 @@ let
   };
   mkBusProxy =
     policy:
-    if all (rules: rules == [ ]) (attrValues (removeAttrs policy [ "activation" ]) ++ attrValues policy.activation)
+    if all (rules: rules == [ ]) [
+      policy.see
+      policy.talk
+      policy.own
+      policy.client_calls
+      policy.client_broadcast_signals
+      policy.backend_broadcast_signals
+      policy.inbound.backend.method_calls
+      policy.inbound.backend.unicast_signals
+      policy.inbound.peer.method_calls
+      policy.inbound.peer.unicast_signals
+      policy.activation.start
+      policy.activation.list
+    ]
     then null
     else {
       policy = policy // { activation = mapAttrs (_: unique) policy.activation; };

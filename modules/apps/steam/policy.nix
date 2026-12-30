@@ -8,24 +8,14 @@ let
   steamEntry = {
     # own 只允许注册服务名，SteamRT 客户端还需发现并调用启动服务。
     bus.own = [ launcher ];
-    bus.talk = [ launcher ];
-    # SteamRT 会对尚未持有该名称的服务发起调用，代理要求显式授予启动权限。
+    # 仅公开实例 owner，供同一代理中的 SteamRT peers 把 launcher 名称解析为 unique name。
+    bus.see = [ launcher ];
+    # 保留按名称启动和枚举的兼容权限。SteamRT3 自行启动并注册 .Instance<PID>。
     # 它还会通过 ListActivatableNames 发现服务，因此只对这个服务族开放枚举。
     bus.activation.start = [ launcher a11yBus ];
     bus.activation.list = [ launcher ];
-    # steam-runtime-launch-client subscribes to this after Launch(); allow the
-    # result signal so it does not wait forever for the launched process.
-    bus.broadcasts = [
-      {
-        name = launcher;
-        path = { kind = "exact"; value = "/com/steampowered/PressureVessel/Launcher1"; };
-        interface = "com.steampowered.PressureVessel.Launcher1";
-        member = "ProcessExited";
-      }
-    ];
-
     # pressure-vessel 仅需查询辅助功能总线地址；GDBus 可能先按需启动该服务。
-    bus.calls = [
+    bus.client_calls = [
       {
         name = a11yBus;
         path = { kind = "exact"; value = "/org/a11y/bus"; };
@@ -33,6 +23,36 @@ let
         member = "GetAddress";
       }
     ];
+    bus.inbound.peer = {
+      method_calls = [
+        {
+          sender.kind = "unique";
+          destination = launcher;
+          path = { kind = "exact"; value = "/com/steampowered/PressureVessel/Launcher1"; };
+          interface = "com.steampowered.PressureVessel.Launcher1";
+          member = "Launch";
+          signature = "ayaaya{uh}a{ss}ua{sv}";
+        }
+        {
+          sender.kind = "unique";
+          destination = launcher;
+          path = { kind = "exact"; value = "/com/steampowered/PressureVessel/Launcher1"; };
+          interface = "com.steampowered.PressureVessel.Launcher1";
+          member = "SendSignal";
+          signature = "uub";
+        }
+      ];
+      unicast_signals = [
+        {
+          sender = launcher;
+          destination.kind = "unique";
+          path = { kind = "exact"; value = "/com/steampowered/PressureVessel/Launcher1"; };
+          interface = "com.steampowered.PressureVessel.Launcher1";
+          member = "ProcessExited";
+          signature = "uu";
+        }
+      ];
+    };
 
     required.display = "x11";
     required.network = "host";
