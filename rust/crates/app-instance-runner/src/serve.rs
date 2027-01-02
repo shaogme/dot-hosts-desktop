@@ -389,10 +389,12 @@ mod tests {
         .expect("bind host bridge");
         let socket_path = format!("{}/bridge.sock", directory.path);
         let host = thread::spawn(move || {
-            let _bridge = listener
-                .accept()
-                .expect("accept runner")
-                .expect("runner connected");
+            let _bridge = loop {
+                if let Some(bridge) = listener.accept().expect("accept runner") {
+                    break bridge;
+                }
+                thread::sleep(Duration::from_millis(1));
+            };
         });
         let status: ExitStatus = Runner::serve(
             RunnerArguments {

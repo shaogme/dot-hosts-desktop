@@ -594,9 +594,12 @@ mod tests {
         os::unix::{fs::PermissionsExt, net::UnixStream},
         path::Path,
         process::{self, Command},
+        sync::atomic::{AtomicUsize, Ordering},
         thread,
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
+
+    static NEXT_RUNTIME_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
 
     fn phase() -> PhasePlan {
         from_value(json!({
@@ -628,15 +631,16 @@ mod tests {
 
     fn runtime_directory() -> String {
         let directory = env::temp_dir().join(format!(
-            "app-instance-host-{}-{}-{}",
+            "app-instance-host-{}-{}-{}-{}",
             getuid().as_raw(),
             process::id(),
+            NEXT_RUNTIME_DIRECTORY.fetch_add(1, Ordering::Relaxed),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .expect("fixture clock")
                 .as_nanos()
         ));
-        fs::create_dir_all(&directory).expect("create runtime fixture");
+        fs::create_dir(&directory).expect("create runtime fixture");
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
             .expect("protect runtime fixture");
         directory.to_string_lossy().into_owned()
