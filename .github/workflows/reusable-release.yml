@@ -60,6 +60,15 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
 
+      - name: Configure netrc for Nix
+        run: |
+          sudo mkdir -p /etc/nix
+          sudo install -m 600 /dev/stdin /etc/nix/netrc <<EOF
+          machine api.github.com
+            login x-access-token
+            password ${{ secrets.GITHUB_TOKEN }}
+          EOF
+
       - name: Install Nix
         uses: cachix/install-nix-action@master
         with:
