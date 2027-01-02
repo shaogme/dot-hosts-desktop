@@ -9,9 +9,9 @@
       },
       "branch": "main",
       "submodules": false,
-      "revision": "2fbd893d9192ab9fa476a22ac9faa6ab9940b09a",
-      "url": "https://github.com/shaogme/dot-base/archive/2fbd893d9192ab9fa476a22ac9faa6ab9940b09a.tar.gz",
-      "hash": "sha256-UoJWkQ4p1HAyYqVjc0vhtxrlsNkYurSuIb9aAlbke8w="
+      "revision": "f6906cd078a3865fb1faeb92e9003358cff4d3f6",
+      "url": "https://github.com/shaogme/dot-base/archive/f6906cd078a3865fb1faeb92e9003358cff4d3f6.tar.gz",
+      "hash": "sha256-A9Uj1sG2rVQPqJvge1J0T7SgTrky7gxFPxXePN2sc3A="
     },
     "dot-exts": {
       "type": "Git",
@@ -22,9 +22,9 @@
       },
       "branch": "main",
       "submodules": false,
-      "revision": "43e46850a1d528e734bfa01c91ffb20dd22f9b22",
-      "url": "https://github.com/shaogme/dot-exts/archive/43e46850a1d528e734bfa01c91ffb20dd22f9b22.tar.gz",
-      "hash": "sha256-uAaybQt8j8iyre2uzwjW3WFXw9+jZzT2qovBJ+1pStM="
+      "revision": "97d879a40ed1bb328080513f7d31f72c29adfbba",
+      "url": "https://github.com/shaogme/dot-exts/archive/97d879a40ed1bb328080513f7d31f72c29adfbba.tar.gz",
+      "hash": "sha256-Kp2gwP6P9y4OxCb+G2Tv5H4r/xf3L6fsYUr1smpykQs="
     },
     "home-manager": {
       "type": "Git",
@@ -35,16 +35,16 @@
       },
       "branch": "master",
       "submodules": false,
-      "revision": "3c830b3ed879d0919da958ec9f3e30ab54e736bc",
-      "url": "https://github.com/nix-community/home-manager/archive/3c830b3ed879d0919da958ec9f3e30ab54e736bc.tar.gz",
-      "hash": "sha256-vsrt3LMW0FZYh1oYJD2IWq3IHsS3ec9Js1DhaBrWd3U="
+      "revision": "ac63180fc2341417bb311f18ef021fe1ec2dcb9c",
+      "url": "https://github.com/nix-community/home-manager/archive/ac63180fc2341417bb311f18ef021fe1ec2dcb9c.tar.gz",
+      "hash": "sha256-YA3nXMeAvFSJS+EE3YsEqKlcpqaScnBhdDHcjNKgaKI="
     },
     "nixpkgs": {
       "type": "Channel",
       "name": "nixpkgs-unstable",
       "artifact": "nixexprs.tar.xz",
-      "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1144026.1e69be93f906/nixexprs.tar.xz",
-      "hash": "sha256-TqYGLvvevR9E1EF4SG3Juq2yTNZ3bhzbSDR5BchNoX4="
+      "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1156100.2996381a2e5e/nixexprs.tar.xz",
+      "hash": "sha256-xpA8ir3sVXqt7lfQzqykfLnkrgjO+feMYSHRzS0PsX0="
     }
   },
   "version": 8

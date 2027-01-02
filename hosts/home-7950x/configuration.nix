@@ -25,7 +25,7 @@ in
   imports = [
     # 1. 引入模块库
     dot-base.nixosModules.default
-    dot-base.nixosModules.kernel-xanmod
+    dot-exts.nixosModules.kernel.xanmod
     dot-exts.nixosModules.hardware.disk.btrfs
     # 2. 引入 Home Manager 模块
     "${sources.home-manager}/nixos"
@@ -36,6 +36,7 @@ in
   ];
 
   base.update.upgrade.nixpkgsPath = toString sources.nixpkgs;
+  exts.kernel.xanmod.enable = true;
 
   # ==========================================
   # 主机特有硬件与基础配置
